@@ -218,6 +218,11 @@ The server is managed by the app:
   line cap (default 5000). Run detail scans the stored output for load failures,
   OOM, GPU/CUDA errors, unexpected server exits, context pressure, and
   unparseable tool calls, and shows them as an issue list above the step logs.
+  The stored output starts with the launch command line (binary, model path,
+  and any extra arguments), so it is subject to the same history retention,
+  export, and deletion as the rest of the run; turn the toggle off to keep
+  server output out of history entirely. When the line cap is reached a single
+  marker records that the tail was not stored.
 
 ### Generation settings
 

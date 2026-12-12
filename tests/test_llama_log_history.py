@@ -307,3 +307,21 @@ def test_real_reader_thread_output_is_persisted(env, tmp_path: Path) -> None:
     ]
     assert any("error loading model" in text for text in texts)
     assert any("stopped unexpectedly" in text for text in texts)
+
+
+def test_llama_history_redacts_configured_secrets(env) -> None:
+    secret = "sk-test-llama-secret-1234"
+    env["provider"].lines = [f"request failed for key {secret}"]
+    options = _options(env)
+    options["api_key"] = secret
+
+    snapshot = env["manager"].start(["one.md"], options)
+    _wait_idle(env["manager"])
+
+    texts = [
+        log["text"]
+        for log in env["store"].get_stream_logs(snapshot["run"]["id"], "llama")
+    ]
+    assert texts
+    assert all(secret not in text for text in texts)
+    assert any("••••••" in text for text in texts)
