@@ -71,15 +71,16 @@ _RULES = [
         r"stopped unexpectedly",
         r"exited with code",
     ),
+    # Only match wording that reports an actual overflow/shift. Bare
+    # ``n_past`` appears in healthy per-slot progress lines ("prompt
+    # processing progress, n_past = 512"), so it cannot be used here.
     _rule(
         "warning",
         "context",
         "The model ran out of context",
         r"context shift",
         r"context is full",
-        r"exceeds? (?:the )?context",
-        r"n_past",
-        r"slot context",
+        r"exceeds? (?:the )?context window",
     ),
     _rule(
         "warning",
