@@ -110,6 +110,11 @@ class FakeRegistry:
     def workflow_config(self, workflow_id: str, options: dict) -> dict:
         return {}
 
+    #: Present in the registry API added by the MCP tool-sources work. The
+    #: fake stays usable whether or not that change has landed on main.
+    def enabled_tool_sources(self, options: dict) -> list:
+        return []
+
 
 def _wait_idle(manager: RunManager, timeout: float = 10.0) -> None:
     deadline = time.monotonic() + timeout
