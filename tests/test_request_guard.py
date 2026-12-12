@@ -311,6 +311,66 @@ def test_secrets_are_redacted_from_log_text(client):
     assert "sk-super-secret" not in redacted
 
 
+def test_env_block_values_are_redacted_from_log_text(client):
+    _test_client, app_module = client
+    from handoff_runner.runner import _collect_secrets, _redact
+
+    env = "GITHUB_PERSONAL_ACCESS_TOKEN=ghp_env_secret\nDEBUG=1"
+    options = {"plugin_config": {"mcp-github": {"env": env}}}
+    registry = app_module.registry
+    original = registry.secret_keys
+    registry.secret_keys = lambda: ["plugin.mcp-github.env"]  # type: ignore[method-assign]
+    try:
+        secrets = _collect_secrets(options, registry)
+    finally:
+        registry.secret_keys = original  # type: ignore[method-assign]
+
+    assert env in secrets
+    assert "ghp_env_secret" in secrets
+    text = "env block=" + env + " token=ghp_env_secret"
+    redacted = _redact(text, secrets)
+    assert "ghp_env_secret" not in redacted
+
+
+def test_authorization_header_values_are_redacted_from_log_text(client):
+    _test_client, app_module = client
+    from handoff_runner.runner import _collect_secrets, _redact
+
+    headers = "Authorization=Bearer ghp_header_secret\nX-MCP-Lockdown=true"
+    options = {"plugin_config": {"mcp-github": {"headers": headers}}}
+    registry = app_module.registry
+    original = registry.secret_keys
+    registry.secret_keys = lambda: ["plugin.mcp-github.headers"]  # type: ignore[method-assign]
+    try:
+        secrets = _collect_secrets(options, registry)
+    finally:
+        registry.secret_keys = original  # type: ignore[method-assign]
+
+    assert headers in secrets
+    assert "Bearer ghp_header_secret" in secrets
+    assert "ghp_header_secret" in secrets
+    redacted = _redact("token=ghp_header_secret", secrets)
+    assert "ghp_header_secret" not in redacted
+
+
+def test_single_line_authorization_header_is_redacted(client):
+    _test_client, app_module = client
+    from handoff_runner.runner import _collect_secrets, _redact
+
+    headers = "Authorization=Bearer ghp_single_line"
+    options = {"plugin_config": {"mcp-github": {"headers": headers}}}
+    registry = app_module.registry
+    original = registry.secret_keys
+    registry.secret_keys = lambda: ["plugin.mcp-github.headers"]  # type: ignore[method-assign]
+    try:
+        secrets = _collect_secrets(options, registry)
+    finally:
+        registry.secret_keys = original  # type: ignore[method-assign]
+
+    redacted = _redact("token=ghp_single_line", secrets)
+    assert "ghp_single_line" not in redacted
+
+
 # -- permissions -------------------------------------------------------------
 def test_database_and_data_dir_are_owner_only(client):
     _test_client, app_module = client
