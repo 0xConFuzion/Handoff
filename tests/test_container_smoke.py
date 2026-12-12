@@ -20,12 +20,16 @@ import json
 import os
 import shutil
 import subprocess
+import time
+import urllib.request
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE = "handoff-runner-step3-smoke:latest"
+# CI builds the image once and exports SMOKE_IMAGE, so this module and the MCP
+# container tests reuse it instead of each running their own docker build.
+IMAGE = os.environ.get("SMOKE_IMAGE", "handoff-runner-step3-smoke:latest")
 
 # compose.yaml runs the container with apparmor=unconfined. CI loads the
 # shipped hardened profile (deploy/apparmor/handoff-runner) and points this at
@@ -52,6 +56,9 @@ def _docker_available() -> bool:
 def image():
     if not _docker_available():
         pytest.skip("Docker is not available")
+    if _docker("image", "inspect", IMAGE).returncode == 0:
+        yield IMAGE
+        return
     build = _docker(
         "build", "-t", IMAGE, "-f", str(ROOT / "Dockerfile"), str(ROOT)
     )
@@ -216,3 +223,63 @@ def test_container_sandbox_confines_commands(image, tmp_path):
     assert out["root_file_in_container"] is False
     assert out["app_blocked"] is True
     assert out["app_file_in_container"] is False
+
+
+@pytest.mark.e2e
+def test_compose_files_validate():
+    """Both shipped compose files resolve with the docker compose CLI."""
+    if not _docker_available():
+        pytest.skip("Docker is not available")
+    if _docker("compose", "version").returncode != 0:
+        pytest.skip("docker compose plugin is not available")
+    for name in ("compose.yaml", "compose.vulkan.yaml"):
+        result = _docker("compose", "-f", str(ROOT / name), "config", "-q")
+        assert result.returncode == 0, f"{name}:\n{result.stderr[-2000:]}"
+
+
+@pytest.mark.e2e
+def test_image_boots_and_serves_healthz(image):
+    """The image starts the real app and /healthz answers 200."""
+    if not _docker_available():
+        pytest.skip("Docker is not available")
+    name = "handoff-boot-smoke"
+    _docker("rm", "-f", name)
+    run = _docker(
+        "run",
+        "--detach",
+        "--name",
+        name,
+        "-p",
+        "127.0.0.1:18765:8765",
+        image,
+    )
+    assert run.returncode == 0, run.stderr[-2000:]
+    try:
+        probe = (
+            "import sys, urllib.request\n"
+            "try:\n"
+            "    with urllib.request.urlopen("
+            "'http://127.0.0.1:8765/healthz', timeout=3) as r:\n"
+            "        sys.exit(0 if r.status == 200 else 1)\n"
+            "except Exception:\n"
+            "    sys.exit(1)\n"
+        )
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            if _docker("exec", name, "python", "-c", probe).returncode == 0:
+                break
+            time.sleep(1)
+        else:
+            logs = _docker("logs", name)
+            raise AssertionError(
+                "container did not answer /healthz within 90s:\n"
+                f"{logs.stdout[-2000:]}\n{logs.stderr[-2000:]}"
+            )
+        # The published port serves the same endpoint from the host.
+        with urllib.request.urlopen(
+            "http://127.0.0.1:18765/healthz", timeout=5
+        ) as response:
+            assert response.status == 200
+    finally:
+        _docker("rm", "-f", name)
+

@@ -3,4 +3,5 @@ flask-compress>=1.15.0
 
 # Testing
 pytest>=9.2.0
+pytest-xdist>=3.8
 playwright>=1.65.3

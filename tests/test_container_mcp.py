@@ -14,6 +14,7 @@ They skip when Docker is not available.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -21,7 +22,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE = "handoff-runner-mcp-smoke:latest"
+# CI builds the image once and exports SMOKE_IMAGE, so this module and the
+# sandbox smoke test reuse it instead of each running their own docker build.
+IMAGE = os.environ.get("SMOKE_IMAGE", "handoff-runner-mcp-smoke:latest")
 
 
 def _docker(*args: str, timeout: int = 900) -> subprocess.CompletedProcess:
@@ -43,6 +46,9 @@ def _docker_available() -> bool:
 def image():
     if not _docker_available():
         pytest.skip("Docker is not available")
+    if _docker("image", "inspect", IMAGE).returncode == 0:
+        yield IMAGE
+        return
     build = _docker(
         "build", "-t", IMAGE, "-f", str(ROOT / "Dockerfile"), str(ROOT)
     )
