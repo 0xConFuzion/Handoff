@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -120,6 +121,28 @@ def test_prefix_is_configurable(workflow, tmp_path):
     repo = _repo(tmp_path)
     workflow.before_item(_ctx(repo, "alpha.md", 3, []), {"branch_prefix": "bot"})
     assert _current(repo) == "bot/run-3-alpha"
+
+
+def test_branch_switch_failure_fails_the_item(workflow, tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    module = sys.modules[workflow.__class__.__module__]
+    real_git = module._git
+
+    def failing_git(workdir, *args):
+        if args and args[0] == "switch":
+            return subprocess.CompletedProcess(
+                ["git", *args], 1, "", "fatal: cannot switch branches"
+            )
+        return real_git(workdir, *args)
+
+    monkeypatch.setattr(module, "_git", failing_git)
+
+    result = workflow.before_item(_ctx(repo, "alpha.md", 7, []), {})
+
+    assert result is not None
+    assert result.error
+    assert "could not switch" in result.error
+    assert _current(repo) == "main"
 
 
 def test_non_repository_is_skipped(workflow, tmp_path):

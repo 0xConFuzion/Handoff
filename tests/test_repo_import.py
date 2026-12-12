@@ -84,6 +84,26 @@ def test_parse_rejects_empty_url():
         repo_import.parse_repo_url("  ")
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://github.com/owner/repo/tree/main",
+        "https://github.com/owner/repo/blob/main/README.md",
+        "https://github.com/owner/repo/issues",
+        "https://github.com/owner/repo/pull/12",
+        "git@github.com:owner/repo/tree/main",
+    ],
+)
+def test_parse_rejects_github_web_subpaths(url):
+    with pytest.raises(repo_import.RepoImportError, match="repository URL"):
+        repo_import.parse_repo_url(url)
+
+
+def test_parse_github_url_requires_owner_and_repo():
+    with pytest.raises(repo_import.RepoImportError, match="owner and a repository"):
+        repo_import.parse_repo_url("https://github.com/owner")
+
+
 def test_parse_file_url(tmp_path):
     parsed = repo_import.parse_repo_url(f"file://{tmp_path}")
     assert parsed["local"] is True
@@ -98,6 +118,12 @@ def test_parse_file_url(tmp_path):
         ("../evil", "evil"),
         ("", "repo"),
         ("--flag", "flag"),
+        ("con", "_con"),
+        ("NUL", "_NUL"),
+        ("COM1", "_COM1"),
+        ("LPT9", "_LPT9"),
+        ("con.txt", "_con.txt"),
+        ("../nul", "_nul"),
     ],
 )
 def test_safe_repo_name(raw, expected):
@@ -169,6 +195,27 @@ def test_temp_backup_listing_and_delete(app_dirs):
     assert entries[0]["target"] == str(target)
     repo_import.delete_temp_backup(manifest["path"])
     assert repo_import.list_temp_backups() == []
+
+
+def test_list_temp_backups_skips_a_zip_deleted_during_the_listing(
+    app_dirs, monkeypatch
+):
+    target = _workspace_with_noise(app_dirs)
+    good = repo_import.create_temp_backup(target)
+    ghost = repo_import.create_temp_backup(target)
+    ghost_path = Path(ghost["path"])
+    real_stat = Path.stat
+
+    def flaky_stat(self, *args, **kwargs):
+        if self == ghost_path:
+            raise FileNotFoundError(str(self))
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", flaky_stat)
+
+    entries = repo_import.list_temp_backups()
+
+    assert [entry["path"] for entry in entries] == [good["path"]]
 
 
 def test_prune_temp_backups_keeps_recent_and_drops_old(app_dirs):

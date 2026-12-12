@@ -478,8 +478,11 @@ class BaseToolSource:
     hides non-read-only tools during read-only (planning) passes.
 
     ``list_tools`` returns MCP-style tool dicts: ``name``, ``description``,
-    ``inputSchema``, and optional ``annotations`` (``readOnlyHint`` marks a
-    tool safe for read-only passes). ``call_tool`` returns the text result.
+    ``inputSchema``, and optional ``annotations``. A ``readOnlyHint`` is the
+    server's own claim; it only makes a tool side-effect-free when the operator
+    explicitly trusts that server or names the tool, and read-only (planning)
+    passes only expose tools trusted that way. ``call_tool`` returns the text
+    result.
     """
 
     id = "base-tool-source"

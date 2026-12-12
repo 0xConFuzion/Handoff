@@ -397,3 +397,9 @@ class TestHttpCredentialSafety:
             item for item in McpToolSource.config_schema if item["key"] == "env"
         )
         assert field["type"] == "secret_textarea"
+
+    def test_http_headers_field_is_a_secret_textarea(self):
+        field = next(
+            item for item in McpToolSource.config_schema if item["key"] == "headers"
+        )
+        assert field["type"] == "secret_textarea"

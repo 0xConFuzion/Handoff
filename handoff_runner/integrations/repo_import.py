@@ -41,6 +41,15 @@ EXTRA_SKIP_NAMES = {
     ".parcel-cache",
 }
 
+_WINDOWS_RESERVED_NAMES = {
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    *(f"COM{index}" for index in range(1, 10)),
+    *(f"LPT{index}" for index in range(1, 10)),
+}
+
 _CREDENTIAL_HELPER = (
     '!f() { echo username=x-access-token; echo "password=$GIT_IMPORT_TOKEN"; }; f'
 )
@@ -182,6 +191,17 @@ def parse_repo_url(raw: object) -> dict:
     parts = [part for part in path.strip("/").split("/") if part]
     if not host or not parts:
         raise RepoImportError("The repository URL is missing a host or repository name.")
+    if host == "github.com":
+        if len(parts) < 2:
+            raise RepoImportError(
+                "The GitHub URL must include an owner and a repository: "
+                "https://github.com/owner/repo."
+            )
+        if len(parts) > 2:
+            raise RepoImportError(
+                "Use the repository URL (https://github.com/owner/repo), not a "
+                "branch, file, issue, or pull-request view."
+            )
     repo = parts[-1]
     if repo.endswith(".git"):
         repo = repo[:-4]
@@ -198,7 +218,14 @@ def parse_repo_url(raw: object) -> dict:
 def safe_repo_name(name: object) -> str:
     value = re.sub(r"[^A-Za-z0-9._-]+", "-", str(name or "")).strip(".-")
     value = value[:MAX_REPO_NAME].rstrip(".-")
-    return value or "repo"
+    if not value:
+        return "repo"
+    stem = value.split(".", 1)[0].upper()
+    if stem in _WINDOWS_RESERVED_NAMES:
+        # Windows reserves CON/NUL/COM1 … even with an extension. A leading
+        # underscore is valid everywhere and keeps the original name readable.
+        value = ("_" + value)[:MAX_REPO_NAME].rstrip(".-")
+    return value
 
 
 # -- target safety -----------------------------------------------------------
@@ -332,22 +359,34 @@ def list_temp_backups() -> list[dict]:
     if not root.is_dir():
         return []
     entries: list[dict] = []
-    archives = sorted(
-        (path for path in root.glob("*.zip") if path.is_file()),
-        key=lambda path: path.stat().st_mtime,
-        reverse=True,
-    )
-    for archive in archives:
+    try:
+        candidates = list(root.glob("*.zip"))
+    except OSError:
+        return []
+    archives: list[tuple[float, Path]] = []
+    for archive in candidates:
+        try:
+            if archive.is_file():
+                archives.append((archive.stat().st_mtime, archive))
+        except OSError:
+            # Another process deleted or replaced the archive while listing.
+            continue
+    archives.sort(key=lambda item: item[0], reverse=True)
+    for _mtime, archive in archives:
+        try:
+            stat = archive.stat()
+        except OSError:
+            continue
         manifest = _read_manifest(archive)
         manifest["path"] = str(archive)
         manifest.setdefault("name", archive.name)
         manifest.setdefault(
             "created_at",
-            datetime.fromtimestamp(archive.stat().st_mtime)
+            datetime.fromtimestamp(stat.st_mtime)
             .astimezone()
             .isoformat(timespec="seconds"),
         )
-        manifest["archive_bytes"] = archive.stat().st_size
+        manifest["archive_bytes"] = stat.st_size
         manifest["restorable"] = bool(manifest.get("target"))
         entries.append(manifest)
     return entries

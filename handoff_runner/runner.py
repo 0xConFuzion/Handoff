@@ -225,13 +225,19 @@ def _collect_secrets(options: dict[str, Any], registry: Any) -> tuple[str, ...]:
             raw = str((plugin_config.get(plugin_id) or {}).get(field) or "").strip()
             if raw:
                 values.add(raw)
-                # Secret env blocks (KEY=VALUE per line) hide one credential
-                # per line; redact the values too, not only the whole block.
-                if "\n" in raw and re.search(r"(?m)^[A-Za-z_][A-Za-z0-9_]*=", raw):
+                # Secret KEY=VALUE blocks (stdio env or extra headers) hide one
+                # credential per line; redact the values, and the token part of
+                # Authorization-style values, not only the whole block.
+                if re.search(r"(?m)^[A-Za-z][A-Za-z0-9_.-]*=", raw):
                     for line in raw.splitlines():
                         _name, separator, value = line.partition("=")
-                        if separator and value.strip():
-                            values.add(value.strip())
+                        value = value.strip()
+                        if not separator or not value:
+                            continue
+                        values.add(value)
+                        scheme, _, token = value.partition(" ")
+                        if scheme.lower() in {"bearer", "basic", "token"} and token.strip():
+                            values.add(token.strip())
     # Longest first so a secret that contains another is fully masked.
     return tuple(sorted(values, key=len, reverse=True))
 

@@ -3,8 +3,9 @@
 The first item of a run moves the working directory onto
 ``<prefix>run-<run_id>-<slug>``. Later items and retries reuse the branch that
 already exists for the run, so one run never scatters its work across several
-branches. The plugin never fails a run: outside a git repository, or when git
-is unavailable, it logs a warning and lets the handoff continue.
+branches. Outside a git repository, or when git is unavailable, the plugin logs
+a warning and lets the handoff continue. A branch switch that actually fails
+fails the item, so the agent cannot keep writing on the previous branch.
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from handoff_runner.plugin_api import BaseWorkflow, WorkflowContext
+from handoff_runner.plugin_api import BaseWorkflow, WorkflowContext, WorkflowResult
 
 MAX_SLUG = 40
 GIT_TIMEOUT = 30
@@ -100,8 +101,9 @@ class GitBranchPerRunWorkflow(BaseWorkflow):
 
         if result.returncode != 0:
             detail = (result.stderr or result.stdout).strip()
-            ctx.log(f"Git branch per run: could not switch to {branch}: {detail}")
-            return None
+            return WorkflowResult(
+                error=f"Git branch per run could not switch to {branch}: {detail}"
+            )
         ctx.log(f"Working on branch {branch}")
         return None
 

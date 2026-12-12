@@ -711,3 +711,21 @@ class TestRunOptions:
         options = {"plugin_config": {"flow": {"prefix": "bot/"}}}
 
         assert reg.workflow_config("flow", options) == {"prefix": "bot/"}
+
+    def test_mcp_headers_field_is_a_registered_secret(self, plugins_dir):
+        _write_plugin(
+            plugins_dir, "mcp-tools",
+            manifest=_manifest("mcp-tools", kind="tool_source"),
+            entry=(
+                "from handoff_runner.agent.mcp import McpToolSource\n"
+                "TOOL_SOURCE = McpToolSource(id='mcp-tools', name='T')\n"
+            ),
+        )
+        reg = PluginRegistry(plugins_dir)
+        descriptor = _descriptor(reg, "mcp-tools")
+        headers = next(
+            field for field in descriptor["config_schema"] if field["key"] == "headers"
+        )
+
+        assert headers["type"] == "secret_textarea"
+        assert "plugin.mcp-tools.headers" in reg.secret_keys()

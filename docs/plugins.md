@@ -359,6 +359,12 @@ How the core treats contributed tools:
   (`mcp__<plugin-id>__echo`); use `*` to trust every read-only tool from that
   server. The hint is the server's own claim, so it is not trusted by default.
 - Read-only (planning) passes only expose trusted read-only tools.
+- **Upgrade note:** read-only MCP tools now require explicit trust before they
+  skip approval. After upgrading, tools from Context7, Tavily, GitHub, and
+  other MCP servers prompt in `auto_safe` until you enable **Trust read-only
+  annotations** or list them under **Trusted read-only tools**. This is
+  intentional: `readOnlyHint` is the server's own claim, not a security
+  boundary.
 - Arguments are validated against the tool's `inputSchema` (required fields and
   size limits); results are capped to the tool output limit.
 - A server that fails to start is logged and skipped; the run continues with
