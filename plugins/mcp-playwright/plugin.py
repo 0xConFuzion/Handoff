@@ -38,12 +38,13 @@ TOOL_SOURCE = PlaywrightToolSource(
     name="Playwright",
     description="Drive a browser: navigate, click, type, screenshot, and read pages.",
     config_schema=[
-        {"key": "command", "label": "Server command", "type": "text", "default": "npx"},
+        {"key": "command", "label": "Server command", "type": "text", "default": "playwright-mcp"},
         {
             "key": "args",
             "label": "Command arguments",
             "type": "text",
-            "default": "@playwright/mcp@latest",
+            "default": "",
+            "optional": True,
         },
         {
             "key": "headless",

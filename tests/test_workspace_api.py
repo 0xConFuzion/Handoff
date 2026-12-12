@@ -104,6 +104,14 @@ def test_import_rejects_an_invalid_url(client):
         "/api/workspace/import", json={"url": "https://user:pw@github.com/o/r"}
     )
     assert response.status_code == 400
+    assert "credentials" in response.get_json()["error"]
+
+    response = test_client.post(
+        "/api/workspace/import",
+        json={"url": "https://github.com/owner/repo/tree/main"},
+    )
+    assert response.status_code == 400
+    assert "repository URL" in response.get_json()["error"]
 
 
 def test_import_clones_switches_workdir_and_backs_up(client):

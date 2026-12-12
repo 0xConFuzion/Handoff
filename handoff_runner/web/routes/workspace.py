@@ -161,13 +161,21 @@ def api_workspace_import():
         return helpers.error("The repository URL or branch is too long.")
     try:
         parsed = repo_import.parse_repo_url(url)
+    except repo_import.RepoImportError as exc:
+        # URL-shape errors are safe, actionable user input problems.
+        logger.warning("Workspace import URL rejected: %s", exc)
+        return helpers.error(str(exc), 400)
+    try:
         settings = helpers.raw_settings()
         workdir = helpers.resolve_dir(settings["workdir"])
         root = repo_import.workspace_root(workdir, settings)
         target = repo_import.resolve_target(root, parsed["repo"])
     except repo_import.RepoImportError as exc:
         logger.warning("Workspace import rejected: %s", exc)
-        return helpers.error("The repository request was rejected. Check the server log for details.", 400)
+        return helpers.error(
+            "The repository request was rejected. Check the server log for details.",
+            400,
+        )
 
     with deps.workspace_lock:
         if deps.workspace_state.get("state") in ACTIVE_STATES:

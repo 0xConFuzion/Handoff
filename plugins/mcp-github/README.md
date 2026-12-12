@@ -25,6 +25,10 @@ The PAT's repository list is the outer boundary; these fields narrow it further:
 | Excluded tools | `X-MCP-Exclude-Tools` | Hide individual tools by name. |
 | Read-only | `X-MCP-Readonly` | Hides every write tool, even if the token allows writes. |
 
+Use **Extra HTTP headers** only when the endpoint needs additional
+`KEY=VALUE` headers; the PAT still supplies `Authorization` and wins if both
+set it.
+
 Use a fine-grained PAT scoped to the repositories the agent needs. For branch
 work it needs **Contents: Read and write**, **Pull requests: Read and write**,
 and the mandatory **Metadata: Read**. Keep the read-only switch on while you

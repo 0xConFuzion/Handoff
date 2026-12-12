@@ -490,3 +490,32 @@ def test_restore_aborts_when_cancelled_before_clearing(app_dirs):
 
     assert (target / "changed.txt").read_text(encoding="utf-8") == "changed\n"
     assert not (target / "old.txt").exists()
+
+
+class _CancelAfter:
+    """A cancel event whose first *allowed* checks pass, then trip."""
+
+    def __init__(self, allowed: int) -> None:
+        self.allowed = allowed
+        self.calls = 0
+
+    def is_set(self) -> bool:
+        self.calls += 1
+        return self.calls > self.allowed
+
+
+def test_restore_can_be_cancelled_during_extraction(app_dirs):
+    target = app_dirs / "workspace" / "repo"
+    target.mkdir(parents=True)
+    (target / "old.txt").write_text("old\n", encoding="utf-8")
+    manifest = repo_import.create_temp_backup(target)
+    (target / "old.txt").unlink()
+    (target / "changed.txt").write_text("changed\n", encoding="utf-8")
+
+    with pytest.raises(repo_import.RepoImportCancelled, match="cancelled"):
+        repo_import.restore_temp_backup(
+            manifest["path"], app_dirs, cancel_event=_CancelAfter(2)
+        )
+
+    assert (target / "changed.txt").read_text(encoding="utf-8") == "changed\n"
+    assert not (target / "old.txt").exists()

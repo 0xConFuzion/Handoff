@@ -153,6 +153,29 @@ def test_zip_preserves_symlinks_empty_dirs_and_executable_modes(tmp_path):
     assert os.readlink(destination / "link.txt") == "keep.txt"
 
 
+def test_zip_restore_honours_cancellation_during_extraction(tmp_path):
+    work = _make_workdir(tmp_path)
+    backups = tmp_path / "backups"
+    info = _create(work, backups, "run-000011-20261206/01-step")
+    destination = tmp_path / "restored"
+    calls: list[int] = []
+
+    def check_cancel() -> None:
+        calls.append(1)
+        if len(calls) >= 3:
+            raise RuntimeError("cancel restore")
+
+    with pytest.raises(RuntimeError, match="cancel restore"):
+        restore_backup(
+            info["path"],
+            destination,
+            backups_dir=backups,
+            check_cancel=check_cancel,
+        )
+
+    assert len(calls) == 3
+
+
 def test_zip_restore_overwrites_symlink_with_regular_file(tmp_path):
     backups = tmp_path / "backups"
     source = tmp_path / "source"

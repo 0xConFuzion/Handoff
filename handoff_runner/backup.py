@@ -19,7 +19,7 @@ import tempfile
 import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 from handoff_runner.permissions import clamp_archive_mode
 
@@ -650,13 +650,29 @@ def _validated_members(
     return members
 
 
+def _copy_stream(
+    source, handle, check_cancel: Callable[[], None] | None = None
+) -> None:
+    """Copy in chunks so a long restore can observe cancellation."""
+    while True:
+        chunk = source.read(1024 * 1024)
+        if not chunk:
+            return
+        handle.write(chunk)
+        if check_cancel is not None:
+            check_cancel()
+
+
 def _extract_manually(
     archive: tarfile.TarFile,
     members: list[tarfile.TarInfo],
     destination: Path,
+    check_cancel: Callable[[], None] | None = None,
 ) -> None:
     """Fallback extraction for Python versions without ``data_filter``."""
     for member in members:
+        if check_cancel is not None:
+            check_cancel()
         target = _safe_target(destination, member.name)
         target.parent.mkdir(parents=True, exist_ok=True)
         if member.isdir():
@@ -676,17 +692,23 @@ def _extract_manually(
             if extracted is None:
                 continue
             with target.open("wb") as handle:
-                shutil.copyfileobj(extracted, handle)
+                _copy_stream(extracted, handle, check_cancel)
             os.chmod(target, member.mode & 0o777)
 
 
-def _extract_archive(archive_path: Path, destination: Path) -> None:
+def _extract_archive(
+    archive_path: Path,
+    destination: Path,
+    check_cancel: Callable[[], None] | None = None,
+) -> None:
     destination = destination.expanduser().resolve()
     try:
         destination.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise BackupError(f"Could not create the working directory: {exc}") from exc
 
+    if check_cancel is not None:
+        check_cancel()
     try:
         with tarfile.open(archive_path, mode="r:gz") as archive:
             members = _validated_members(archive, destination)
@@ -696,13 +718,15 @@ def _extract_archive(archive_path: Path, destination: Path) -> None:
                         destination, members=members, filter="data"
                     )
                 except TypeError:  # pragma: no cover - pre-backport Python
-                    _extract_manually(archive, members, destination)
+                    _extract_manually(archive, members, destination, check_cancel)
             else:  # pragma: no cover - exercised on older Python 3.10 builds
-                _extract_manually(archive, members, destination)
+                _extract_manually(archive, members, destination, check_cancel)
     except BackupError:
         raise
     except (OSError, tarfile.TarError) as exc:
         raise BackupError(f"Could not restore the backup: {exc}") from exc
+    if check_cancel is not None:
+        check_cancel()
 
 
 def _zip_mode(info: zipfile.ZipInfo) -> int:
@@ -728,16 +752,24 @@ def _validate_zip_member(info: zipfile.ZipInfo, destination: Path) -> Path:
     return target
 
 
-def _extract_zip(archive_path: Path, destination: Path) -> None:
+def _extract_zip(
+    archive_path: Path,
+    destination: Path,
+    check_cancel: Callable[[], None] | None = None,
+) -> None:
     destination = destination.expanduser().resolve()
     try:
         destination.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise BackupError(f"Could not create the working directory: {exc}") from exc
 
+    if check_cancel is not None:
+        check_cancel()
     try:
         with zipfile.ZipFile(archive_path) as archive:
             for info in archive.infolist():
+                if check_cancel is not None:
+                    check_cancel()
                 target = _validate_zip_member(info, destination)
                 mode = _zip_mode(info)
                 if info.is_dir() or stat.S_ISDIR(mode):
@@ -765,7 +797,7 @@ def _extract_zip(archive_path: Path, destination: Path) -> None:
                 if target.is_symlink() or target.is_file():
                     target.unlink()
                 with archive.open(info) as source, target.open("wb") as handle:
-                    shutil.copyfileobj(source, handle)
+                    _copy_stream(source, handle, check_cancel)
                 if mode:
                     clamped_mode = clamp_archive_mode(mode & 0o7777, is_dir=False)
                     os.chmod(target, clamped_mode)
@@ -780,24 +812,29 @@ def restore_backup(
     workdir: str | Path,
     *,
     backups_dir: str | Path | None = None,
+    check_cancel: Callable[[], None] | None = None,
 ) -> dict:
     """Restore an archive or legacy uncompressed snapshot over *workdir*."""
     target = _resolve_backup(path, backups_dir)
     if not target.exists():
         raise BackupError(f"Backup not found: {target}")
     destination = Path(workdir).expanduser().resolve()
+    if check_cancel is not None:
+        check_cancel()
 
     if target.is_file() and target.name.endswith(ARCHIVE_SUFFIX):
-        _extract_zip(target, destination)
+        _extract_zip(target, destination, check_cancel)
         kind = "archive"
         archive_format = "zip"
     elif target.is_file() and _is_legacy_archive(target.name):
-        _extract_archive(target, destination)
+        _extract_archive(target, destination, check_cancel)
         kind = "archive"
         archive_format = "tar.gz"
     elif target.is_dir():
         try:
             destination.mkdir(parents=True, exist_ok=True)
+            if check_cancel is not None:
+                check_cancel()
             shutil.copytree(
                 target,
                 destination,
@@ -811,6 +848,8 @@ def restore_backup(
         archive_format = "directory"
     else:
         raise BackupError(f"Unsupported backup: {target}")
+    if check_cancel is not None:
+        check_cancel()
 
     return {
         "path": str(target),

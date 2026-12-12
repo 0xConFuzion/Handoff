@@ -44,6 +44,12 @@ TOOL_SOURCE = GithubToolSource(
         },
         {"key": "token", "label": "Personal access token", "type": "secret", "optional": True},
         {
+            "key": "headers",
+            "label": "Extra HTTP headers (KEY=VALUE per line)",
+            "type": "secret_textarea",
+            "optional": True,
+        },
+        {
             "key": "toolsets",
             "label": "Toolsets (comma separated)",
             "type": "text",

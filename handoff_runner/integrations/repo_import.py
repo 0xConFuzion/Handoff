@@ -472,7 +472,11 @@ def restore_temp_backup(
     _require_complete_backup(safety, "pre-restore")
     staging = Path(tempfile.mkdtemp(prefix=".handoff-restore-", dir=str(target.parent)))
     try:
-        backup.restore_backup(archive, staging)
+        backup.restore_backup(
+            archive,
+            staging,
+            check_cancel=lambda: _raise_if_cancelled(cancel_event),
+        )
         _raise_if_cancelled(cancel_event)
         try:
             (staging / backup.MANIFEST_NAME).unlink()

@@ -346,6 +346,11 @@ For anything non-standard, subclass `BaseToolSource` from
 `handoff_runner.plugin_api` and implement `list_tools(options)` and
 `call_tool(name, arguments, options)` yourself.
 
+`McpToolSource` accepts `command`/`args`/`env` for a stdio server, or
+`url`/`api_key`/`headers` for HTTP. `headers` is a secret `KEY=VALUE` block (one
+header per line) and is merged into every request; an API key still wins for
+`Authorization`. The Context7, Tavily, and GitHub plugins expose this field.
+
 How the core treats contributed tools:
 
 - Names are namespaced as `mcp__<plugin-id>__<tool>` (sanitized and capped at

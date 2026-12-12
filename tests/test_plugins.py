@@ -729,3 +729,29 @@ class TestRunOptions:
 
         assert headers["type"] == "secret_textarea"
         assert "plugin.mcp-tools.headers" in reg.secret_keys()
+
+
+def test_reload_plugins_closes_tool_sources_before_dropping_them(monkeypatch):
+    from handoff_runner.web import deps
+
+    events: list[str] = []
+
+    class FakeRegistry:
+        def close_tool_sources(self):
+            events.append("close_tool_sources")
+
+        def reload(self):
+            events.append("reload")
+
+    registry = FakeRegistry()
+    monkeypatch.setattr(deps, "stop_services", lambda: events.append("stop_services"))
+    monkeypatch.setattr(deps, "start_services", lambda: events.append("start_services"))
+    monkeypatch.setattr(deps, "registry", registry, raising=False)
+
+    assert deps.reload_plugins() is registry
+    assert events == [
+        "stop_services",
+        "close_tool_sources",
+        "reload",
+        "start_services",
+    ]

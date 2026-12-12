@@ -168,6 +168,7 @@ def apply_service_state() -> None:
 def reload_plugins() -> PluginRegistry:
     """Reload manifests without leaving old service threads behind."""
     stop_services()
+    registry.close_tool_sources()
     registry.reload()
     start_services()
     return registry

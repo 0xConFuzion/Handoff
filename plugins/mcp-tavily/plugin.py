@@ -16,6 +16,12 @@ TOOL_SOURCE = McpToolSource(
         },
         {"key": "api_key", "label": "API key", "type": "secret", "optional": True},
         {
+            "key": "headers",
+            "label": "Extra HTTP headers (KEY=VALUE per line)",
+            "type": "secret_textarea",
+            "optional": True,
+        },
+        {
             "key": "command",
             "label": "Command (stdio fallback)",
             "type": "text",

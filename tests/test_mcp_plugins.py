@@ -46,6 +46,31 @@ def test_stdio_env_is_a_secret_field(registry, plugin_id):
     assert f"plugin.{plugin_id}.env" in registry.secret_keys()
 
 
+@pytest.mark.parametrize("plugin_id", ["mcp-github", "mcp-context7", "mcp-tavily"])
+def test_http_tool_sources_expose_secret_headers(registry, plugin_id):
+    descriptor = next(
+        item for item in registry.descriptors if item["id"] == plugin_id
+    )
+    headers = next(
+        field for field in descriptor["config_schema"] if field["key"] == "headers"
+    )
+    assert headers["type"] == "secret_textarea"
+    assert f"plugin.{plugin_id}.headers" in registry.secret_keys()
+
+
+def test_playwright_defaults_to_the_global_command(registry):
+    config = registry.config_for("mcp-playwright", {})
+
+    assert config["command"] == "playwright-mcp"
+    assert config["args"] == ""
+
+
+def test_taskmanager_defaults_to_the_bundled_command(registry):
+    config = registry.config_for("mcp-taskmanager", {})
+
+    assert config["command"] == "mcp-shrimp-task-manager"
+
+
 def test_playwright_headless_is_a_toggle(registry):
     source = registry.tool_source("mcp-playwright")
     headless = source._options({"headless": "1"})

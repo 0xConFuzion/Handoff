@@ -12,7 +12,12 @@ TOOL_SOURCE = McpToolSource(
     name="Taskmanager",
     description="Plan, split, and track tasks with the Taskmanager MCP server.",
     config_schema=[
-        {"key": "command", "label": "Server command", "type": "text"},
+        {
+            "key": "command",
+            "label": "Server command",
+            "type": "text",
+            "default": "mcp-shrimp-task-manager",
+        },
         {"key": "args", "label": "Command arguments", "type": "text", "optional": True},
         {
             "key": "env",
