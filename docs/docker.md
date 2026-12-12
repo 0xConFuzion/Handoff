@@ -202,9 +202,11 @@ rejected even when the port is reachable.
 ## Test tooling in the image
 
 The image is also the agent's workspace, so it ships the tools a project needs
-to test itself: `pip` (kept in `/opt/venv`), `pytest`, and Playwright with a
-shared Chromium build in the `runner` user's browser cache. Both the bare and
-the Vulkan images inherit this layer.
+to test itself: `pip` (kept in `/opt/venv`), `pytest`, and Playwright with one
+Chromium build in the `runner` user's browser cache. The Playwright MCP server
+tracks a different Playwright release, so it is pointed at that same binary
+(`PLAYWRIGHT_MCP_EXECUTABLE_PATH`) instead of downloading a second browser.
+Both the bare and the Vulkan images inherit this layer.
 
 To use a project's own dependencies, create a virtual environment in the
 mounted workspace; it lives on the host and survives container recreates:
@@ -214,8 +216,8 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m pytest -q
 ```
 
-Playwright reuses the image's Chromium (the default cache path), so no browser
-download is needed.
+Python Playwright and the MCP browser use the same Chromium, so no browser
+download is needed at runtime.
 
 ## What is identical
 

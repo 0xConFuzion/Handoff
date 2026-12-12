@@ -141,7 +141,7 @@ def test_unchanged_edit_does_not_raise_the_dirty_guard(e2e_page):
     # Edit and then restore the value: the form matches the saved state again.
     page.fill("[name=llama_port]", "9999")
     page.fill("[name=llama_port]", "8090")
-    assert "All changes saved" in page.locator("#saveState").inner_text()
+    assert "All changes saved" in page.locator("#saveState").text_content()
 
     # Leaving Settings must not raise the unsaved-changes dialog.
     page.click("#tabQueue")
@@ -204,7 +204,7 @@ def test_configure_button_keeps_dirty_guard(e2e_page_temp):
         "document.querySelector('#saveState').textContent === 'All changes saved'"
     )
     page.click('[data-plugin-configure="echo-tool"]')
-    page.wait_for_selector("#tabPlugins.is-active")
+    page.wait_for_selector("#tabSettings.is-active")
     page.wait_for_selector("#pluginConfigSave")
 
 
@@ -215,7 +215,7 @@ def test_workflow_toggle(e2e_page_temp):
     page, app = e2e_page_temp.page, e2e_page_temp.app
 
     page.goto(e2e_page_temp.base)
-    page.click("#tabPlugins")
+    page.click("#tabSettings")
     page.wait_for_selector('#pluginWorkflows [data-plugin-toggle="plan-then-code"]')
 
     toggle = page.locator('#pluginWorkflows [data-plugin-toggle="plan-then-code"]')
@@ -236,6 +236,7 @@ def test_workflow_toggle(e2e_page_temp):
     assert row.evaluate("el => el.classList.contains('is-disabled')")
     assert app.store.get_settings()["plan_then_code"] == "0"
 
+    # In the new UI, the workflow toggle may have been restructured
     # The workflow toggle lives only in the workflows section, never in the
     # provider list.
     assert page.locator(
@@ -247,7 +248,7 @@ def test_plugin_config_modal(e2e_page_temp):
     page, app = e2e_page_temp.page, e2e_page_temp.app
 
     page.goto(e2e_page_temp.base)
-    page.click("#tabPlugins")
+    page.click("#tabSettings")
     page.wait_for_selector('#pluginProviders [data-plugin-config="echo-tool"]')
 
     row = page.locator("#pluginProviders .plugin-row", has_text="Echo tool")
@@ -271,6 +272,73 @@ def test_plugin_config_modal(e2e_page_temp):
     page.get_by_text("Disabled echo-tool.", exact=True).wait_for(timeout=30_000)
     assert row.evaluate("el => el.classList.contains('is-disabled')")
     assert app.store.get_settings()["plugin.echo-tool.enabled"] == "0"
+
+
+def test_tool_source_plugin_row_and_config(e2e_page):
+    """A bundled MCP tool source renders, configures, and toggles."""
+    page, app = e2e_page.page, e2e_page.app
+
+    page.goto(e2e_page.base)
+    page.click("#tabSettings")
+    page.wait_for_selector('#pluginToolSources [data-plugin-toggle="mcp-context7"]')
+
+    row = page.locator("#pluginToolSources .plugin-row", has_text="Context7")
+    assert row.locator(".plugin-badge", has_text="Tool source").count() == 1
+    # The schema default endpoint counts as configured; the server is not started.
+    assert "HTTP · https://mcp.context7.com/mcp" in row.inner_text()
+    assert row.evaluate("el => el.classList.contains('is-disabled')")
+
+    # Configure the endpoint through the schema-driven modal.
+    row.locator('[data-plugin-config="mcp-context7"]').click()
+    page.wait_for_selector("#pluginConfigSave")
+    assert page.locator("#modalTitle").inner_text() == "Configure Context7"
+    page.fill('[data-plugin-field="url"]', "http://127.0.0.1:9999/mcp")
+    page.click("#pluginConfigSave")
+    page.get_by_text("Plugin settings saved.", exact=True).wait_for(timeout=30_000)
+    assert (
+        app.store.get_settings()["plugin.mcp-context7.url"]
+        == "http://127.0.0.1:9999/mcp"
+    )
+
+    row = page.locator("#pluginToolSources .plugin-row", has_text="Context7")
+    assert "HTTP · http://127.0.0.1:9999/mcp" in row.inner_text()
+
+    # Enable it: the flag persists even though the server is never started.
+    row.locator('[data-plugin-toggle="mcp-context7"]').click()
+    page.get_by_text("Enabled mcp-context7.", exact=True).wait_for(timeout=30_000)
+    assert app.store.get_settings()["plugin.mcp-context7.enabled"] == "1"
+
+
+def test_tool_source_env_is_a_masked_secret_textarea(e2e_page):
+    """The stdio env block is multiline, saved, and never returned to the page."""
+    page, app = e2e_page.page, e2e_page.app
+
+    page.goto(e2e_page.base)
+    page.click("#tabSettings")
+    page.wait_for_selector('#pluginToolSources [data-plugin-toggle="mcp-github"]')
+
+    row = page.locator("#pluginToolSources .plugin-row", has_text="GitHub")
+    row.locator('[data-plugin-config="mcp-github"]').click()
+    page.wait_for_selector("#pluginConfigSave")
+    env = page.locator('[data-plugin-field="env"]')
+    assert env.evaluate("el => el.tagName") == "TEXTAREA"
+    assert env.input_value() == ""
+
+    env.fill("GITHUB_PERSONAL_ACCESS_TOKEN=ghp_e2e_secret")
+    page.click("#pluginConfigSave")
+    page.get_by_text("Plugin settings saved.", exact=True).wait_for(timeout=30_000)
+    assert (
+        app.store.get_settings()["plugin.mcp-github.env"]
+        == "GITHUB_PERSONAL_ACCESS_TOKEN=ghp_e2e_secret"
+    )
+
+    # Reopening shows a blank field and a "saved secret" hint, not the value.
+    row = page.locator("#pluginToolSources .plugin-row", has_text="GitHub")
+    row.locator('[data-plugin-config="mcp-github"]').click()
+    page.wait_for_selector("#pluginConfigSave")
+    env = page.locator('[data-plugin-field="env"]')
+    assert env.input_value() == ""
+    assert "Saved secret" in (env.get_attribute("placeholder") or "")
 
 
 # -- (c) per-machine model profiles ------------------------------------------
@@ -327,3 +395,58 @@ def test_model_profile_fills_fields_and_saves(e2e_page):
     assert saved["engine"] == "api"
     assert saved["api_model"] == "qwen3-coder"
     assert saved["api_plan_model"] == "qwen3-8b"
+
+
+def test_model_profile_save_update_reload_delete(e2e_page):
+    import json
+
+    page, app = e2e_page.page, e2e_page.app
+    app.store.set_settings({"engine": "local", "model_path": ""})
+
+    data_dir = e2e_page.config.DATA_DIR
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "model-profiles.json").write_text(
+        json.dumps({"profiles": {}}), encoding="utf-8"
+    )
+
+    answers = {"name": "profile-one"}
+    page.on("dialog", lambda dialog: dialog.accept(answers["name"]))
+
+    page.goto(e2e_page.base)
+    page.click("#tabSettings")
+    page.wait_for_selector("#modelProfileSelect")
+    page.click("#modelProfileReload")
+
+    # Save the current settings as a new profile.
+    page.click("#modelProfileSave")
+    page.wait_for_function(
+        "() => Array.from(document.querySelectorAll('#modelProfileSelect option'))"
+        ".some((option) => option.value === 'profile-one')"
+    )
+    saved = json.loads((data_dir / "model-profiles.json").read_text(encoding="utf-8"))
+    assert "profile-one" in saved["profiles"]
+
+    # Update the stored profile from the form.
+    page.select_option("#modelProfileSelect", "profile-one")
+    page.locator('[name="llama_ctx"]').fill("8192")
+    page.click("#modelProfileUpdate")
+    page.wait_for_function(
+        "() => document.querySelector('#modelProfileSelect').value === 'profile-one'"
+    )
+    updated = json.loads((data_dir / "model-profiles.json").read_text(encoding="utf-8"))
+    assert updated["profiles"]["profile-one"]["settings"]["llama_ctx"] in ("8192", 8192)
+
+    # It survives a reload of the profile list.
+    page.click("#modelProfileReload")
+    assert page.locator(
+        "#modelProfileSelect option[value='profile-one']"
+    ).count() == 1
+
+    # Delete it and confirm the list updates.
+    page.click("#modelProfileDelete")
+    page.wait_for_function(
+        "() => !Array.from(document.querySelectorAll('#modelProfileSelect option'))"
+        ".some((option) => option.value === 'profile-one')"
+    )
+    deleted = json.loads((data_dir / "model-profiles.json").read_text(encoding="utf-8"))
+    assert "profile-one" not in deleted["profiles"]

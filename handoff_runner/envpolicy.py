@@ -19,6 +19,9 @@ ENV_ALLOWLIST = (
     "VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME", "SSL_CERT_FILE",
     "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
     "http_proxy", "https_proxy", "no_proxy",
+    # Path to the single Chromium shipped by the container image; the
+    # Playwright MCP server is pointed at it instead of a second browser.
+    "PLAYWRIGHT_MCP_EXECUTABLE_PATH",
 )
 
 

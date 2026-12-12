@@ -58,6 +58,14 @@ The switch on a row includes or pauses a handoff.
 - Paused rows are dimmed and carry a `Paused` badge.
 - When no handoff is enabled `Run` is disabled and explains why.
 
+### GitHub read-only
+
+When the GitHub MCP tool source is enabled, a row's menu has a **GitHub
+read-only** item, and the import dialog has the same switch. Marking a handoff
+makes the GitHub server hide every write tool for its run, and a `GitHub RO`
+badge marks the row. The plugin-level read-only switch still applies on top:
+these limits only narrow what the PAT allows, never widen it.
+
 ### Context from previous runs
 
 Each row can show:
@@ -197,6 +205,8 @@ History stores every run with:
 - working directory
 - per-file status, exit code, note, and timestamps
 - full stdout/stderr/system logs
+- llama.cpp server output from managed local runs (stream `llama`), when
+  **Keep llama.cpp server logs** is enabled in Data & backups
 
 ### Search and filters
 
@@ -224,6 +234,12 @@ first-run empty state.
 - **Expand failed**, **Collapse all**, and **Jump to first failure**.
 - Each item expands independently. Logs are loaded lazily on first open.
 - Per-item duration and exit code.
+- For managed llama.cpp runs, a **llama.cpp issues** panel lists detected
+  problems (crash, OOM, GPU error, model load failure, unexpected server exit,
+  context pressure, tool call errors) with the offending log line. **Hide llama.cpp logs** filters the
+  server output out of the expanded item logs.
+- The run list badges cached llama.cpp error/warning counts, so a run that
+  crashed or ran out of memory is visible without opening it.
 - **Export log** downloads a `.log` with all items and output.
 - **Re-run N files**.
 - **Delete run** removes only that run and its output.

@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from handoff_runner import config, sandbox, task_import
+from handoff_runner.llama_log_analysis import analyze_llama_logs
 from handoff_runner.envpolicy import ENV_ALLOWLIST, allowlisted_environ  # noqa: F401
 from handoff_runner.tasks import (
     TaskError,
@@ -225,6 +226,19 @@ def _collect_secrets(options: dict[str, Any], registry: Any) -> tuple[str, ...]:
             raw = str((plugin_config.get(plugin_id) or {}).get(field) or "").strip()
             if raw:
                 values.add(raw)
+                # Secret KEY=VALUE blocks (stdio env or extra headers) hide one
+                # credential per line; redact the values, and the token part of
+                # Authorization-style values, not only the whole block.
+                if re.search(r"(?m)^[A-Za-z][A-Za-z0-9_.-]*=", raw):
+                    for line in raw.splitlines():
+                        _name, separator, value = line.partition("=")
+                        value = value.strip()
+                        if not separator or not value:
+                            continue
+                        values.add(value)
+                        scheme, _, token = value.partition(" ")
+                        if scheme.lower() in {"bearer", "basic", "token"} and token.strip():
+                            values.add(token.strip())
     # Longest first so a secret that contains another is fully masked.
     return tuple(sorted(values, key=len, reverse=True))
 
@@ -236,6 +250,28 @@ def _redact(text: str, secrets: tuple[str, ...]) -> str:
         if len(secret) >= 4 and secret in text:
             text = text.replace(secret, REDACTED)
     return text
+
+
+def _llama_log_settings(settings: dict[str, Any]) -> tuple[bool, int]:
+    """Return (enabled, per-run line cap) for llama.cpp history capture."""
+    raw_enabled = settings.get("llama_log_history")
+    enabled = True
+    if raw_enabled is not None:
+        enabled = str(raw_enabled).strip().lower() not in {
+            "0",
+            "",
+            "false",
+            "no",
+            "off",
+        }
+    try:
+        cap = int(str(settings.get("llama_log_max_lines") or 5000))
+    except (TypeError, ValueError):
+        cap = 5000
+    # The settings API enforces these bounds, but imported or migrated values
+    # can bypass it: never let a stored value disable capture or blow up the
+    # per-run history.
+    return enabled, max(100, min(cap, 100_000))
 
 
 def _tool_name(command: str) -> str:
@@ -287,7 +323,14 @@ class RunManager:
         self._last_leaf_model: str | None = None
         #: Latest context snapshot reported by the active provider (runner view).
         self._run_context: dict | None = None
-        self.llama = LlamaServer(self._broadcast)
+        #: llama.cpp history capture, configured from settings at run start.
+        self._llama_log_enabled = True
+        self._llama_log_cap = 5000
+        self._llama_log_lines = 0
+        self._llama_log_truncated = False
+        self.llama = LlamaServer(
+            self._broadcast, line_sink=self._on_llama_line
+        )
         self.tasks = TaskSupervisor(
             store,
             run_id=lambda: self._run["id"] if self._run else None,
@@ -423,6 +466,10 @@ class RunManager:
         if not self._op_gate.acquire(blocking=False):
             with self._lock:
                 current = self._op_holder
+            if current == "workspace":
+                if holder == "workspace":
+                    raise RunnerConflict("A repository import is already in progress.")
+                raise RunnerConflict("A repository import is in progress.")
             if current == "restore":
                 if holder == "restore":
                     raise RunnerConflict("A restore is already in progress.")
@@ -455,6 +502,21 @@ class RunManager:
             yield
         finally:
             self._release_operation()
+
+    def begin_workspace_operation(self) -> None:
+        """Hold the gate for a repository import; ``end_workspace_operation``
+        releases it (possibly from the worker thread)."""
+        self._acquire_operation(
+            "workspace", "Stop the active run before importing a repository."
+        )
+        if self.is_running:
+            self._release_operation()
+            raise RunnerConflict(
+                "Stop the active run before importing a repository."
+            )
+
+    def end_workspace_operation(self) -> None:
+        self._release_operation()
 
     # -- run lifecycle ------------------------------------------------------
     def start(
@@ -657,6 +719,10 @@ class RunManager:
                     resolvable[key] = usable_override(filename, value, owner)
                 step_models[filename] = resolvable
 
+        llama_log_enabled, llama_log_cap = _llama_log_settings(
+            self._store.get_settings()
+        )
+
         with self._lock:
             if self._state != "idle":
                 # A conflict, not a configuration error: a caller that
@@ -750,6 +816,10 @@ class RunManager:
             self._current_item_id = None
             self._last_leaf_model = None
             self._run_context = None
+            self._llama_log_enabled = llama_log_enabled
+            self._llama_log_cap = llama_log_cap
+            self._llama_log_lines = 0
+            self._llama_log_truncated = False
             self._run = {
                 "id": run_id,
                 "status": "running",
@@ -1110,6 +1180,63 @@ class RunManager:
         with self._lock:
             self._run_context = dict(payload)
         self._broadcast("context", payload)
+
+    def _on_llama_line(self, text: str) -> None:
+        """Persist one llama-server line as part of the active run's history.
+
+        Called from the server's reader thread. Lines that arrive while no run
+        is active only reach the live status strip, never a run log. A run
+        that is being stopped still captures output (the shutdown sequence
+        often prints the most useful diagnostics). Once the cap is reached a
+        single marker explains the missing tail instead of dropping it
+        silently.
+        """
+        if not text:
+            return
+        marker: str | None = None
+        with self._lock:
+            if self._state not in {"running", "stopping"} or not self._run:
+                return
+            if not self._llama_log_enabled:
+                return
+            item_id = self._current_item_id
+            if self._llama_log_lines >= self._llama_log_cap:
+                if self._llama_log_truncated:
+                    return
+                self._llama_log_truncated = True
+                marker = (
+                    f"llama-server output truncated after "
+                    f"{self._llama_log_cap} lines; later output is not stored."
+                )
+            else:
+                self._llama_log_lines += 1
+        if marker is not None:
+            self._log(item_id, marker, "system")
+            return
+        self._log(item_id, text, "llama")
+
+    def _record_llama_issue_counts(self, run_id: int) -> None:
+        """Persist llama.cpp error/warning occurrences on the finished run."""
+        try:
+            rows = self._store.get_stream_logs(run_id, "llama", limit=100_000)
+            if not rows:
+                return
+            findings = analyze_llama_logs(rows)
+            errors = sum(
+                finding["count"]
+                for finding in findings
+                if finding["severity"] == "error"
+            )
+            warnings = sum(
+                finding["count"]
+                for finding in findings
+                if finding["severity"] == "warning"
+            )
+            self._store.update_run(
+                run_id, llama_errors=errors, llama_warnings=warnings
+            )
+        except Exception:  # noqa: BLE001 - the badge must never fail a run
+            pass
 
     def _flush_logs(self) -> None:
         with self._log_lock:
@@ -1635,6 +1762,9 @@ class RunManager:
                 try:
                     self._flush_logs()
                 finally:
+                    # Cache the llama.cpp severity counts on the run so the
+                    # history list can badge them without rescanning logs.
+                    self._record_llama_issue_counts(run_id)
                     # Prompt files are scratch data for this run only.
                     shutil.rmtree(
                         config.DATA_DIR / "substeps" / f"run-{run_id}",
@@ -1692,6 +1822,22 @@ class RunManager:
             if raw_max_steps not in (None, "")
             else 25
         )
+        tool_sources = None
+        if self.registry is not None:
+            tool_sources = self.registry.enabled_tool_sources(provider_options)
+            entry = self._store.get_queue_entry(str(item.get("filename") or ""))
+            if entry and entry.get("github_readonly"):
+                # The queue toggle can only narrow the GitHub server, never
+                # widen it: the plugin-level switch still applies too.
+                tool_sources = [
+                    (
+                        source,
+                        {**config, "readonly": "1"}
+                        if getattr(source, "id", "") == "mcp-github"
+                        else config,
+                    )
+                    for source, config in tool_sources
+                ]
         ctx = ProviderContext(
             run_id=self._run["id"] if self._run else None,
             item=item,
@@ -1714,6 +1860,7 @@ class RunManager:
                 item["id"], text, stream
             ),
             task_supervisor=self,
+            tool_sources=tool_sources,
         )
         if plan_model:
             ctx.log(f"Plan pass model: {plan_model}", "system")

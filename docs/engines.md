@@ -213,6 +213,16 @@ The server is managed by the app:
 - Changing the binary, model, port, or context stops a running server so the
   next run starts with the new configuration.
 - The Runner shows a local-model strip with status and a start/stop control.
+- While a run is active, `llama-server` output is stored in that run's history
+  (stream `llama`). **Data & backups** has a toggle to disable it and a per-run
+  line cap (default 5000). Run detail scans the stored output for load failures,
+  OOM, GPU/CUDA errors, unexpected server exits, context pressure, and
+  unparseable tool calls, and shows them as an issue list above the step logs.
+  The stored output starts with the launch command line (binary, model path,
+  and any extra arguments), so it is subject to the same history retention,
+  export, and deletion as the rest of the run; turn the toggle off to keep
+  server output out of history entirely. When the line cap is reached a single
+  marker records that the tail was not stored.
 
 ### Generation settings
 
@@ -256,6 +266,9 @@ Servers that support native OpenAI tool calls stream `delta.tool_calls`.
 Servers that reject `tools` are retried once without them, and common textual
 formats (Qwen, Hermes, Mistral, Llama) are parsed. See
 [Settings and safety](settings.md#local-tool-loop).
+
+Enabled **tool source** plugins (MCP servers) add their own tools to this loop
+as `mcp__<server>__<tool>`; see [Plugins](plugins.md#tool-source-manifest).
 
 ### Plan-then-code
 
