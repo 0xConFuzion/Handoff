@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from handoff_runner import config, sandbox, task_import
+from handoff_runner.llama_log_analysis import analyze_llama_logs
 from handoff_runner.envpolicy import ENV_ALLOWLIST, allowlisted_environ  # noqa: F401
 from handoff_runner.tasks import (
     TaskError,
@@ -1182,6 +1183,29 @@ class RunManager:
             return
         self._log(item_id, text, "llama")
 
+    def _record_llama_issue_counts(self, run_id: int) -> None:
+        """Persist llama.cpp error/warning occurrences on the finished run."""
+        try:
+            rows = self._store.get_stream_logs(run_id, "llama", limit=100_000)
+            if not rows:
+                return
+            findings = analyze_llama_logs(rows)
+            errors = sum(
+                finding["count"]
+                for finding in findings
+                if finding["severity"] == "error"
+            )
+            warnings = sum(
+                finding["count"]
+                for finding in findings
+                if finding["severity"] == "warning"
+            )
+            self._store.update_run(
+                run_id, llama_errors=errors, llama_warnings=warnings
+            )
+        except Exception:  # noqa: BLE001 - the badge must never fail a run
+            pass
+
     def _flush_logs(self) -> None:
         with self._log_lock:
             with self._lock:
@@ -1706,6 +1730,9 @@ class RunManager:
                 try:
                     self._flush_logs()
                 finally:
+                    # Cache the llama.cpp severity counts on the run so the
+                    # history list can badge them without rescanning logs.
+                    self._record_llama_issue_counts(run_id)
                     # Prompt files are scratch data for this run only.
                     shutil.rmtree(
                         config.DATA_DIR / "substeps" / f"run-{run_id}",

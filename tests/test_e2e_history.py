@@ -188,8 +188,16 @@ def test_history_shows_llama_issues_and_hides_llama_logs(e2e_page):
         ]
     )
 
+    app.store.update_run(cli_id, llama_errors=1, llama_warnings=0)
+    page.reload()
     page.click("#tabHistory")
     page.wait_for_selector(f'[data-run-id="{cli_id}"]')
+
+    cli_row = page.locator(f'[data-run-id="{cli_id}"]')
+    assert "1 llama error" in cli_row.inner_text()
+    preview_row = page.locator(f'[data-run-id="{preview_id}"]')
+    assert "llama" not in preview_row.inner_text().lower()
+
     page.click(f'[data-run-id="{cli_id}"]')
 
     panel = page.locator(".llama-issues")

@@ -325,3 +325,28 @@ def test_llama_history_redacts_configured_secrets(env) -> None:
     assert texts
     assert all(secret not in text for text in texts)
     assert any("••••••" in text for text in texts)
+
+
+def test_run_records_llama_issue_counts_for_the_history_badge(env) -> None:
+    env["provider"].lines = [
+        "main: server is listening",
+        "CUDA error: illegal memory access",
+        "context shift, n_past = 8192",
+        "context shift, n_past = 8000",
+    ]
+
+    run_id = _run(env)
+
+    run = env["store"].get_run(run_id)
+    assert run["llama_errors"] == 1
+    assert run["llama_warnings"] == 2
+
+
+def test_run_without_llama_problems_has_zero_counts(env) -> None:
+    env["provider"].lines = ["main: server is listening on 127.0.0.1:8090"]
+
+    run_id = _run(env)
+
+    run = env["store"].get_run(run_id)
+    assert run["llama_errors"] == 0
+    assert run["llama_warnings"] == 0

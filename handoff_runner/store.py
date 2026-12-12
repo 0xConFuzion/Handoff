@@ -71,7 +71,9 @@ CREATE TABLE IF NOT EXISTS runs (
     workdir          TEXT NOT NULL,
     engine           TEXT NOT NULL DEFAULT '',
     total_steps      INTEGER NOT NULL DEFAULT 0,
-    completed_steps  INTEGER NOT NULL DEFAULT 0
+    completed_steps  INTEGER NOT NULL DEFAULT 0,
+    llama_errors     INTEGER NOT NULL DEFAULT 0,
+    llama_warnings   INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS run_items (
@@ -227,6 +229,8 @@ class Store:
                 {
                     "total_steps": "INTEGER NOT NULL DEFAULT 0",
                     "completed_steps": "INTEGER NOT NULL DEFAULT 0",
+                    "llama_errors": "INTEGER NOT NULL DEFAULT 0",
+                    "llama_warnings": "INTEGER NOT NULL DEFAULT 0",
                 },
             )
             self._ensure_columns(

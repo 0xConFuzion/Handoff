@@ -230,6 +230,8 @@ first-run empty state.
   problems (crash, OOM, GPU error, model load failure, unexpected server exit,
   context pressure, tool call errors) with the offending log line. **Hide llama.cpp logs** filters the
   server output out of the expanded item logs.
+- The run list badges cached llama.cpp error/warning counts, so a run that
+  crashed or ran out of memory is visible without opening it.
 - **Export log** downloads a `.log` with all items and output.
 - **Re-run N files**.
 - **Delete run** removes only that run and its output.

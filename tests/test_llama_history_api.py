@@ -127,3 +127,21 @@ def test_early_failure_is_found_past_five_thousand_lines(api_client):
     categories = [issue["category"] for issue in run["llama_issues"]]
     assert categories == ["model_load"]
     assert run["llama_log_lines"] == 6001
+
+
+def test_history_list_includes_cached_llama_counts(api_client):
+    client, app_module, tmp_path = api_client
+    run_id, _items = app_module.store.create_run(
+        "Local llama.cpp",
+        str(tmp_path),
+        ["one.md"],
+        started_at=now_iso(),
+    )
+    app_module.store.update_run(run_id, llama_errors=2, llama_warnings=3)
+
+    response = client.get("/api/history")
+
+    assert response.status_code == 200
+    rows = {run["id"]: run for run in response.get_json()["runs"]}
+    assert rows[run_id]["llama_errors"] == 2
+    assert rows[run_id]["llama_warnings"] == 3

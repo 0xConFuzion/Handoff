@@ -2646,11 +2646,19 @@ function renderHistory() {
     const failed = run.failed_count || 0;
     const cancelled = run.cancelled_count || 0;
     const skipped = run.skipped_count || 0;
+    const llamaErrors = Number(run.llama_errors || 0);
+    const llamaWarnings = Number(run.llama_warnings || 0);
     const chips = [
       success ? '<span class="count-chip ok">' + success + ' ok</span>' : '',
       failed ? '<span class="count-chip bad">' + failed + ' failed</span>' : '',
       cancelled ? '<span class="count-chip warn">' + cancelled + ' stopped</span>' : '',
       skipped ? '<span class="count-chip">' + skipped + ' skipped</span>' : '',
+      llamaErrors
+        ? '<span class="count-chip bad" title="llama.cpp errors">' + llamaErrors + ' llama error' + (llamaErrors === 1 ? '' : 's') + '</span>'
+        : '',
+      llamaWarnings
+        ? '<span class="count-chip warn" title="llama.cpp warnings">' + llamaWarnings + ' llama warning' + (llamaWarnings === 1 ? '' : 's') + '</span>'
+        : '',
     ].join('');
     row.innerHTML =
       '<div class="history-main">' +
