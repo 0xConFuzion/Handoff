@@ -25,17 +25,31 @@ permissions:
   contents: read
 
 jobs:
+  # The matrix cannot be conditioned on matrix values, so PRs get a one-entry
+  # list and main/nightly get both. fromJSON keeps a single unit job.
+  scope:
+    name: scope
+    runs-on: ubuntu-latest
+    outputs:
+      python-versions: ${{ steps.set.outputs.value }}
+    steps:
+      - id: set
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo 'value=["3.10"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'value=["3.10","3.14"]' >> "$GITHUB_OUTPUT"
+          fi
+
   unit:
     name: unit · py${{ matrix.python-version }}
+    needs: scope
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    # PRs run the minimum supported interpreter only; main and the nightly
-    # schedule run the whole matrix.
-    if: github.event_name != 'pull_request' || matrix.python-version == '3.10'
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.14"]
+        python-version: ${{ fromJSON(needs.scope.outputs.python-versions) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -47,6 +61,29 @@ jobs:
       # fixtures and shared state stay safe while the suite still runs in
       # parallel.
       - run: pytest -m "not e2e" -q -n auto --dist loadscope
+
+  # Fast PR coverage for the views that regressed recently; the full suite
+  # still runs on main, nightly, and dispatch.
+  smoke:
+    name: smoke · playwright
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: |
+          pytest -q \
+            tests/test_e2e_history.py \
+            tests/test_e2e_edit_window.py \
+            tests/test_e2e_settings_plugins.py::test_tool_source_plugin_row_and_config \
+            tests/test_e2e_settings_plugins.py::test_tool_source_env_is_a_masked_secret_textarea \
+            tests/test_e2e_queue_steps.py::test_queue_step_model_read_only
 
   e2e:
     name: e2e · playwright + containers
