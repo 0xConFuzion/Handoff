@@ -254,7 +254,10 @@ def _llama_log_settings(settings: dict[str, Any]) -> tuple[bool, int]:
         cap = int(str(settings.get("llama_log_max_lines") or 5000))
     except (TypeError, ValueError):
         cap = 5000
-    return enabled, max(0, cap)
+    # The settings API enforces these bounds, but imported or migrated values
+    # can bypass it: never let a stored value disable capture or blow up the
+    # per-run history.
+    return enabled, max(100, min(cap, 100_000))
 
 
 def _tool_name(command: str) -> str:

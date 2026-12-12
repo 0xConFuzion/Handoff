@@ -185,16 +185,25 @@ def test_history_capture_can_be_disabled(env) -> None:
 
 
 def test_history_capture_respects_the_line_cap(env) -> None:
-    env["store"].set_settings({"llama_log_max_lines": "2"})
+    env["store"].set_settings({"llama_log_max_lines": "100"})
+    env["provider"].lines = [f"line {index}" for index in range(150)]
 
     run_id = _run(env)
 
     logs = env["store"].get_stream_logs(run_id, "llama")
 
-    assert [log["text"] for log in logs] == [
-        "llama_model_loader: loaded meta data",
-        "CUDA error: out of memory",
-    ]
+    assert len(logs) == 100
+    assert [log["text"] for log in logs] == [f"line {index}" for index in range(100)]
+
+
+def test_cap_setting_is_clamped_to_schema_bounds() -> None:
+    from handoff_runner.runner import _llama_log_settings
+
+    assert _llama_log_settings({"llama_log_max_lines": "2"})[1] == 100
+    assert _llama_log_settings({"llama_log_max_lines": "0"})[1] == 100
+    assert _llama_log_settings({"llama_log_max_lines": "-5"})[1] == 100
+    assert _llama_log_settings({"llama_log_max_lines": "999999999"})[1] == 100_000
+    assert _llama_log_settings({"llama_log_max_lines": "5000"})[1] == 5000
 
 
 def test_failed_model_load_is_detected_in_history(env) -> None:
