@@ -99,34 +99,66 @@ def _line_text(entry: Any) -> str:
     return str(entry or "")
 
 
+#: Cheap literal prefilter. Roughly a hundred thousand lines are scanned on a
+#: history read, and almost all are routine slot progress. Every rule below
+#: matches at least one of these fragments, so skipping a line that contains
+#: none of them cannot hide a finding. Each rule has a positive test to keep
+#: this list honest.
+_NEEDLES = (
+    "error",
+    "fail",
+    "alloc",
+    "memory",
+    "oom",
+    "cuda",
+    "vulkan",
+    "assert",
+    "terminate",
+    "what():",
+    "context shift",
+    "context is full",
+    "exceeds",
+    "tool",
+    "stopped unexpectedly",
+    "exited with code",
+    "invalid model",
+    "unable to load",
+)
+
+
 def analyze_llama_logs(lines: Iterable[Any]) -> list[dict]:
     """Return one finding per matched category, in log order.
 
     Accepts raw strings or stored log rows (dicts with a ``text`` key).
-    Identical category/message pairs are reported once: repetition adds no
-    information and would flood the history view.
+    Identical category/message pairs are reported once (their ``count`` says
+    how often the category appeared): repetition adds no information and
+    would flood the history view.
     """
     findings: list[dict] = []
-    seen: set[tuple[str, str]] = set()
+    by_category: dict[str, dict] = {}
     for entry in lines:
         text = _line_text(entry).strip()
         if not text:
             continue
+        lowered = text.lower()
+        if not any(needle in lowered for needle in _NEEDLES):
+            continue
         for rule in _RULES:
             if not rule["pattern"].search(text):
                 continue
-            key = (rule["category"], rule["message"])
-            if key in seen:
+            existing = by_category.get(rule["category"])
+            if existing is not None:
+                existing["count"] += 1
                 break
-            seen.add(key)
-            findings.append(
-                {
-                    "severity": rule["severity"],
-                    "category": rule["category"],
-                    "message": rule["message"],
-                    "line": text[:MAX_LINE_LENGTH],
-                }
-            )
+            finding = {
+                "severity": rule["severity"],
+                "category": rule["category"],
+                "message": rule["message"],
+                "line": text[:MAX_LINE_LENGTH],
+                "count": 1,
+            }
+            findings.append(finding)
+            by_category[rule["category"]] = finding
             if len(findings) >= MAX_FINDINGS:
                 return findings
             break

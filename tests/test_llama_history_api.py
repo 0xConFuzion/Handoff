@@ -69,7 +69,14 @@ def test_history_detail_reports_llama_issues(api_client):
     assert len(issues) == 1
     assert issues[0]["category"] == "gpu"
     assert issues[0]["severity"] == "error"
-    assert set(issues[0]) == {"severity", "category", "message", "line"}
+    assert set(issues[0]) == {
+        "severity",
+        "category",
+        "message",
+        "line",
+        "count",
+    }
+    assert run["llama_log_lines"] == 2
 
 
 def test_history_detail_without_llama_logs_has_empty_issues(api_client):
@@ -85,3 +92,38 @@ def test_history_detail_without_llama_logs_has_empty_issues(api_client):
 
     assert response.status_code == 200
     assert response.get_json()["run"]["llama_issues"] == []
+    assert response.get_json()["run"]["llama_log_lines"] == 0
+
+
+def test_early_failure_is_found_past_five_thousand_lines(api_client):
+    """Model-load errors happen at the start; they must not be truncated away."""
+    client, app_module, tmp_path = api_client
+    run_id, items = app_module.store.create_run(
+        "Local llama.cpp",
+        str(tmp_path),
+        ["one.md"],
+        started_at=now_iso(),
+    )
+    item = items[0]
+    rows = [
+        (run_id, item["id"], now_iso(), "llama", "error loading model: bad gguf"),
+    ]
+    rows += [
+        (
+            run_id,
+            item["id"],
+            now_iso(),
+            "llama",
+            f"slot update_slots: prompt processing progress, n_past = {index}",
+        )
+        for index in range(6000)
+    ]
+    app_module.store.add_logs(rows)
+
+    response = client.get(f"/api/history/{run_id}?lazy=1")
+
+    assert response.status_code == 200
+    run = response.get_json()["run"]
+    categories = [issue["category"] for issue in run["llama_issues"]]
+    assert categories == ["model_load"]
+    assert run["llama_log_lines"] == 6001

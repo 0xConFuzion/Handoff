@@ -1,6 +1,8 @@
 """Run history read and delete routes."""
 from __future__ import annotations
 
+import logging
+
 from flask import Blueprint, jsonify, request
 
 from handoff_runner.llama_log_analysis import analyze_llama_logs
@@ -8,14 +10,26 @@ from handoff_runner.web import deps, helpers
 
 bp = Blueprint("history", __name__)
 
+LOGGER = logging.getLogger(__name__)
 
-def _llama_issues(run_id: int) -> list[dict]:
+#: The runner caps stored output at the same value (100000), so this reads
+#: every line a run can have. Using the default get_stream_logs() limit of
+#: 5000 dropped the earliest lines — exactly where model-load failures live.
+LLAMA_LOG_SCAN_LIMIT = 100_000
+
+
+def _llama_report(run_id: int) -> tuple[list[dict], int]:
     """Best-effort issue scan over the run's stored llama.cpp output."""
     try:
-        logs = deps.store.get_stream_logs(run_id, "llama")
-        return analyze_llama_logs(logs)
+        logs = deps.store.get_stream_logs(
+            run_id, "llama", limit=LLAMA_LOG_SCAN_LIMIT
+        )
+        return analyze_llama_logs(logs), len(logs)
     except Exception:  # noqa: BLE001 - analysis must never fail the request
-        return []
+        LOGGER.warning(
+            "Could not analyze llama.cpp logs for run %s", run_id, exc_info=True
+        )
+        return [], 0
 
 
 @bp.get("/api/history")
@@ -33,7 +47,9 @@ def api_history_detail(run_id: int):
     run = deps.store.get_run(run_id, include_logs=not lazy)
     if run is None:
         return helpers.error("Run not found.", 404)
-    run["llama_issues"] = _llama_issues(run_id)
+    issues, llama_log_lines = _llama_report(run_id)
+    run["llama_issues"] = issues
+    run["llama_log_lines"] = llama_log_lines
     return jsonify({"run": run})
 
 

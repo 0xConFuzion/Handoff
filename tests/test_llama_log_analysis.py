@@ -84,6 +84,7 @@ def test_repeated_failures_are_reported_once() -> None:
         ["CUDA error: x"] * 100 + ["out of memory"] * 100
     )
     assert _categories(findings) == ["gpu", "memory"]
+    assert [finding["count"] for finding in findings] == [100, 100]
 
 
 def test_findings_are_capped() -> None:
@@ -97,8 +98,10 @@ def test_findings_are_capped() -> None:
             module._rule("error", f"cat{index}", f"message {index}", f"zz{index}zz")
             for index in range(MAX_FINDINGS + 20)
         ]
+        # Each line also carries a needle so the fast-path prefilter lets it
+        # through; the synthetic rules then prove the cap itself.
         findings = analyze_llama_logs(
-            [f"zz{index}zz" for index in range(MAX_FINDINGS + 20)]
+            [f"error zz{index}zz" for index in range(MAX_FINDINGS + 20)]
         )
     finally:
         module._RULES = original
