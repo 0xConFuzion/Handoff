@@ -6357,10 +6357,16 @@ async function openEditHandoff(filename) {
         const button = $('#saveHandoffBtn', root);
         setPending(button, true, 'Saving…');
         try {
-          if (textarea.value !== content) {
+          // Browsers may hand back the textarea value with CRLF line endings
+          // even when the file is LF. Normalise before comparing so merely
+          // opening the window never rewrites the handoff (which would shift
+          // parsed step keys and drop their model overrides).
+          const edited = textarea.value.replace(/\r\n?/g, '\n');
+          const original = content.replace(/\r\n?/g, '\n');
+          if (edited !== original) {
             await api('/api/files/' + encodeURIComponent(filename), {
               method: 'PUT',
-              body: { content: textarea.value },
+              body: { content: edited },
             });
           }
           const stepModels = {};
