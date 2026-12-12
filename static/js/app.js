@@ -804,12 +804,8 @@ function renderQueue(preserveFocus = true) {
       '<div class="queue-main">' +
         '<div class="queue-title-row">' +
           '<span class="queue-title" title="' + esc(file.filename) + '">' + esc(file.filename) + '</span>' +
-          (file.mode === 'steps' ? '<span class="badge is-steps">Steps</span>' : '') +
-          (file.model ? '<span class="badge">' + esc(shortModel(file.model)) + '</span>' : '') +
+          statusChip +
           (file.github_readonly ? '<span class="badge" title="GitHub MCP runs read-only for this handoff">GitHub RO</span>' : '') +
-          (file.enabled ? '' : '<span class="badge">Paused</span>') +
-          (file.changed_since_run ? '<span class="badge is-stale">Changed</span>' : '') +
-          lastRunBadge(file) +
         '</div>' +
         '<div class="queue-meta" title="' + esc(queueMeta(file)) + '">' + esc(queueMeta(file)) + '</div>' +
       '</div>' +
@@ -5186,6 +5182,8 @@ function pluginRow(descriptor) {
   else if (!descriptor.enabled) badges.push('Disabled');
   const configurable = !descriptor.builtin && descriptor.config_schema && descriptor.config_schema.length &&
     descriptor.id !== 'opencode';
+  // Tool sources are set up (endpoint/headers) before they are enabled.
+  const canConfigureWhileDisabled = descriptor.kind === 'tool_source';
   return '<div class="plugin-row' + (descriptor.healthy ? '' : ' is-error') + (descriptor.enabled ? '' : ' is-disabled') + '">' +
     '<span class="plugin-icon" data-icon="' + kindIcon + '" aria-hidden="true"></span>' +
     '<div class="plugin-main">' +
@@ -5201,8 +5199,9 @@ function pluginRow(descriptor) {
     '</div>' +
     '<div class="plugin-actions">' +
       (isModelSource ? '<button class="btn btn-small btn-secondary" type="button" data-model-browse="' + esc(descriptor.id) + '"' + (descriptor.enabled ? '' : ' disabled') + '>Browse</button>' : '') +
-      // Only show configure button when plugin is enabled and configurable
-      (configurable && descriptor.enabled ? '<button class="btn btn-small btn-secondary" type="button" data-plugin-config="' + esc(descriptor.id) + '">Configure</button>' : '') +
+      // Only show configure when it will be accepted: enabled plugins, or
+      // tool sources that are configured before enabling.
+      (configurable && (descriptor.enabled || canConfigureWhileDisabled) ? '<button class="btn btn-small btn-secondary" type="button" data-plugin-config="' + esc(descriptor.id) + '">Configure</button>' : '') +
       (!descriptor.builtin ? '<label class="switch" title="Enable plugin"><input type="checkbox" data-plugin-toggle="' + esc(descriptor.id) + '"' + (descriptor.enabled ? ' checked' : '') + ' aria-label="Enable ' + esc(descriptor.name) + '"><span></span></label>' : '') +
     '</div>' +
   '</div>';
@@ -7185,6 +7184,7 @@ function onQueueClick(event) {
   }
   closeRowMenus();
   if (action === 'preview') openPreview(file.filename);
+  else if (action === 'edit') openEditHandoff(file.filename);
   else if (action === 'github-readonly' && !running) toggleGithubReadonly(file);
   else if (action === 'steps' && !running) toggleQueueSteps(file.filename);
   else if (action === 'steps-preview') toggleStepsPreview(file.filename);

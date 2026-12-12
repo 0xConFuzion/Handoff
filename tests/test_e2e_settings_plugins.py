@@ -279,7 +279,7 @@ def test_tool_source_plugin_row_and_config(e2e_page):
     page, app = e2e_page.page, e2e_page.app
 
     page.goto(e2e_page.base)
-    page.click("#tabPlugins")
+    page.click("#tabSettings")
     page.wait_for_selector('#pluginToolSources [data-plugin-toggle="mcp-context7"]')
 
     row = page.locator("#pluginToolSources .plugin-row", has_text="Context7")
@@ -314,7 +314,7 @@ def test_tool_source_env_is_a_masked_secret_textarea(e2e_page):
     page, app = e2e_page.page, e2e_page.app
 
     page.goto(e2e_page.base)
-    page.click("#tabPlugins")
+    page.click("#tabSettings")
     page.wait_for_selector('#pluginToolSources [data-plugin-toggle="mcp-github"]')
 
     row = page.locator("#pluginToolSources .plugin-row", has_text="GitHub")
