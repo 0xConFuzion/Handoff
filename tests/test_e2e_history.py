@@ -13,6 +13,7 @@ from __future__ import annotations
 import pytest
 
 from conftest import wait_for_terminal
+from handoff_runner.store import now_iso
 
 pytestmark = pytest.mark.e2e
 
@@ -172,8 +173,6 @@ def test_jump_failure_on_clean_run(e2e_page):
 def test_history_shows_llama_issues_and_hides_llama_logs(e2e_page):
     page, app = e2e_page.page, e2e_page.app
     preview_id, cli_id = _two_runs(page, app, e2e_page.base, e2e_page.handoffs)
-
-    from handoff_runner.store import now_iso
 
     item_id = app.store.get_run(cli_id)["items"][0]["id"]
     app.store.add_logs(
