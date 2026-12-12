@@ -226,6 +226,19 @@ def _collect_secrets(options: dict[str, Any], registry: Any) -> tuple[str, ...]:
             raw = str((plugin_config.get(plugin_id) or {}).get(field) or "").strip()
             if raw:
                 values.add(raw)
+                # Secret KEY=VALUE blocks (stdio env or extra headers) hide one
+                # credential per line; redact the values, and the token part of
+                # Authorization-style values, not only the whole block.
+                if re.search(r"(?m)^[A-Za-z][A-Za-z0-9_.-]*=", raw):
+                    for line in raw.splitlines():
+                        _name, separator, value = line.partition("=")
+                        value = value.strip()
+                        if not separator or not value:
+                            continue
+                        values.add(value)
+                        scheme, _, token = value.partition(" ")
+                        if scheme.lower() in {"bearer", "basic", "token"} and token.strip():
+                            values.add(token.strip())
     # Longest first so a secret that contains another is fully masked.
     return tuple(sorted(values, key=len, reverse=True))
 
@@ -453,6 +466,10 @@ class RunManager:
         if not self._op_gate.acquire(blocking=False):
             with self._lock:
                 current = self._op_holder
+            if current == "workspace":
+                if holder == "workspace":
+                    raise RunnerConflict("A repository import is already in progress.")
+                raise RunnerConflict("A repository import is in progress.")
             if current == "restore":
                 if holder == "restore":
                     raise RunnerConflict("A restore is already in progress.")
@@ -485,6 +502,21 @@ class RunManager:
             yield
         finally:
             self._release_operation()
+
+    def begin_workspace_operation(self) -> None:
+        """Hold the gate for a repository import; ``end_workspace_operation``
+        releases it (possibly from the worker thread)."""
+        self._acquire_operation(
+            "workspace", "Stop the active run before importing a repository."
+        )
+        if self.is_running:
+            self._release_operation()
+            raise RunnerConflict(
+                "Stop the active run before importing a repository."
+            )
+
+    def end_workspace_operation(self) -> None:
+        self._release_operation()
 
     # -- run lifecycle ------------------------------------------------------
     def start(
@@ -1790,6 +1822,22 @@ class RunManager:
             if raw_max_steps not in (None, "")
             else 25
         )
+        tool_sources = None
+        if self.registry is not None:
+            tool_sources = self.registry.enabled_tool_sources(provider_options)
+            entry = self._store.get_queue_entry(str(item.get("filename") or ""))
+            if entry and entry.get("github_readonly"):
+                # The queue toggle can only narrow the GitHub server, never
+                # widen it: the plugin-level switch still applies too.
+                tool_sources = [
+                    (
+                        source,
+                        {**config, "readonly": "1"}
+                        if getattr(source, "id", "") == "mcp-github"
+                        else config,
+                    )
+                    for source, config in tool_sources
+                ]
         ctx = ProviderContext(
             run_id=self._run["id"] if self._run else None,
             item=item,
@@ -1812,6 +1860,7 @@ class RunManager:
                 item["id"], text, stream
             ),
             task_supervisor=self,
+            tool_sources=tool_sources,
         )
         if plan_model:
             ctx.log(f"Plan pass model: {plan_model}", "system")

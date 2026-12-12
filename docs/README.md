@@ -57,6 +57,9 @@ The recent UI and engine pass added:
 - **Sub-steps**: run a handoff as sequential tasks, import a plan as one combined
   handoff, preview the task list, and override models per handoff or task;
 - a Plugins view for enable/config/status, with manifest-based external extensions;
+- MCP read-only tools now require explicit per-server or per-tool trust before
+  they skip approval, so Context7/Tavily/GitHub read tools prompt in
+  `auto_safe` until you opt in;
 - lazy history item logs, per-run history deletion, `/api/system`, and
   `PUT /api/files/<name>`.
 
