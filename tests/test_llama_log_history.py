@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from handoff_runner import config
-from handoff_runner.engines.llamacpp import LlamaServer
+from handoff_runner.engines.llamacpp import LlamaError, LlamaServer
 from handoff_runner.llama_log_analysis import analyze_llama_logs
 from handoff_runner.plugin_api import BaseProvider, ProviderResult
 from handoff_runner.runner import RunManager
@@ -62,6 +62,9 @@ class EmittingProvider(BaseProvider):
     def __init__(self, lines: list[str], outcome: str = "success") -> None:
         self.lines = lines
         self.outcome = outcome
+        self.gate: object | None = None
+        self.started: object | None = None
+        self.server_config: dict | None = None
 
     def label(self, options: dict) -> str:
         return "Emitting provider"
@@ -74,6 +77,15 @@ class EmittingProvider(BaseProvider):
         capture=None,
         read_only: bool = False,
     ) -> ProviderResult:
+        if self.started is not None:
+            self.started.set()
+        if self.gate is not None:
+            self.gate.wait(5)
+        if self.server_config is not None:
+            try:
+                ctx.llama.ensure_running(self.server_config)
+            except LlamaError:
+                return ProviderResult("failed", 1, "fake server exited")
         for line in self.lines:
             ctx.llama._append_log(line)
         return ProviderResult(self.outcome, 0 if self.outcome == "success" else 1)
@@ -227,3 +239,71 @@ def test_llama_lines_outside_a_run_are_not_persisted(env) -> None:
     manager._on_llama_line("CUDA error: outside a run")
 
     assert env["store"].list_runs() == []
+
+
+def test_line_cap_records_a_truncation_marker(env) -> None:
+    env["store"].set_settings({"llama_log_max_lines": "100"})
+    env["provider"].lines = [f"line {index}" for index in range(150)]
+
+    run_id = _run(env)
+
+    llama = env["store"].get_stream_logs(run_id, "llama")
+    assert len(llama) == 100
+    system = env["store"].get_stream_logs(run_id, "system")
+    markers = [log["text"] for log in system if "truncated" in log["text"]]
+    assert markers == [
+        "llama-server output truncated after 100 lines; later output is not stored."
+    ]
+
+
+def test_lines_emitted_while_stopping_are_persisted(env) -> None:
+    import threading
+
+    provider = env["provider"]
+    provider.lines = ["shutdown: CUDA error: driver shutting down"]
+    provider.outcome = "cancelled"
+    provider.gate = threading.Event()
+    provider.started = threading.Event()
+
+    snapshot = env["manager"].start(["one.md"], _options(env))
+    run_id = snapshot["run"]["id"]
+    assert provider.started.wait(5), "provider never started"
+    assert env["manager"].stop() is True
+    provider.gate.set()
+    _wait_idle(env["manager"])
+
+    logs = env["store"].get_stream_logs(run_id, "llama")
+    assert [log["text"] for log in logs] == [
+        "shutdown: CUDA error: driver shutting down"
+    ]
+
+
+def test_real_reader_thread_output_is_persisted(env, tmp_path: Path) -> None:
+    """The subprocess reader thread feeds the sink, not just direct calls."""
+    script = tmp_path / "fake-llama-server.sh"
+    script.write_text(
+        "#!/bin/sh\n"
+        "echo 'llama_model_loader: loading model'\n"
+        "echo 'error loading model: bad magic'\n"
+        "sleep 0.2\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    model = tmp_path / "broken.gguf"
+    model.write_bytes(b"GGUF")
+
+    env["provider"].server_config = {
+        "binary": str(script),
+        "model_path": str(model),
+        "port": 18099,
+        "load_timeout": 5,
+    }
+
+    run_id = _run(env)
+
+    texts = [
+        log["text"] for log in env["store"].get_stream_logs(run_id, "llama")
+    ]
+    assert any("error loading model" in text for text in texts)
+    assert any("stopped unexpectedly" in text for text in texts)

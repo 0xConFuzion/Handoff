@@ -313,6 +313,7 @@ class RunManager:
         self._llama_log_enabled = True
         self._llama_log_cap = 5000
         self._llama_log_lines = 0
+        self._llama_log_truncated = False
         self.llama = LlamaServer(
             self._broadcast, line_sink=self._on_llama_line
         )
@@ -785,6 +786,7 @@ class RunManager:
             self._llama_log_enabled = llama_log_enabled
             self._llama_log_cap = llama_log_cap
             self._llama_log_lines = 0
+            self._llama_log_truncated = False
             self._run = {
                 "id": run_id,
                 "status": "running",
@@ -1150,19 +1152,34 @@ class RunManager:
         """Persist one llama-server line as part of the active run's history.
 
         Called from the server's reader thread. Lines that arrive while no run
-        is active only reach the live status strip, never a run log.
+        is active only reach the live status strip, never a run log. A run
+        that is being stopped still captures output (the shutdown sequence
+        often prints the most useful diagnostics). Once the cap is reached a
+        single marker explains the missing tail instead of dropping it
+        silently.
         """
         if not text:
             return
+        marker: str | None = None
         with self._lock:
-            if self._state != "running" or not self._run:
+            if self._state not in {"running", "stopping"} or not self._run:
                 return
             if not self._llama_log_enabled:
                 return
-            if self._llama_log_lines >= self._llama_log_cap:
-                return
-            self._llama_log_lines += 1
             item_id = self._current_item_id
+            if self._llama_log_lines >= self._llama_log_cap:
+                if self._llama_log_truncated:
+                    return
+                self._llama_log_truncated = True
+                marker = (
+                    f"llama-server output truncated after "
+                    f"{self._llama_log_cap} lines; later output is not stored."
+                )
+            else:
+                self._llama_log_lines += 1
+        if marker is not None:
+            self._log(item_id, marker, "system")
+            return
         self._log(item_id, text, "llama")
 
     def _flush_logs(self) -> None:
