@@ -71,7 +71,9 @@ CREATE TABLE IF NOT EXISTS runs (
     workdir          TEXT NOT NULL,
     engine           TEXT NOT NULL DEFAULT '',
     total_steps      INTEGER NOT NULL DEFAULT 0,
-    completed_steps  INTEGER NOT NULL DEFAULT 0
+    completed_steps  INTEGER NOT NULL DEFAULT 0,
+    llama_errors     INTEGER NOT NULL DEFAULT 0,
+    llama_warnings   INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS run_items (
@@ -227,6 +229,8 @@ class Store:
                 {
                     "total_steps": "INTEGER NOT NULL DEFAULT 0",
                     "completed_steps": "INTEGER NOT NULL DEFAULT 0",
+                    "llama_errors": "INTEGER NOT NULL DEFAULT 0",
+                    "llama_warnings": "INTEGER NOT NULL DEFAULT 0",
                 },
             )
             self._ensure_columns(
@@ -952,6 +956,21 @@ class Store:
                 "SELECT id, run_id, item_id, ts, stream, text FROM run_logs "
                 "WHERE run_id = ? ORDER BY id DESC LIMIT ?",
                 (run_id, limit),
+            ).fetchall()
+        finally:
+            conn.close()
+        return [dict(row) for row in reversed(rows)]
+
+    def get_stream_logs(
+        self, run_id: int, stream: str, limit: int = 5000
+    ) -> list[dict]:
+        """Return the newest logs of one stream, in chronological order."""
+        conn = self.connect()
+        try:
+            rows = conn.execute(
+                "SELECT id, run_id, item_id, ts, stream, text FROM run_logs "
+                "WHERE run_id = ? AND stream = ? ORDER BY id DESC LIMIT ?",
+                (run_id, stream, limit),
             ).fetchall()
         finally:
             conn.close()

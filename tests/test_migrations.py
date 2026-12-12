@@ -322,6 +322,8 @@ def assert_step_columns(conn: sqlite3.Connection) -> None:
     runs = _table_columns(conn, "runs")
     assert runs["total_steps"] == {"type": "INTEGER", "notnull": 1, "default": "0", "pk": 0}
     assert runs["completed_steps"] == {"type": "INTEGER", "notnull": 1, "default": "0", "pk": 0}
+    assert runs["llama_errors"] == {"type": "INTEGER", "notnull": 1, "default": "0", "pk": 0}
+    assert runs["llama_warnings"] == {"type": "INTEGER", "notnull": 1, "default": "0", "pk": 0}
 
     items = _table_columns(conn, "run_items")
     assert items["parent_id"] == {"type": "INTEGER", "notnull": 0, "default": None, "pk": 0}
@@ -414,6 +416,8 @@ class TestEngineMigration:
             "engine",
             "total_steps",
             "completed_steps",
+            "llama_errors",
+            "llama_warnings",
         ]
         assert store.get_run(1)["engine"] == ""
 
@@ -588,6 +592,8 @@ class TestStepColumns:
                 "engine",
                 "total_steps",
                 "completed_steps",
+                "llama_errors",
+                "llama_warnings",
             ]
             assert list(items) == [
                 "id",
