@@ -16,11 +16,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
 #
 # libgomp1/libbrotli1 are runtime libraries the managed llama.cpp release
 # binaries link against; without them the downloaded llama-server fails with
-# "libgomp.so.1: cannot open shared object file".
+# "libgomp.so.1: cannot open shared object file". libatomic1 is what
+# Playwright's bundled Node driver needs to start.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         python3 python3-venv ca-certificates curl bubblewrap \
-        libgomp1 libbrotli1 git openssh-client \
+        libgomp1 libbrotli1 libatomic1 git openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
 # Node.js 22 from the official tarball: the MCP servers require Node >= 20,
@@ -41,26 +42,35 @@ RUN userdel -r ubuntu 2>/dev/null || true \
     && useradd -m -u 1000 runner
 
 # Node.js powers the MCP tool-source servers. Install them globally so a
-# container never needs a runtime npx download, and install Chromium through
-# the exact playwright revision @playwright/mcp depends on (its dependency is
-# pinned, so the npm-latest playwright could expect a different browser
-# build). --with-deps pulls in Chromium's system libraries as root; the
-# browser cache lives under HOME=/home/runner and is made world-readable so it
-# still works when PUID is overridden at runtime.
-RUN npm install -g @playwright/mcp mcp-shrimp-task-manager @upstash/context7-mcp \
-    && PW_ROOT="$(npm root -g)/@playwright/mcp" \
-    && PW_CLI="$(node -p "require('path').join(require('path').dirname(require.resolve('playwright/package.json',{paths:['$PW_ROOT']})),'cli.js')")" \
-    && node "$PW_CLI" install --with-deps chromium \
-    && chmod -R a+rX /home/runner/.cache/ms-playwright
+# container never needs a runtime npx download. @playwright/mcp tracks
+# Playwright main, so it pins an alpha driver; the Chromium it would download
+# is not installed here. Instead the Python Playwright browser below is shared
+# with it through --executable-path (see PLAYWRIGHT_MCP_EXECUTABLE_PATH).
+RUN npm install -g @playwright/mcp@0.0.87 mcp-shrimp-task-manager @upstash/context7-mcp
 
 WORKDIR /app
 
-# Runtime dependencies. pip stays installed: the image doubles as the agent
-# workspace, so projects can install their own requirements.txt.
+# Runtime dependencies plus pip and the test tooling. The image doubles as an
+# agent workspace, so a container must be able to install any project's
+# requirements.txt and run its pytest/Playwright suite without host tooling.
 COPY requirements.txt .
 RUN python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
-    && /opt/venv/bin/pip install --no-cache-dir "Flask>=3.0,<4.0" "flask-compress>=1.15.0"
+    && /opt/venv/bin/pip install --no-cache-dir \
+        "Flask>=3.0,<4.0" "flask-compress>=1.15.0" \
+        "pytest>=9.2.0" "playwright==1.66.0"
+
+# One Chromium for both Python tests and the MCP browser. --with-deps installs
+# its system libraries; the cache is world-readable so it still works when
+# PUID is overridden at runtime. The MCP server is pointed at this exact
+# binary, because its alpha Playwright would otherwise look for a different
+# revision and fail.
+RUN /opt/venv/bin/playwright install --with-deps chromium \
+    && chmod -R a+rX /home/runner/.cache/ms-playwright \
+    && CHROME="$(/opt/venv/bin/python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()")" \
+    && ln -sf "$CHROME" /usr/local/bin/chromium
+
+ENV PLAYWRIGHT_MCP_EXECUTABLE_PATH=/usr/local/bin/chromium
 
 COPY . .
 RUN mkdir -p data models handoffs && chown -R runner:runner /app

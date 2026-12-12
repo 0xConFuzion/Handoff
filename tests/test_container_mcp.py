@@ -139,6 +139,7 @@ const { chromium } = require(require.resolve('playwright', { paths: [root] }));
 (async () => {
   const browser = await chromium.launch({
     headless: true,
+    executablePath: process.env.PLAYWRIGHT_MCP_EXECUTABLE_PATH || undefined,
     args: ['--no-sandbox', '--disable-dev-shm-usage'],
   });
   const page = await browser.newPage();
@@ -150,6 +151,33 @@ const { chromium } = require(require.resolve('playwright', { paths: [root] }));
   process.exit(1);
 });
 """
+
+
+PLAYWRIGHT_NAVIGATE = r"""
+import json
+from handoff_runner.agent.mcp import McpToolSource
+
+source = McpToolSource(id="mcp-playwright", name="Playwright")
+try:
+    output = source.call_tool(
+        "browser_navigate",
+        {"url": "data:text/html,<title>shared-chromium-ok</title>"},
+        {"command": "playwright-mcp", "args": "--headless --no-sandbox --isolated", "timeout": "120"},
+    )
+finally:
+    source.close()
+print(json.dumps({"output": output}))
+"""
+
+
+@pytest.mark.e2e
+def test_playwright_mcp_drives_the_shared_chromium(image):
+    result = _docker("run", "--rm", image, "python", "-c", PLAYWRIGHT_NAVIGATE)
+    assert result.returncode == 0, (
+        f"MCP navigation failed:\n{result.stdout[-2000:]}\n{result.stderr[-2000:]}"
+    )
+    payload = json.loads(_last_line(result))
+    assert "shared-chromium-ok" in payload["output"]
 
 
 @pytest.mark.e2e
