@@ -167,3 +167,65 @@ def test_jump_failure_on_clean_run(e2e_page):
     page.click(f'[data-run-id="{cli_id}"]')
     page.click("#jumpFailureBtn")
     page.get_by_text("This run has no failed steps.", exact=True).wait_for(timeout=30_000)
+
+
+def test_history_shows_llama_issues_and_hides_llama_logs(e2e_page):
+    page, app = e2e_page.page, e2e_page.app
+    preview_id, cli_id = _two_runs(page, app, e2e_page.base, e2e_page.handoffs)
+
+    from handoff_runner.store import now_iso
+
+    item_id = app.store.get_run(cli_id)["items"][0]["id"]
+    app.store.add_logs(
+        [
+            (cli_id, item_id, now_iso(), "llama", "main: server is listening"),
+            (
+                cli_id,
+                item_id,
+                now_iso(),
+                "llama",
+                "CUDA error: illegal memory access",
+            ),
+        ]
+    )
+
+    page.click("#tabHistory")
+    page.wait_for_selector(f'[data-run-id="{cli_id}"]')
+    page.click(f'[data-run-id="{cli_id}"]')
+
+    panel = page.locator(".llama-issues")
+    panel.wait_for()
+    panel_text = panel.inner_text()
+    assert "llama.cpp issues" in panel_text
+    assert "GPU backend error" in panel_text
+    assert "1 error" in panel_text
+
+    item = page.locator(".history-item").first
+    item.locator("summary").click()
+    page.wait_for_function(
+        "() => {"
+        " const p = document.querySelector('.history-item pre');"
+        " return !!p && p.textContent.includes('CUDA error');"
+        "}",
+        timeout=30_000,
+    )
+
+    filter_button = page.locator("#llamaFilterBtn")
+    assert filter_button.count() == 1
+    assert filter_button.get_attribute("aria-pressed") == "false"
+    filter_button.click()
+    assert filter_button.get_attribute("aria-pressed") == "true"
+    page.wait_for_function(
+        "() => {"
+        " const p = document.querySelector('.history-item pre');"
+        " return !!p && !p.textContent.includes('CUDA error');"
+        "}",
+        timeout=30_000,
+    )
+
+    # A run without llama logs has nothing to hide: no filter button.
+    page.click("[data-close]")
+    page.click(f'[data-run-id="{preview_id}"]')
+    page.wait_for_selector("#modalTitle")
+    assert page.locator("#llamaFilterBtn").count() == 0
+    assert page.locator(".llama-issues").count() == 0

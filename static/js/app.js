@@ -2758,7 +2758,9 @@ async function openRunDetail(runId) {
         '<button class="link-btn" type="button" id="expandFailedBtn">Expand failed</button>' +
         '<button class="link-btn" type="button" id="collapseAllBtn">Collapse all</button>' +
         '<button class="link-btn" type="button" id="jumpFailureBtn">Jump to first failure</button>' +
-        '<button class="link-btn" type="button" id="llamaFilterBtn">Hide llama.cpp logs</button>' +
+        (Number(run.llama_log_lines || 0) > 0
+          ? '<button class="link-btn" type="button" id="llamaFilterBtn" aria-pressed="false">Hide llama.cpp logs</button>'
+          : '') +
       '</div>' +
       '<div class="history-items"></div>';
 
@@ -2770,8 +2772,11 @@ async function openRunDetail(runId) {
       head.className = 'llama-issues-head';
       const title = document.createElement('strong');
       title.textContent = 'llama.cpp issues';
-      const errors = issues.filter((issue) => issue.severity === 'error').length;
-      const warnings = issues.filter((issue) => issue.severity === 'warning').length;
+      const occurrences = (severity) => issues
+        .filter((issue) => issue.severity === severity)
+        .reduce((total, issue) => total + (issue.count || 1), 0);
+      const errors = occurrences('error');
+      const warnings = occurrences('warning');
       const counts = document.createElement('span');
       counts.className = 'llama-issues-counts';
       counts.textContent = [
@@ -2786,7 +2791,8 @@ async function openRunDetail(runId) {
         li.className = 'llama-issue is-' + (issue.severity || 'info');
         const msg = document.createElement('span');
         msg.className = 'llama-issue-msg';
-        msg.textContent = issue.message || issue.category || 'Issue';
+        msg.textContent = (issue.message || issue.category || 'Issue')
+          + (issue.count > 1 ? ' ×' + issue.count : '');
         li.append(msg);
         if (issue.line) {
           const code = document.createElement('code');
@@ -2858,16 +2864,18 @@ async function openRunDetail(runId) {
           }
         });
         const llamaFilter = $('#llamaFilterBtn', root);
-        llamaFilter.addEventListener('click', () => {
-          filterState.hideLlama = !filterState.hideLlama;
-          llamaFilter.textContent = filterState.hideLlama
-            ? 'Show llama.cpp logs'
-            : 'Hide llama.cpp logs';
-          llamaFilter.setAttribute('aria-pressed', String(filterState.hideLlama));
-          details.forEach((node) => {
-            if (node._renderLogs) node._renderLogs();
+        if (llamaFilter) {
+          llamaFilter.addEventListener('click', () => {
+            filterState.hideLlama = !filterState.hideLlama;
+            llamaFilter.textContent = filterState.hideLlama
+              ? 'Show llama.cpp logs'
+              : 'Hide llama.cpp logs';
+            llamaFilter.setAttribute('aria-pressed', String(filterState.hideLlama));
+            details.forEach((node) => {
+              if (node._renderLogs) node._renderLogs();
+            });
           });
-        });
+        }
       },
     });
   } catch (error) {
