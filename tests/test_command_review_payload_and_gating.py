@@ -66,8 +66,8 @@ class FakeManager:
     def publish(self, event, data):
         self.published.append((event, data))
 
-    def decide_approval(self, approval_id, decision):
-        self.decisions.append((approval_id, decision))
+    def decide_approval(self, approval_id, decision, reason=""):
+        self.decisions.append((approval_id, decision, reason))
         return True
 
 

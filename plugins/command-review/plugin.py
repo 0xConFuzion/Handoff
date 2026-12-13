@@ -492,6 +492,8 @@ class CommandReviewService(BaseService):
         {"key": "triage_failures", "label": "Explain failed commands", "type": "switch", "default": "1"},
         {"key": "timeout_seconds", "label": "Model timeout (seconds)", "type": "number", "default": "5"},
         {"key": "auto_max_per_run", "label": "Maximum auto decisions per run", "type": "number", "default": "10"},
+        {"key": "auto_timeout_seconds", "label": "Auto-approve after N seconds (auto mode, 0 disables)", "type": "number", "default": "30",
+         "description": "Undecided approvals in auto mode are allowed after this long (0 = never). Denials always carry their reason."},
         {"key": "audit_verdicts", "label": "Audit verdicts to data/command-review-audit.jsonl", "type": "switch", "default": "1"},
         {"key": "log_auto_decisions", "label": "Log auto-decisions to the run log", "type": "switch", "default": "1"},
         {"key": "model_url", "label": "Model base URL (optional)", "type": "text", "optional": True},
@@ -524,6 +526,7 @@ class CommandReviewService(BaseService):
             "model_name": "",
         }
         self._seen_approval: str | None = None
+        self._seen_approval_at: float = 0.0
         self._seen_items: set[int] = set()
         self._auto_count = 0
         self._run_id: int | None = None
@@ -533,6 +536,7 @@ class CommandReviewService(BaseService):
     def validate(self, options: dict[str, Any]) -> None:
         for key, low, high in (
             ("timeout_seconds", 1, 60),
+            ("auto_timeout_seconds", 0, 300),
             ("auto_max_per_run", 0, 1000),
         ):
             raw = options.get(key)
@@ -606,9 +610,62 @@ class CommandReviewService(BaseService):
             try:
                 config = self._ctx.current_config() if self._ctx else {}
                 self._drain_events(config)
+                self._maybe_timeout_allow(config)
             except Exception:  # noqa: BLE001 - keep the loop alive
                 self._record_error("monitor", traceback.format_exc())
             stop.wait(0.5)
+
+    def _maybe_timeout_allow(self, config: dict[str, Any]) -> None:
+        """Auto-allow a stale approval so auto mode always resolves in time.
+
+        Only in ``auto`` review mode and only while the auto-decision budget
+        lasts: a user decision at any moment wins the race because
+        ``decide_approval`` refuses stale ids.
+        """
+        if self._ctx is None or str(config.get("review_mode") or "advise") != "auto":
+            return
+        raw_timeout = config.get("auto_timeout_seconds")
+        try:
+            timeout = 30.0 if raw_timeout in (None, "") else float(raw_timeout)
+        except (TypeError, ValueError):
+            timeout = 30.0
+        if not timeout > 0 or not self._seen_approval:
+            return
+        if time.monotonic() - self._seen_approval_at < timeout:
+            return
+        try:
+            maximum = int(float(config.get("auto_max_per_run") or 10))
+        except (TypeError, ValueError):
+            maximum = 10
+        with self._lock:
+            if self._auto_count >= maximum:
+                return
+            pending = (self._ctx.manager.snapshot().get("pending_approval") or {})
+            if pending.get("id") != self._seen_approval:
+                self._seen_approval = None
+                return
+            command = str(pending.get("summary") or "")
+            item_id = pending.get("item_id")
+        if not self._ctx.manager.decide_approval(self._seen_approval, "allow"):
+            return
+        with self._lock:
+            self._auto_count += 1
+            self._seen_approval = None
+            self._status["auto_allowed"] += 1
+        self._audit(
+            {
+                "kind": "approval",
+                "action": "auto_allow_timeout",
+                "approval_id": pending.get("id"),
+                "command": command[:500],
+                "seconds": round(timeout, 1),
+            }
+        )
+        self._log_text(
+            item_id,
+            f"Command Review auto-allowed after {timeout:g}s without a verdict: {command[:200]}",
+        )
+        self._publish_status(force=True)
 
     def _drain_events(self, config: dict[str, Any]) -> None:
         if self._subscription is None:
@@ -642,7 +699,11 @@ class CommandReviewService(BaseService):
         if not approval_id or approval_id == self._seen_approval:
             return
         self._seen_approval = approval_id
-        if approval.get("tool_name") != "run_command":
+        self._seen_approval_at = time.monotonic()
+        tool_name = str(approval.get("tool_name") or "")
+        if tool_name != "run_command":
+            if tool_name.startswith("mcp__"):
+                self._on_mcp_approval(approval, config)
             return
         arguments = approval.get("arguments") or {}
         command = str(
@@ -673,6 +734,53 @@ class CommandReviewService(BaseService):
                  "read_only": bool(approval.get("read_only"))}
             )
 
+    def _on_mcp_approval(self, approval: dict[str, Any], config: dict[str, Any]) -> None:
+        """Review an MCP tool call approval.
+
+        Trusted read-only tools (per the server's readOnlyHint trust settings,
+        already resolved into the approval's ``tool_read_only`` flag) are
+        proven-safe and auto-allowed in auto mode. Mutating MCP tools cannot
+        be shell-judged, so they get an advise-style escalate verdict and, in
+        auto mode, a model review — the human still decides.
+        """
+        mode = str(config.get("review_mode") or "advise")
+        if mode == "off":
+            return
+        tool_name = str(approval.get("tool_name") or "")
+        approval_id = str(approval.get("id") or "")
+        summary = str(approval.get("summary") or tool_name)
+        if bool(approval.get("tool_read_only", False)):
+            judged = verdict(
+                "allow",
+                "high",
+                "low",
+                f"{tool_name} is a trusted read-only tool",
+                source="judge",
+            )
+        else:
+            judged = verdict(
+                "escalate",
+                "medium",
+                "medium",
+                f"{tool_name} can mutate state; needs review",
+                source="judge",
+            )
+        judged["item_id"] = approval.get("item_id")
+        judged["command"] = summary
+        self._record_verdict(approval, judged, mode)
+        if mode == "auto" and self._auto_act(approval_id, judged, config):
+            return
+        self._publish_approval_review(
+            approval_id, approval.get("item_id"), summary, judged
+        )
+        if judged["decision"] == "escalate" or judged["confidence"] != "high":
+            self._enqueue_model_job(
+                {"kind": "approval", "approval_id": approval_id,
+                 "item_id": approval.get("item_id"), "command": summary,
+                 "judged": judged, "context": self._approval_context(approval),
+                 "read_only": bool(approval.get("read_only"))}
+            )
+
     def _auto_act(self, approval_id: str, judged: dict[str, Any], config: dict[str, Any]) -> bool:
         if self._ctx is None:
             return False
@@ -693,7 +801,9 @@ class CommandReviewService(BaseService):
                 self._publish_status(force=True)
                 return True
         elif judged["decision"] == "deny" and judged["risk"] == "too_destructive":
-            if self._ctx.manager.decide_approval(approval_id, "deny"):
+            if self._ctx.manager.decide_approval(
+                approval_id, "deny", reason=str(judged.get("reason") or "")
+            ):
                 self._auto_count += 1
                 with self._lock:
                     self._status["auto_denied"] += 1
@@ -705,26 +815,35 @@ class CommandReviewService(BaseService):
                 return True
         return False
 
-    def _log_auto_decision(self, approval_id: str, judged: dict[str, Any], action: str) -> None:
+    def _log_text(self, item_id: Any, text: str) -> None:
         if self._ctx is None:
             return
-        config = self._ctx.current_config()
+        try:
+            config = self._ctx.current_config()
+        except Exception:  # noqa: BLE001
+            return
         if not _truthy(config.get("log_auto_decisions", "1")):
             return
+        logger = getattr(self._ctx.manager, "log", None)
+        if not callable(logger):
+            return
+        try:
+            logger(item_id, text, "system")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _log_auto_decision(self, approval_id: str, judged: dict[str, Any], action: str) -> None:
         command = str(judged.get("command") or "")[:200]
+        reason = str(judged.get("reason") or "").strip()
         text = (
             f"Command Review auto-{action}: {command} — "
             f"{judged.get('decision')} ({judged.get('risk')} risk, "
             f"{judged.get('confidence')} confidence, "
             f"{'local model' if judged.get('source') == 'model' else 'deterministic judge'})"
         )
-        logger = getattr(self._ctx.manager, "log", None)
-        if not callable(logger):
-            return
-        try:
-            logger(judged.get("item_id"), text, "system")
-        except Exception:  # noqa: BLE001
-            pass
+        if reason:
+            text += f" Reason: {reason[:300]}"
+        self._log_text(judged.get("item_id"), text)
 
     def _on_item(self, payload: Any, config: dict[str, Any]) -> None:
         if not _truthy(config.get("triage_failures")) or self._ctx is None:
