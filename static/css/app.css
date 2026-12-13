@@ -4940,9 +4940,6 @@ code {
 }
 
 .plugin-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
   padding: 11px 12px;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -4956,6 +4953,12 @@ code {
 .plugin-row.is-error {
   border-color: var(--red-soft);
   background: var(--red-soft);
+}
+
+.plugin-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .plugin-icon {
@@ -5038,14 +5041,30 @@ code {
   margin-top: 4px;
 }
 
+.plugin-config {
+  margin-top: 10px;
+  padding: 12px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 0 0 8px 8px;
+}
+
 .plugin-config-form {
   display: flex;
   flex-direction: column;
   gap: 13px;
 }
 
+.plugin-config .inline-actions {
+  margin-top: 12px;
+}
+
+.plugin-config .spacer {
+  flex: 1;
+}
+
 @media (max-width: 760px) {
-  .plugin-row {
+  .plugin-head {
     align-items: flex-start;
     flex-wrap: wrap;
   }

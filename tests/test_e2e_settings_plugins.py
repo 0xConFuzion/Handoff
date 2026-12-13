@@ -184,28 +184,27 @@ def test_configure_button_keeps_dirty_guard(e2e_page_temp):
     page.fill("[name=per_file_timeout]", DIRTY_TIMEOUT)
     assert page.locator("#discardBtn").is_enabled()  # form is dirty
 
-    # While dirty, Configure must raise the guard dialog and must NOT open
-    # the plugin config modal on top of it (the modal would replace the
-    # dialog and silently defeat the guard).
+    # While dirty, Configure must raise the guard dialog and must NOT expand
+    # the inline plugin config underneath it.
     page.click('[data-plugin-configure="echo-tool"]')
     page.wait_for_selector("#saveAndLeaveBtn")
     assert page.locator("#modalTitle").inner_text() == "Unsaved settings"
-    page.wait_for_timeout(250)  # longer than the 100 ms config-modal delay
-    assert page.locator("#pluginConfigSave").count() == 0
+    page.wait_for_timeout(250)  # longer than the 100 ms expand delay
+    assert page.locator('[data-plugin-config-panel="echo-tool"]').is_hidden()
     page.click("#modalRoot .modal-close")
     page.wait_for_selector("#modalRoot .modal", state="detached")
     assert page.locator("#tabSettings").evaluate(
         "el => el.classList.contains('is-active')"
     )
 
-    # After saving, the same click switches tabs and opens the config modal.
+    # After saving, the same click switches tabs and expands the inline config.
     page.click("#saveBtn")
     page.wait_for_function(
         "document.querySelector('#saveState').textContent === 'All changes saved'"
     )
     page.click('[data-plugin-configure="echo-tool"]')
     page.wait_for_selector("#tabSettings.is-active")
-    page.wait_for_selector("#pluginConfigSave")
+    page.wait_for_selector('[data-plugin-config-panel="echo-tool"]:not([hidden])')
 
 
 # -- (b) plugins --------------------------------------------------------------
@@ -244,23 +243,25 @@ def test_workflow_toggle(e2e_page_temp):
     ).count() == 0
 
 
-def test_plugin_config_modal(e2e_page_temp):
+def test_plugin_config_inline(e2e_page_temp):
     page, app = e2e_page_temp.page, e2e_page_temp.app
 
     page.goto(e2e_page_temp.base)
     page.click("#tabSettings")
-    page.wait_for_selector('#pluginProviders [data-plugin-config="echo-tool"]')
+    page.wait_for_selector('#pluginProviders [data-plugin-expand="echo-tool"]')
 
     row = page.locator("#pluginProviders .plugin-row", has_text="Echo tool")
     assert row.locator('[data-plugin-toggle="echo-tool"]').count() == 1
 
-    # The Configure modal is generated from the plugin's config_schema.
-    row.locator('[data-plugin-config="echo-tool"]').click()
-    page.wait_for_selector("#pluginConfigSave")
-    assert page.locator("#modalTitle").inner_text() == "Configure Echo tool"
+    # Configure expands an inline panel generated from the plugin's config_schema.
+    panel = row.locator('[data-plugin-config-panel="echo-tool"]')
+    assert not panel.is_visible()
+    row.locator('[data-plugin-expand="echo-tool"]').click()
+    panel.wait_for(state="visible")
+    assert row.locator('[data-plugin-expand="echo-tool"]').inner_text() == "Close"
     page.fill('[data-plugin-field="greeting"]', GREETING)
     page.locator('[data-plugin-field="loud"]').click()
-    page.click("#pluginConfigSave")
+    panel.locator('[data-plugin-save]').click()
     page.get_by_text("Plugin settings saved.", exact=True).wait_for(timeout=30_000)
 
     settings = app.store.get_settings()
@@ -288,12 +289,13 @@ def test_tool_source_plugin_row_and_config(e2e_page):
     assert "HTTP · https://mcp.context7.com/mcp" in row.inner_text()
     assert row.evaluate("el => el.classList.contains('is-disabled')")
 
-    # Configure the endpoint through the schema-driven modal.
-    row.locator('[data-plugin-config="mcp-context7"]').click()
-    page.wait_for_selector("#pluginConfigSave")
-    assert page.locator("#modalTitle").inner_text() == "Configure Context7"
+    # Configure the endpoint through the schema-driven inline panel.
+    panel = row.locator('[data-plugin-config-panel="mcp-context7"]')
+    assert not panel.is_visible()
+    row.locator('[data-plugin-expand="mcp-context7"]').click()
+    panel.wait_for(state="visible")
     page.fill('[data-plugin-field="url"]', "http://127.0.0.1:9999/mcp")
-    page.click("#pluginConfigSave")
+    panel.locator('[data-plugin-save]').click()
     page.get_by_text("Plugin settings saved.", exact=True).wait_for(timeout=30_000)
     assert (
         app.store.get_settings()["plugin.mcp-context7.url"]
@@ -318,24 +320,28 @@ def test_tool_source_env_is_a_masked_secret_textarea(e2e_page):
     page.wait_for_selector('#pluginToolSources [data-plugin-toggle="mcp-github"]')
 
     row = page.locator("#pluginToolSources .plugin-row", has_text="GitHub")
-    row.locator('[data-plugin-config="mcp-github"]').click()
-    page.wait_for_selector("#pluginConfigSave")
+    row.locator('[data-plugin-expand="mcp-github"]').click()
+    panel = row.locator('[data-plugin-config-panel="mcp-github"]')
+    panel.wait_for(state="visible")
     env = page.locator('[data-plugin-field="env"]')
     assert env.evaluate("el => el.tagName") == "TEXTAREA"
     assert env.input_value() == ""
 
     env.fill("GITHUB_PERSONAL_ACCESS_TOKEN=ghp_e2e_secret")
-    page.click("#pluginConfigSave")
+    panel.locator('[data-plugin-save]').click()
     page.get_by_text("Plugin settings saved.", exact=True).wait_for(timeout=30_000)
     assert (
         app.store.get_settings()["plugin.mcp-github.env"]
         == "GITHUB_PERSONAL_ACCESS_TOKEN=ghp_e2e_secret"
     )
+    # Saving keeps the panel open on the fresh values.
+    assert panel.is_visible()
 
-    # Reopening shows a blank field and a "saved secret" hint, not the value.
-    row = page.locator("#pluginToolSources .plugin-row", has_text="GitHub")
-    row.locator('[data-plugin-config="mcp-github"]').click()
-    page.wait_for_selector("#pluginConfigSave")
+    # Collapse and reopen: the secret shows blank with a hint, not the value.
+    row.locator('[data-plugin-expand="mcp-github"]').click()
+    assert not panel.is_visible()
+    row.locator('[data-plugin-expand="mcp-github"]').click()
+    panel.wait_for(state="visible")
     env = page.locator('[data-plugin-field="env"]')
     assert env.input_value() == ""
     assert "Saved secret" in (env.get_attribute("placeholder") or "")

@@ -5238,6 +5238,55 @@ function toolSourceStatusLine(status) {
   return '<p class="hint plugin-status">' + esc(bits.join(' · ')) + '</p>';
 }
 
+function pluginFieldHtml(field, config) {
+  const key = field.key;
+  const value = config[key] == null ? '' : config[key];
+  const label = '<span>' + esc(field.label || key) + (field.optional ? ' <em>optional</em>' : '') + '</span>';
+  const dot = field.description
+    ? '<button type="button" class="info-dot" data-hint="' + esc(field.description) + '" aria-label="About ' + esc(field.label || key) + '" aria-describedby="hint-plug-' + esc(key) + '">i</button>' +
+      '<span class="sr-only" id="hint-plug-' + esc(key) + '">' + esc(field.description) + '</span>'
+    : '';
+  if (field.type === 'switch') {
+    const checked = ['1', 'true', 'on', 'yes'].includes(String(value).toLowerCase());
+    return '<div class="switch-row compact"><div><strong>' + esc(field.label || key) + '</strong>' + dot + '</div>' +
+      '<label class="switch"><input type="checkbox" data-plugin-field="' + esc(key) + '"' + (checked ? ' checked' : '') + ' aria-label="' + esc(field.label || key) + '"><span></span></label></div>';
+  }
+  if (field.type === 'secret_textarea') {
+    const placeholder = config[key + '__set'] ? 'Saved secret — leave blank to keep' : 'Optional secret';
+    return '<label class="field">' + label + dot + '<textarea data-plugin-field="' + esc(key) + '" rows="3" placeholder="' + esc(placeholder) + '" spellcheck="false"></textarea></label>';
+  }
+  if (field.type === 'textarea') {
+    return '<label class="field">' + label + dot + '<textarea data-plugin-field="' + esc(key) + '" rows="3">' + esc(value) + '</textarea></label>';
+  }
+  if (field.type === 'select') {
+    return '<label class="field">' + label + dot + '<select data-plugin-field="' + esc(key) + '">' +
+      (field.options || []).map((option) =>
+        '<option value="' + esc(option.value) + '"' + (String(option.value) === String(value) ? ' selected' : '') + '>' + esc(option.label) + '</option>'
+      ).join('') +
+      '</select></label>';
+  }
+  const type = field.type === 'secret' ? 'password' : field.type === 'number' ? 'number' : 'text';
+  const placeholder = field.type === 'secret'
+    ? (config[key + '__set'] ? 'Saved secret — leave blank to keep' : 'Optional secret')
+    : '';
+
+  return '<label class="field">' + label + dot + '<input type="' + type + '" data-plugin-field="' + esc(key) + '" value="' + (field.type === 'secret' ? '' : esc(value)) + '" placeholder="' + esc(placeholder) + '" spellcheck="false"></label>';
+}
+
+function pluginConfigPanelHtml(descriptor) {
+  const config = descriptor.config || {};
+  const fields = (descriptor.config_schema || []).map((field) => pluginFieldHtml(field, config)).join('');
+  return '<div class="plugin-config-form">' + fields + '</div>' +
+    '<div class="inline-actions">' +
+      (descriptor.config_actions || []).map((action) =>
+        '<button class="btn btn-secondary btn-small" type="button" data-plugin-action="' + esc(action.id) + '">' + esc(action.label || action.id) + '</button>'
+      ).join('') +
+      '<span class="spacer"></span>' +
+      '<button class="btn btn-secondary btn-small" type="button" data-plugin-collapse>Cancel</button>' +
+      '<button class="btn btn-primary btn-small" type="button" data-plugin-save>Save plugin settings</button>' +
+    '</div>';
+}
+
 function pluginRow(descriptor) {
   const isService = descriptor.kind === 'service';
   const isModelSource = descriptor.kind === 'model_source';
@@ -5255,7 +5304,8 @@ function pluginRow(descriptor) {
     descriptor.id !== 'opencode';
   // Tool sources are set up (endpoint/headers) before they are enabled.
   const canConfigureWhileDisabled = descriptor.kind === 'tool_source';
-  return '<div class="plugin-row' + (descriptor.healthy ? '' : ' is-error') + (descriptor.enabled ? '' : ' is-disabled') + '">' +
+  return '<div class="plugin-row' + (descriptor.healthy ? '' : ' is-error') + (descriptor.enabled ? '' : ' is-disabled') + '" data-plugin-row="' + esc(descriptor.id) + '">' +
+    '<div class="plugin-head">' +
     '<span class="plugin-icon" data-icon="' + kindIcon + '" aria-hidden="true"></span>' +
     '<div class="plugin-main">' +
       '<div class="plugin-name-row"><strong>' + esc(descriptor.name) + '</strong>' +
@@ -5272,10 +5322,100 @@ function pluginRow(descriptor) {
       (isModelSource ? '<button class="btn btn-small btn-secondary" type="button" data-model-browse="' + esc(descriptor.id) + '"' + (descriptor.enabled ? '' : ' disabled') + '>Browse</button>' : '') +
       // Only show configure when it will be accepted: enabled plugins, or
       // tool sources that are configured before enabling.
-      (configurable && (descriptor.enabled || canConfigureWhileDisabled) ? '<button class="btn btn-small btn-secondary" type="button" data-plugin-config="' + esc(descriptor.id) + '">Configure</button>' : '') +
+      (configurable && (descriptor.enabled || canConfigureWhileDisabled) ? '<button class="btn btn-small btn-secondary" type="button" data-plugin-expand="' + esc(descriptor.id) + '" aria-expanded="false">Configure</button>' : '') +
       (!descriptor.builtin ? '<label class="switch" title="Enable plugin"><input type="checkbox" data-plugin-toggle="' + esc(descriptor.id) + '"' + (descriptor.enabled ? ' checked' : '') + ' aria-label="Enable ' + esc(descriptor.name) + '"><span></span></label>' : '') +
     '</div>' +
+    '</div>' +
+    (configurable ? '<div class="plugin-config" hidden data-plugin-config-panel="' + esc(descriptor.id) + '"></div>' : '') +
   '</div>';
+}
+
+function expandPluginConfig(pluginId, options = {}) {
+  const descriptor = pluginById(pluginId);
+  if (!descriptor) return;
+  const row = document.querySelector('[data-plugin-row="' + CSS.escape(pluginId) + '"]');
+  if (!row) return;
+  const panel = row.querySelector('[data-plugin-config-panel]');
+  const button = row.querySelector('[data-plugin-expand]');
+  if (!panel) return;
+  panel.innerHTML = pluginConfigPanelHtml(descriptor);
+  panel.hidden = false;
+  if (button) {
+    button.setAttribute('aria-expanded', 'true');
+    button.textContent = 'Close';
+  }
+  wirePluginConfigPanel(panel, pluginId);
+  if (options.focus !== false) {
+    const first = panel.querySelector('[data-plugin-field]');
+    if (first) first.focus();
+    row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+}
+
+function collapsePluginConfig(pluginId) {
+  const row = document.querySelector('[data-plugin-row="' + CSS.escape(pluginId) + '"]');
+  if (!row) return;
+  const panel = row.querySelector('[data-plugin-config-panel]');
+  const button = row.querySelector('[data-plugin-expand]');
+  if (panel) {
+    panel.hidden = true;
+    panel.innerHTML = '';
+  }
+  if (button) {
+    button.setAttribute('aria-expanded', 'false');
+    button.textContent = 'Configure';
+  }
+}
+
+function wirePluginConfigPanel(panel, pluginId) {
+  panel.querySelectorAll('[data-plugin-action]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      setPending(button, true, 'Sending…');
+      try {
+        const data = await api('/api/plugins/' + encodeURIComponent(pluginId) + '/action', {
+          method: 'POST',
+          body: { action: button.dataset.pluginAction },
+        });
+        const result = data.result || {};
+        if (result.ok) {
+          toast(result.message || (result.results ? 'Test notification sent.' : 'Action completed.'), 'success');
+        } else {
+          const failures = (result.results || []).filter((entry) => !entry.ok)
+            .map((entry) => entry.provider + ': ' + entry.error).join(' · ');
+          toast('Some notifications failed. ' + (failures || 'Unknown error'), 'error');
+        }
+      } catch (error) {
+        toast(error.message, 'error');
+      } finally {
+        setPending(button, false);
+      }
+    });
+  });
+  const collapse = panel.querySelector('[data-plugin-collapse]');
+  if (collapse) collapse.addEventListener('click', () => collapsePluginConfig(pluginId));
+  const save = panel.querySelector('[data-plugin-save]');
+  if (save) save.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    const payload = {};
+    panel.querySelectorAll('[data-plugin-field]').forEach((input) => {
+      payload[input.dataset.pluginField] = input.type === 'checkbox' ? input.checked : input.value;
+    });
+    setPending(button, true, 'Saving…');
+    try {
+      const data = await api('/api/plugins/' + encodeURIComponent(pluginId) + '/config', { method: 'POST', body: payload });
+      S.plugins = data.plugins || S.plugins;
+      S.settings = data.settings || S.settings;
+      populateSettings(true);
+      renderProviderCards();
+      renderPlugins();
+      renderEngineCard();
+      expandPluginConfig(pluginId, { focus: false });
+      toast('Plugin settings saved.', 'success');
+    } catch (error) {
+      setPending(button, false);
+      toast(error.message, 'error');
+    }
+  });
 }
 
 const PLUGIN_KINDS = [
@@ -5297,8 +5437,13 @@ function renderPlugins() {
     root.innerHTML = items.map(pluginRow).join('') ||
       '<div class="empty compact"><p>' + esc(spec.empty) + '</p></div>';
     applyIcons(root);
-    root.querySelectorAll('[data-plugin-config]').forEach((button) => {
-      button.addEventListener('click', () => openPluginConfig(button.dataset.pluginConfig));
+    root.querySelectorAll('[data-plugin-expand]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const panel = root.querySelector('[data-plugin-config-panel="' + button.dataset.pluginExpand + '"]');
+        const isOpen = panel && !panel.hidden;
+        if (isOpen) collapsePluginConfig(button.dataset.pluginExpand);
+        else expandPluginConfig(button.dataset.pluginExpand);
+      });
     });
     root.querySelectorAll('[data-plugin-toggle]').forEach((input) => {
       input.addEventListener('change', () => togglePlugin(input.dataset.pluginToggle, input.checked));
@@ -5330,102 +5475,6 @@ function renderPlugins() {
   }
 }
 
-function openPluginConfig(pluginId) {
-  const descriptor = pluginById(pluginId);
-  if (!descriptor) return;
-  const config = descriptor.config || {};
-  const fields = (descriptor.config_schema || []).map((field) => {
-    const key = field.key;
-    const value = config[key] == null ? '' : config[key];
-    const label = '<span>' + esc(field.label || key) + (field.optional ? ' <em>optional</em>' : '') + '</span>';
-    if (field.type === 'switch') {
-      const checked = ['1', 'true', 'on', 'yes'].includes(String(value).toLowerCase());
-      return '<div class="switch-row compact"><div><strong>' + esc(field.label || key) + '</strong></div>' +
-        '<label class="switch"><input type="checkbox" data-plugin-field="' + esc(key) + '"' + (checked ? ' checked' : '') + ' aria-label="' + esc(field.label || key) + '"><span></span></label></div>';
-    }
-    if (field.type === 'secret_textarea') {
-      const placeholder = config[key + '__set'] ? 'Saved secret — leave blank to keep' : 'Optional secret';
-      return '<label class="field">' + label + '<textarea data-plugin-field="' + esc(key) + '" rows="3" placeholder="' + esc(placeholder) + '" spellcheck="false"></textarea></label>';
-    }
-    if (field.type === 'textarea') {
-      return '<label class="field">' + label + '<textarea data-plugin-field="' + esc(key) + '" rows="3">' + esc(value) + '</textarea></label>';
-    }
-    if (field.type === 'select') {
-      return '<label class="field">' + label + '<select data-plugin-field="' + esc(key) + '">' +
-        (field.options || []).map((option) =>
-          '<option value="' + esc(option.value) + '"' + (String(option.value) === String(value) ? ' selected' : '') + '>' + esc(option.label) + '</option>'
-        ).join('') +
-        '</select></label>';
-    }
-    const type = field.type === 'secret' ? 'password' : field.type === 'number' ? 'number' : 'text';
-    const placeholder = field.type === 'secret'
-      ? (config[key + '__set'] ? 'Saved secret — leave blank to keep' : 'Optional secret')
-      : '';
-
-    return '<label class="field">' + label + '<input type="' + type + '" data-plugin-field="' + esc(key) + '" value="' + (field.type === 'secret' ? '' : esc(value)) + '" placeholder="' + esc(placeholder) + '" spellcheck="false"></label>';
-  }).join('');
-  openModal({
-    title: 'Configure ' + descriptor.name,
-    subtitle: 'Plugin v' + (descriptor.version || '?'),
-    body: '<div class="plugin-config-form">' + fields + '</div>',
-    focus: 'first',
-    footer:
-      (descriptor.config_actions || []).map((action) =>
-        '<button class="btn btn-secondary" type="button" data-plugin-action="' + esc(action.id) + '">' + esc(action.label || action.id) + '</button>'
-      ).join('') +
-      '<span class="spacer"></span>' +
-      '<button class="btn btn-secondary" type="button" data-close>Cancel</button>' +
-      '<button class="btn btn-primary" id="pluginConfigSave" type="button">Save plugin settings</button>',
-    onMount(root) {
-      $$('[data-plugin-action]', root).forEach((button) => {
-        button.addEventListener('click', async () => {
-          setPending(button, true, 'Sending…');
-          try {
-            const data = await api('/api/plugins/' + encodeURIComponent(pluginId) + '/action', {
-              method: 'POST',
-              body: { action: button.dataset.pluginAction },
-            });
-            const result = data.result || {};
-            if (result.ok) {
-              toast(result.message || (result.results ? 'Test notification sent.' : 'Action completed.'), 'success');
-            } else {
-              const failures = (result.results || []).filter((entry) => !entry.ok)
-                .map((entry) => entry.provider + ': ' + entry.error).join(' · ');
-              toast('Some notifications failed. ' + (failures || 'Unknown error'), 'error');
-            }
-          } catch (error) {
-            toast(error.message, 'error');
-          } finally {
-            setPending(button, false);
-          }
-        });
-      });
-      $('#pluginConfigSave', root).addEventListener('click', async (event) => {
-        const button = event.currentTarget;
-        const payload = {};
-        $$('[data-plugin-field]', root).forEach((input) => {
-          payload[input.dataset.pluginField] = input.type === 'checkbox' ? input.checked : input.value;
-        });
-        setPending(button, true, 'Saving…');
-        try {
-          const data = await api('/api/plugins/' + encodeURIComponent(pluginId) + '/config', { method: 'POST', body: payload });
-          S.plugins = data.plugins || S.plugins;
-          S.settings = data.settings || S.settings;
-          closeModal(true);
-          populateSettings(true);
-          renderProviderCards();
-          renderPlugins();
-          renderEngineCard();
-          toast('Plugin settings saved.', 'success');
-        } catch (error) {
-          setPending(button, false);
-          toast(error.message, 'error');
-        }
-      });
-    },
-  });
-}
-
 async function togglePlugin(pluginId, enabled) {
   try {
     const data = await api('/api/plugins/' + encodeURIComponent(pluginId) + '/enable', { method: 'POST', body: { enabled } });
@@ -5437,13 +5486,6 @@ async function togglePlugin(pluginId, enabled) {
     renderProviderCards();
     renderEngineCard();
     updateDocumentTitle();
-    // Close any open plugin config modal if disabling a plugin
-    if (!enabled) {
-      const modal = $('#pluginConfigModal');
-      if (modal && modal.classList.contains('is-active')) {
-        closeModal(true);
-      }
-    }
     toast((enabled ? 'Enabled ' : 'Disabled ') + pluginId + '.', 'success');
   } catch (error) {
     toast(error.message, 'error');
@@ -6857,7 +6899,7 @@ function bindStaticEvents() {
     if (!button) return;
     const openConfig = () => {
       if (S.tab !== 'settings') setTab('settings');
-      setTimeout(() => openPluginConfig(button.dataset.pluginConfigure), 100);
+      setTimeout(() => expandPluginConfig(button.dataset.pluginConfigure), 100);
     };
     // Saving plugin settings repopulates the whole settings form, so a dirty
     // form must be resolved first instead of being silently overwritten.
