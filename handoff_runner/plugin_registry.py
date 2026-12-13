@@ -38,6 +38,7 @@ class PluginRegistry:
         self.descriptors: list[dict[str, Any]] = []
         self.errors: list[dict[str, str]] = []
         self._manifests: dict[str, dict[str, Any]] = {}
+        self.last_probes: dict[str, dict[str, Any]] = {}
         self.reload()
 
     def reload(self) -> None:
@@ -50,6 +51,7 @@ class PluginRegistry:
         self.descriptors = []
         self.errors = []
         self._manifests = {}
+        self.last_probes = {}
         self._load_builtin_providers()
         self._load_plugins()
 
@@ -349,6 +351,11 @@ class PluginRegistry:
             if value is None:
                 value = field.get("default")
             config[key] = value if value is not None else ""
+        # Tool-source defaults may reference the run workdir ({workdir}).
+        if self._manifests.get(plugin_id, {}).get("kind") == "tool_source":
+            workdir = settings.get("workdir")
+            if workdir:
+                config["workdir"] = workdir
         return config
 
     def config_map(self, settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -384,6 +391,8 @@ class PluginRegistry:
                 continue
             item = dict(descriptor)
             item["enabled"] = self.is_enabled(item["id"], settings) if not item.get("builtin") else True
+            if item.get("kind") == "tool_source":
+                item["last_probe"] = self.last_probes.get(item["id"])
             output.append(item)
         return output
 

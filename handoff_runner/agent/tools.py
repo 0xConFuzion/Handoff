@@ -23,6 +23,7 @@ from typing import Any, Callable, Iterable
 
 from handoff_runner import sandbox
 from handoff_runner.agent.chat import ToolCall
+from handoff_runner.agent.mcp import classify_mcp_error
 from handoff_runner.visibility import detail_level
 
 MAX_READ_BYTES = 200 * 1024
@@ -699,9 +700,11 @@ class ToolExecutor:
                 try:
                     tools = source.list_tools(options) or []
                 except Exception as exc:  # noqa: BLE001 - one bad server must not break the run
-                    self._log(
-                        f"MCP server “{source_id}” is unavailable: {exc}", "error"
-                    )
+                    _code, hint = classify_mcp_error(exc)
+                    message = f"MCP server “{source_id}” is unavailable: {exc}"
+                    if hint:
+                        message += f" Hint: {hint}"
+                    self._log(message, "error")
                     continue
                 for tool in tools:
                     if not isinstance(tool, dict):
@@ -731,6 +734,17 @@ class ToolExecutor:
                         "description": str(tool.get("description") or ""),
                         "read_only": read_only,
                     }
+            if index:
+                by_source: dict[str, int] = {}
+                for entry in index.values():
+                    key = str(entry.get("source_id") or "?")
+                    by_source[key] = by_source.get(key, 0) + 1
+                summary = ", ".join(
+                    f"{source_id} ({count})" for source_id, count in sorted(by_source.items())
+                )
+                self._log(f"MCP tools listed: {summary}", "system")
+            else:
+                self._log("MCP tools listed: none", "system")
             self._mcp_index = index
             return index
 

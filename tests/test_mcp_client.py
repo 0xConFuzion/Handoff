@@ -403,3 +403,42 @@ class TestHttpCredentialSafety:
             item for item in McpToolSource.config_schema if item["key"] == "headers"
         )
         assert field["type"] == "secret_textarea"
+
+
+class TestClientCacheInvalidation:
+    """Config changes must yield a fresh server without any restart."""
+
+    def test_same_config_reuses_the_client(self):
+        source = _stdio_source()
+        source.list_tools(_options())
+        first = source._client._proc.pid
+        source.list_tools(_options())
+        assert source._client._proc.pid == first
+        source.close()
+
+    def test_changed_config_spawns_a_fresh_client(self):
+        import pytest as _pytest
+
+        from handoff_runner.agent.mcp import McpError
+
+        source = _stdio_source()
+        source.list_tools(_options())
+        old_client = source._client
+        # The replacement server exits immediately, so the call fails — but
+        # it must fail on a *new* client, never the cached one.
+        with _pytest.raises(McpError):
+            source.list_tools(_options(env="FAKE_MCP_EXIT=1"))
+        assert source._client is not None
+        assert source._client is not old_client
+        source.close()
+
+    def test_broken_config_does_not_reuse_the_cached_client(self):
+        import pytest as _pytest
+
+        from handoff_runner.agent.mcp import McpError
+
+        source = _stdio_source()
+        source.list_tools(_options())
+        with _pytest.raises(McpError, match="Could not start"):
+            source.list_tools(_options(command="/nonexistent/mcp-server-xyz"))
+        source.close()

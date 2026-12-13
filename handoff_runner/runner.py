@@ -1842,6 +1842,17 @@ class RunManager:
                     )
                     for source, config in tool_sources
                 ]
+            if tool_sources:
+                names = ", ".join(
+                    str(getattr(source, "id", "?")) for source, _config in tool_sources
+                )
+                self._log(item["id"], f"MCP tool sources: {names}", "system")
+            else:
+                self._log(
+                    item["id"],
+                    "No MCP tool sources enabled; only built-in tools are available.",
+                    "system",
+                )
         ctx = ProviderContext(
             run_id=self._run["id"] if self._run else None,
             item=item,

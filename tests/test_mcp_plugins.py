@@ -71,6 +71,26 @@ def test_taskmanager_defaults_to_the_bundled_command(registry):
     assert config["command"] == "mcp-shrimp-task-manager"
 
 
+def test_taskmanager_data_dir_defaults_into_the_workdir(registry):
+    """Shrimp task data stays with the project, not the server install dir."""
+    from handoff_runner.agent.mcp import _parse_env
+
+    source = registry.tool_source("mcp-taskmanager")
+    config = registry.config_for("mcp-taskmanager", {"workdir": "/workspace/proj"})
+    assert "workdir" in config
+    env = _parse_env(source._options(config)["env"])
+    assert env.get("DATA_DIR") == "/workspace/proj/.taskmanager"
+
+
+def test_workdir_placeholder_survives_without_a_workdir(registry):
+    from handoff_runner.agent.mcp import _parse_env
+
+    config = registry.config_for("mcp-taskmanager", {})
+    assert "workdir" not in config
+    env = _parse_env(config["env"])
+    assert env.get("DATA_DIR") == "{workdir}/.taskmanager"
+
+
 def test_playwright_headless_is_a_toggle(registry):
     source = registry.tool_source("mcp-playwright")
     headless = source._options({"headless": "1"})

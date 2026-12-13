@@ -21,6 +21,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections import deque
 from typing import Any
 from urllib.parse import urlparse
 
@@ -64,6 +65,48 @@ class _HttpStatusError(McpError):
     def __init__(self, code: int, detail: str) -> None:
         self.code = code
         super().__init__(f"MCP endpoint returned HTTP {code}: {detail}")
+
+
+def classify_mcp_error(exc: Exception) -> tuple[str, str | None]:
+    """Return a (code, remediation hint) pair for an MCP failure.
+
+    Shared by the probe and the run loop so both report the same way.
+    """
+    if isinstance(exc, _HttpStatusError):
+        if exc.code in (401, 403):
+            return (
+                "auth-failed",
+                "Check the token or API key; it may be missing, expired, or lack scope.",
+            )
+        return (
+            "http-error",
+            f"Check the endpoint URL; the server may need a different path (HTTP {exc.code}).",
+        )
+    message = str(exc)
+    if "Could not start" in message:
+        if "No such file or directory" in message:
+            return (
+                "spawn-failed",
+                "Install the server command or fix the Command path.",
+            )
+        return (
+            "spawn-failed",
+            "Check the Command, arguments, and environment.",
+        )
+    if "timed out" in message:
+        return (
+            "timeout",
+            "The server may need more time, credentials, or different arguments.",
+        )
+    if "no command or URL" in message:
+        return (
+            "not-configured",
+            "Set a server Command (stdio) or an HTTP endpoint URL.",
+        )
+    return (
+        "protocol-error",
+        "The server exited or spoke invalid MCP; its stderr output (if any) is the lead.",
+    )
 
 
 def _timeout(options: dict[str, Any]) -> float:
@@ -176,6 +219,8 @@ class _StdioClient:
         self._proc: subprocess.Popen | None = None
         self._lines: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self._reader: threading.Thread | None = None
+        self._stderr_reader: threading.Thread | None = None
+        self._stderr_lines: deque[str] = deque(maxlen=30)
         self._lock = threading.RLock()
         self._next_id = 0
         self._initialized = False
@@ -189,7 +234,7 @@ class _StdioClient:
                 [self.command, *self.args],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
@@ -201,10 +246,15 @@ class _StdioClient:
             raise McpError(f"Could not start MCP server {self.command!r}: {exc}") from exc
         lines = queue.Queue()
         self._lines = lines
+        self._stderr_lines = deque(maxlen=30)
         self._reader = threading.Thread(
             target=self._read_lines, args=(self._proc, lines), daemon=True, name="mcp-stdio"
         )
         self._reader.start()
+        self._stderr_reader = threading.Thread(
+            target=self._read_stderr, args=(self._proc,), daemon=True, name="mcp-stderr"
+        )
+        self._stderr_reader.start()
 
     def _read_lines(self, proc: subprocess.Popen, lines: queue.Queue) -> None:
         try:
@@ -223,6 +273,26 @@ class _StdioClient:
             pass
         finally:
             lines.put(None)
+
+    def _read_stderr(self, proc: subprocess.Popen) -> None:
+        """Keep the server's last stderr lines for error reports."""
+        try:
+            assert proc.stderr is not None
+            for line in proc.stderr:
+                text = line.strip()
+                if text:
+                    self._stderr_lines.append(text[-2000:])
+        except Exception:  # noqa: BLE001 - diagnostics must not break the client
+            pass
+        finally:
+            try:
+                proc.stderr.close()  # type: ignore[union-attr]
+            except Exception:  # noqa: BLE001
+                pass
+
+    def stderr_tail(self, count: int = 10) -> str:
+        """The server's recent stderr output (empty when there is none)."""
+        return "\n".join(list(self._stderr_lines)[-count:])
 
     # -- protocol --------------------------------------------------------
     def request(self, method: str, params: dict[str, Any] | None = None, timeout: float = DEFAULT_TIMEOUT) -> dict[str, Any]:
@@ -333,19 +403,22 @@ class _StdioClient:
         """Drop a dead server so the next call spawns and initializes a new one."""
         proc = self._proc
         reader = self._reader
+        stderr_reader = self._stderr_reader
         self._proc = None
         self._initialized = False
         self._reader = None
+        self._stderr_reader = None
         # A fresh queue: the old reader must not poison the new session with
         # its end-of-stream marker.
         self._lines = queue.Queue()
         if proc is not None:
             self._stop_process(proc)
-        if reader is not None and reader is not threading.current_thread():
-            try:
-                reader.join(timeout=2)
-            except RuntimeError:
-                pass
+        for thread in (reader, stderr_reader):
+            if thread is not None and thread is not threading.current_thread():
+                try:
+                    thread.join(timeout=2)
+                except RuntimeError:
+                    pass
 
     @staticmethod
     def _stop_process(proc: subprocess.Popen) -> None:
@@ -576,6 +649,13 @@ class McpToolSource(BaseToolSource):
     def _options(self, options: dict[str, Any]) -> dict[str, Any]:
         merged = dict(self.defaults)
         merged.update({key: value for key, value in (options or {}).items() if value not in (None, "")})
+        workdir = str(merged.get("workdir") or options.get("workdir") or "").strip()
+        if workdir:
+            # Plugin defaults may anchor server state to the run workdir so it
+            # stays with the project (for example DATA_DIR={workdir}/.taskmanager).
+            for key, value in list(merged.items()):
+                if isinstance(value, str) and "{workdir}" in value:
+                    merged[key] = value.replace("{workdir}", workdir)
         return merged
 
     def http_headers(self, options: dict[str, Any]) -> dict[str, str]:
@@ -648,6 +728,113 @@ class McpToolSource(BaseToolSource):
         if not isinstance(tools, list):
             return []
         return [tool for tool in tools if isinstance(tool, dict)]
+
+    def probe(self, options: dict[str, Any], timeout: float = 15.0) -> dict[str, Any]:
+        """Check the server answers ``tools/list`` without disturbing run state.
+
+        Uses a fresh short-lived client (the cached run client is untouched).
+        Returns ``{"ok", "transport", "tool_count", "tools", "error", "code",
+        "hint"}`` where *code* is one of ``not-configured``, ``spawn-failed``,
+        ``auth-failed``, ``timeout``, ``http-error``, ``protocol-error``.
+        """
+        merged = self._options(options)
+        command, args, env = _stdio_headers(merged)
+        url = str(merged.get("url") or "").strip()
+        transport = "stdio" if command else "http" if url else "none"
+        if transport == "none":
+            return {
+                "ok": False,
+                "transport": transport,
+                "tool_count": 0,
+                "tools": [],
+                "error": f"MCP server “{self.id}” has no command or URL configured.",
+                "code": "not-configured",
+                "hint": "Set a server Command (stdio) or an HTTP endpoint URL.",
+            }
+        try:
+            client: Any = None
+            if transport == "stdio":
+                client = _StdioClient(command, args, env)
+            else:
+                api_key = str(merged.get("api_key") or merged.get("token") or "").strip()
+                headers = self.http_headers(merged)
+                if api_key:
+                    headers["Authorization"] = f"Bearer {api_key}"
+                client = _HttpClient(url, headers)
+            try:
+                result = client.request("tools/list", {}, timeout)
+            finally:
+                try:
+                    client.close()
+                except Exception:  # noqa: BLE001 - probe cleanup must not fail
+                    pass
+        except _HttpStatusError as exc:
+            code, hint = classify_mcp_error(exc)
+            return self._probe_result(
+                transport, code,
+                f"MCP server “{self.id}” rejected the credentials (HTTP {exc.code})."
+                if code == "auth-failed"
+                else f"MCP server “{self.id}” returned HTTP {exc.code}.",
+                hint,
+            )
+        except McpError as exc:
+            message = str(exc)
+            code, hint = classify_mcp_error(exc)
+            if code == "spawn-failed" and "No such file or directory" in message:
+                hint = f"Install {command!r} or fix the Command path."
+            detail = message
+            if code != "protocol-error":
+                return self._probe_result(transport, code, detail, hint)
+            tail = ""
+            try:
+                tail = client.stderr_tail() if client is not None and transport == "stdio" else ""
+            except Exception:  # noqa: BLE001
+                pass
+            if tail:
+                detail += f" Server stderr: {tail}"
+            return self._probe_result(
+                transport, "protocol-error", detail,
+                "The server exited or spoke invalid MCP; its stderr above is the lead.",
+            )
+        except (TimeoutError, OSError) as exc:
+            return self._probe_result(
+                transport, "timeout", f"MCP server “{self.id}” did not answer: {exc}",
+                "Check the network, command, and timeout setting.",
+            )
+        tools = result.get("tools") if isinstance(result, dict) else None
+        if not isinstance(tools, list):
+            return self._probe_result(
+                transport, "protocol-error",
+                f"MCP server “{self.id}” answered tools/list without a tool list.",
+                "The server may implement a different protocol version.",
+            )
+        names = sorted(
+            {str(tool.get("name") or "") for tool in tools if isinstance(tool, dict)}
+            - {""}
+        )
+        return {
+            "ok": True,
+            "transport": transport,
+            "tool_count": len(names),
+            "tools": names[:100],
+            "error": None,
+            "code": None,
+            "hint": None,
+        }
+
+    @staticmethod
+    def _probe_result(
+        transport: str, code: str, error: str, hint: str
+    ) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "transport": transport,
+            "tool_count": 0,
+            "tools": [],
+            "error": error,
+            "code": code,
+            "hint": hint,
+        }
 
     def call_tool(self, name: str, arguments: dict[str, Any], options: dict[str, Any]) -> str:
         client = self._client_for(options)

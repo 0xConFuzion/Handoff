@@ -373,9 +373,25 @@ How the core treats contributed tools:
 - Arguments are validated against the tool's `inputSchema` (required fields and
   size limits); results are capped to the tool output limit.
 - A server that fails to start is logged and skipped; the run continues with
-  the built-in tools.
-- Stdio servers get a scrubbed environment (see `envpolicy`): only the
-  allowlisted variables plus whatever you put in the plugin's `env` field.
+  the built-in tools. Run start logs which MCP sources are enabled (or that
+  none are), and each failure is logged as
+  `MCP server "<id>" is unavailable: <reason>`.
+
+### Bundled tool sources
+
+Enabling a source only lists it: the server behind it must answer
+`tools/list` at run start, or the run silently gets no tools from it. Use
+each source's **Test connection** button (in its expanded config panel) to
+check reachability and tool count without running a handoff; the result
+stays on the card as `Last test: …`.
+
+| Source | Needs | Notes |
+| --- | --- | --- |
+| Context7 | Nothing (keyless default endpoint) | Works out of the box with network access |
+| Tavily | API key | Without one the endpoint returns 401 |
+| GitHub | Personal access token (`token` field) | Shows `Configured` from its default URL even without a token — test it |
+| Playwright | `playwright-mcp` server binary on PATH, plus a browser | stdio transport; headless by default |
+| Taskmanager | `mcp-shrimp-task-manager` binary on PATH; task data defaults to `{workdir}/.taskmanager` so it stays with the project (and out of backups), override via the plugin's env field | Default command `mcp-shrimp-task-manager` must exist, or set your own |
 
 ## Discovery and validation
 
