@@ -414,3 +414,128 @@ class ModelDownloadManager:
             self._update(generation, state="error", message=str(exc))
         except Exception as exc:  # noqa: BLE001 - a plugin bug must not kill the app
             self._update(generation, state="error", message=f"Download failed: {exc}")
+
+
+def _manifest_files(models_dir: Path) -> list[Path]:
+    try:
+        return sorted(models_dir.rglob(".handoff-download.json"))
+    except OSError:
+        return []
+
+
+def list_download_manifests(models_dir: Path) -> list[dict[str, Any]]:
+    """Return persisted download manifests plus orphaned ``.part`` files.
+
+    SEC-7: manifests survive restarts so the UI can offer Resume/Delete;
+    ``.part`` files without a manifest are reported as orphans.
+    """
+    root = Path(models_dir).expanduser()
+    manifests: list[dict[str, Any]] = []
+    manifest_dirs: set[str] = set()
+    for path in _manifest_files(root):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        payload = dict(payload)
+        payload["manifest"] = str(path)
+        payload["directory"] = str(path.parent)
+        manifests.append(payload)
+        try:
+            manifest_dirs.add(str(path.parent.resolve()))
+        except OSError:
+            manifest_dirs.add(str(path.parent))
+    orphans: list[dict[str, Any]] = []
+    try:
+        parts = sorted(root.rglob("*.part"))
+    except OSError:
+        parts = []
+    for part in parts:
+        try:
+            parent = str(part.parent.resolve())
+        except OSError:
+            parent = str(part.parent)
+        if parent in manifest_dirs:
+            continue
+        try:
+            stat = part.stat()
+        except OSError:
+            continue
+        orphans.append(
+            {
+                "path": str(part),
+                "bytes": stat.st_size,
+                "modified": stat.st_mtime,
+                "orphan": True,
+            }
+        )
+    return manifests + orphans
+
+
+def delete_download(path: str | Path, models_dir: Path) -> bool:
+    """Delete a manifest + its ``.part`` siblings, or a single orphan ``.part``.
+
+    Confined to *models_dir*; returns True when something was removed.
+    """
+    root = Path(models_dir).expanduser().resolve()
+    target = Path(str(path)).expanduser()
+    try:
+        resolved = target.resolve() if target.exists() else Path(
+            os.path.join(str(root), str(path))
+        ).resolve()
+    except OSError:
+        return False
+    try:
+        resolved.relative_to(root)
+    except ValueError:
+        raise ModelSourceError("Download path is outside the models folder.")
+    removed = False
+    if resolved.name == ".handoff-download.json":
+        parent = resolved.parent
+        for part in parent.glob("*.part"):
+            try:
+                part.unlink()
+                removed = True
+            except OSError:
+                pass
+        try:
+            resolved.unlink()
+            removed = True
+        except OSError:
+            pass
+        return removed
+    if resolved.suffix == ".part" or resolved.name.endswith(".part"):
+        try:
+            resolved.unlink()
+            return True
+        except OSError:
+            return False
+    return False
+
+
+def cleanup_orphan_parts(models_dir: Path, max_age_seconds: int = 7 * 24 * 3600) -> int:
+    """Remove stale orphaned ``.part`` files (SEC-7).
+
+    Only ``.part`` files with no sibling manifest and older than
+    *max_age_seconds* are removed. Returns the number removed.
+    """
+    root = Path(models_dir).expanduser()
+    count = 0
+    now = time.time()
+    for entry in list_download_manifests(root):
+        if not entry.get("orphan"):
+            continue
+        try:
+            age = now - float(entry.get("modified") or 0)
+        except (TypeError, ValueError):
+            age = 0
+        if age < max_age_seconds:
+            continue
+        try:
+            Path(str(entry["path"])).unlink(missing_ok=True)
+            count += 1
+        except OSError:
+            pass
+    return count

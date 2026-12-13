@@ -11,10 +11,54 @@ import traceback
 from flask import Blueprint, jsonify, request
 
 from handoff_runner import config
+from handoff_runner.integrations.model_downloads import (
+    cleanup_orphan_parts,
+    delete_download,
+    list_download_manifests,
+)
 from handoff_runner.plugin_api import ModelSourceError
 from handoff_runner.web import deps, helpers
 
 bp = Blueprint("model_sources", __name__)
+
+
+def _models_dir() -> object:
+    settings = helpers.raw_settings()
+    return helpers.resolve_dir(
+        settings.get("models_dir") or str(config.MODELS_DIR)
+    )
+
+
+@bp.get("/api/downloads")
+def api_downloads():
+    """SEC-7: persisted download manifests + orphaned ``.part`` files."""
+    models_dir = _models_dir()
+    # Opportunistically clean stale orphans (best-effort, never fails).
+    try:
+        cleanup_orphan_parts(models_dir)
+    except Exception:  # noqa: BLE001
+        pass
+    return jsonify(
+        {"downloads": list_download_manifests(models_dir), "active": deps.model_downloads.status()}
+    )
+
+
+@bp.delete("/api/downloads")
+def api_downloads_delete():
+    data = request.get_json(silent=True) or {}
+    path = str(data.get("path") or "").strip()
+    if not path:
+        return helpers.error("path is required.")
+    models_dir = _models_dir()
+    try:
+        removed = delete_download(path, models_dir)
+    except ModelSourceError as exc:
+        return helpers.error(str(exc))
+    if not removed:
+        return helpers.error("Download not found.", 404)
+    return jsonify(
+        {"ok": True, "downloads": list_download_manifests(models_dir)}
+    )
 
 
 def _descriptor(source_id: str) -> dict | None:

@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import argparse
 import atexit
+import secrets
 import threading
 import webbrowser
 
-from flask import Flask
+from flask import Flask, g
 from flask_compress import Compress
 
 from handoff_runner import config
@@ -65,8 +66,19 @@ def _create_app() -> Flask:
     from handoff_runner.web import helpers
     @application.context_processor
     def inject_helpers():
-        return dict(cache_busted_url=helpers.cache_busted_url)
+        from flask import g as _g
+        return dict(
+            cache_busted_url=helpers.cache_busted_url,
+            csp_nonce=getattr(_g, "csp_nonce", ""),
+        )
     
+    @application.before_request
+    def _assign_csp_nonce():
+        # Per-request nonce for the CSP script-src allowlist (SEC-5).
+        # External theme/app scripts carry this nonce so a static
+        # ``script-src 'self'`` plus nonce blocks injected inline scripts.
+        g.csp_nonce = secrets.token_urlsafe(16)
+
     return application
 
 
@@ -176,12 +188,23 @@ def api_auth_logout():
 
 @app.after_request
 def _security_headers(response):
-    from flask import request
+    from flask import g as _g, request
+    nonce = getattr(_g, "csp_nonce", "")
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-    response.headers.setdefault("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+    if nonce:
+        csp = (
+            "default-src 'self'; "
+            f"script-src 'self' 'nonce-{nonce}'; "
+            "style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; font-src 'self'; connect-src 'self'; "
+            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+        )
+    else:
+        csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    response.headers.setdefault("Content-Security-Policy", csp)
     # strip server version
     return response
 
