@@ -540,6 +540,18 @@ class TestAutoTimeout:
         )
         assert manager.decisions == []
 
+    def test_timeout_zero_disables_auto_approve(self, review, tmp_path):
+        manager = self._pending_manager()
+        service = self._stale_service(review, manager, tmp_path)
+        service._maybe_timeout_allow(
+            {"review_mode": "auto", "auto_timeout_seconds": "0"}
+        )
+        service._maybe_timeout_allow(
+            {"review_mode": "auto", "auto_timeout_seconds": 0}
+        )
+        assert manager.decisions == []
+        assert service.status({})["auto_allowed"] == 0
+
     def test_timeout_only_fires_in_auto_mode(self, review, tmp_path):
         manager = self._pending_manager()
         service = self._stale_service(review, manager, tmp_path)
