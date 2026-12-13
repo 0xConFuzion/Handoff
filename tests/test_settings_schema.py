@@ -55,8 +55,9 @@ def test_tool_approval_mode_is_not_boolean():
 
 # The save path coerces anything in BOOLEAN_SETTINGS to "0"/"1" and validates
 # anything in NUMERIC_SETTINGS as a bounded number. These are the exact sets
-# the API accepted before the schema was introduced; a stray type would either
-# reject a valid value ("auto", "", a mode name) or silently rewrite it.
+# the API accepted before the schema was introduced, plus the llama.cpp tuning
+# options added later; a stray type would either reject a valid value ("auto",
+# "", a mode name) or silently rewrite it.
 LEGACY_NUMERIC = {
     "llama_port",
     "llama_ctx",
@@ -73,6 +74,15 @@ LEGACY_NUMERIC = {
     "perf_sample_seconds",
     "perf_history_days",
     "perf_max_mb",
+    "llama_batch_size",
+    "llama_ubatch_size",
+    "llama_parallel",
+    "llama_main_gpu",
+    "llama_cache_reuse",
+    "local_seed",
+    "local_top_k",
+    "local_top_p",
+    "local_repeat_penalty",
 }
 
 LEGACY_BOOLEAN = {
@@ -87,6 +97,8 @@ LEGACY_BOOLEAN = {
     "enable_step_models",
     "step_models_all_engines",
     "llama_log_history",
+    "llama_mmap",
+    "llama_mlock",
     "perf_enabled",
     "perf_track_ai",
     "perf_track_gpu",
@@ -112,7 +124,18 @@ def test_enum_settings_render_as_selects():
         "keep_last",
         "keep_days",
     ]
-    for key in ("tool_approval_mode", "live_output_detail", "backup_retention_mode"):
+    assert by_key["llama_flash_attn"]["options"] == ["auto", "on", "off"]
+    assert by_key["llama_jinja"]["options"] == ["auto", "on", "off"]
+    assert by_key["llama_split_mode"]["options"] == [
+        "default",
+        "none",
+        "layer",
+        "row",
+        "tensor",
+    ]
+    for key in ("tool_approval_mode", "live_output_detail", "backup_retention_mode",
+                "llama_flash_attn", "llama_jinja", "llama_split_mode",
+                "llama_kv_type_k", "llama_kv_type_v"):
         assert by_key[key]["type"] not in {"boolean", "integer", "float"}
 
 
