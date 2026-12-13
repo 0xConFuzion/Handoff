@@ -5311,7 +5311,10 @@ function pluginRow(descriptor) {
       '<div class="plugin-name-row"><strong>' + esc(descriptor.name) + '</strong>' +
         badges.map((badge) => '<span class="plugin-badge' + (badge === 'Error' ? ' is-error' : badge === 'Disabled' ? ' is-muted' : '') + '">' + esc(badge) + '</span>').join('') +
       '</div>' +
-      '<p>' + esc(descriptor.error || descriptor.description || '') + '</p>' +
+      '<p>' + esc(descriptor.description || '') + '</p>' +
+      (!descriptor.healthy && descriptor.error
+        ? '<p class="plugin-error"><span data-icon="alert" aria-hidden="true"></span><span>' + esc(descriptor.error) + '</span></p>'
+        : '') +
       // Only show status lines when plugin is enabled
       (isService && descriptor.enabled && descriptor.id === 'command-review' ? commandReviewStatusLine(descriptor.status) :
        isService && descriptor.enabled ? serviceStatusLine(descriptor.status) :
@@ -5471,7 +5474,19 @@ function renderPlugins() {
     const failed = (S.plugins || []).filter((plugin) => !plugin.healthy);
     banner.hidden = failed.length === 0;
     const text = $('#pluginErrorsText');
-    if (text) text.textContent = failed.map((plugin) => plugin.id + ': ' + (plugin.error || 'unhealthy')).join(' · ');
+    if (text) {
+      text.innerHTML = failed.map((plugin) =>
+        '<button class="link-btn" type="button" data-plugin-goto="' + esc(plugin.id) + '">' +
+          esc(plugin.id) + (plugin.error ? ': ' + esc(plugin.error) : '') +
+        '</button>'
+      ).join(' ');
+      text.querySelectorAll('[data-plugin-goto]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const row = document.querySelector('[data-plugin-row="' + CSS.escape(button.dataset.pluginGoto) + '"]');
+          if (row) row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+      });
+    }
   }
 }
 

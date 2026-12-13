@@ -5003,6 +5003,21 @@ code {
   overflow-wrap: anywhere;
 }
 
+.plugin-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  color: var(--red);
+  font-weight: 600;
+}
+
+.plugin-error svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-top: 1px;
+}
+
 .plugin-main .link-btn {
   margin-top: 4px;
 }
