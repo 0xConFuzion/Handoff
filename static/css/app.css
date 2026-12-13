@@ -5467,6 +5467,12 @@ code {
   background: var(--code-bg);
 }
 
+/* The `hidden` attribute must win over the forced `display: flex` above,
+   otherwise the empty verdict bar is always visible even with no verdict. */
+.approval-verdict[hidden] {
+  display: none;
+}
+
 .approval-verdict-badge {
   flex: none;
   padding: 3px 10px;
