@@ -52,8 +52,10 @@ def api_downloads_delete():
     models_dir = _models_dir()
     try:
         removed = delete_download(path, models_dir)
-    except ModelSourceError as exc:
-        return helpers.error(str(exc))
+    except ModelSourceError:
+        # Validation message is a fixed literal (not str(exc)) so exception
+        # internals never flow into the API response (stack-trace exposure).
+        return helpers.error("Download path is outside the models folder.")
     if not removed:
         return helpers.error("Download not found.", 404)
     return jsonify(
