@@ -87,13 +87,17 @@ def _positive_int(config: dict, key: str) -> int:
 
 def build_server_args(
     config: dict, *, jinja: bool = False
-) -> tuple[list[str], Path, Path, int]:
+) -> tuple[list[str], Path, Path, int, list[str]]:
     """Build the ``llama-server`` argv for *config*.
 
-    Returns ``(args, binary_path, model_path, port)``.  Every tuning option
-    follows the same rule: the unset/default value omits the flag entirely so
-    older server builds keep working.  Raises :class:`LlamaError` for values
-    that can never launch (missing binary/model, bad numbers, blocked flags).
+    Returns ``(args, binary_path, model_path, port, skipped)``, where
+    *skipped* names the first-class flags this build does not support.
+    ``config["capabilities"]`` may hold a :class:`ServerCapabilities`;
+    ``None`` (the default) means unknown, in which case every flag passes
+    through.  Every tuning option follows the same rule: the unset/default
+    value omits the flag entirely so older server builds keep working.
+    Raises :class:`LlamaError` for values that can never launch (missing
+    binary/model, bad numbers, blocked or unsupported extra flags).
     """
     binary = str(config.get("binary") or "").strip()
     if not binary:
@@ -132,6 +136,16 @@ def build_server_args(
     ]
     if ctx > 0:
         args += ["-c", str(ctx)]
+    caps = config.get("capabilities")
+    skipped: list[str] = []
+
+    def want(description: str, *aliases: str) -> bool:
+        if caps is None or caps.supports(*aliases):
+            return True
+        if description not in skipped:
+            skipped.append(description)
+        return False
+
     gpu_layers = str(config.get("gpu_layers") or "").strip()
     if gpu_layers and gpu_layers.lower() != "auto":
         args += ["-ngl", gpu_layers]
@@ -139,42 +153,49 @@ def build_server_args(
     if threads:
         args += ["-t", threads]
     flash = str(config.get("flash_attn") or "auto").strip().lower()
-    if flash == "on":
-        args += ["-fa", "on"]
-    elif flash == "off":
-        args += ["-fa", "off"]
+    if flash in ("on", "off") and want("--flash-attn", "-fa", "--flash-attn"):
+        if caps is None or caps.takes_value("--flash-attn"):
+            args += ["-fa", flash]
+        elif flash == "on":
+            # Old builds take a bare boolean flag.
+            args += ["--flash-attn"]
     kv_k = str(config.get("kv_type_k") or "default").strip().lower()
-    if kv_k and kv_k != "default":
+    if kv_k and kv_k != "default" and want("--cache-type-k", "-ctk", "--cache-type-k"):
         args += ["-ctk", kv_k]
     kv_v = str(config.get("kv_type_v") or "default").strip().lower()
-    if kv_v and kv_v != "default":
+    if kv_v and kv_v != "default" and want("--cache-type-v", "-ctv", "--cache-type-v"):
         args += ["-ctv", kv_v]
     batch = _positive_int(config, "batch_size")
-    if batch:
+    if batch and want("--batch-size", "-b", "--batch-size"):
         args += ["-b", str(batch)]
     ubatch = _positive_int(config, "ubatch_size")
-    if ubatch:
+    if ubatch and want("--ubatch-size", "-ub", "--ubatch-size"):
         args += ["-ub", str(ubatch)]
     parallel = _positive_int(config, "parallel")
-    if parallel:
+    if parallel and want("--parallel", "-np", "--parallel"):
         args += ["-np", str(parallel)]
     if jinja:
+        if caps is not None and not caps.supports("--jinja"):
+            raise LlamaError(
+                "This llama-server build does not support --jinja. "
+                "Set Jinja templates to off or auto, or upgrade llama.cpp."
+            )
         args += ["--jinja"]
-    if not _is_enabled(config.get("mmap"), True):
+    if not _is_enabled(config.get("mmap"), True) and want("--no-mmap", "--no-mmap"):
         args += ["--no-mmap"]
-    if _is_enabled(config.get("mlock"), False):
+    if _is_enabled(config.get("mlock"), False) and want("--mlock", "--mlock"):
         args += ["--mlock"]
     split_mode = str(config.get("split_mode") or "default").strip().lower()
-    if split_mode and split_mode != "default":
+    if split_mode and split_mode != "default" and want("--split-mode", "-sm", "--split-mode"):
         args += ["-sm", split_mode]
     tensor_split = str(config.get("tensor_split") or "").strip()
-    if tensor_split:
+    if tensor_split and want("--tensor-split", "-ts", "--tensor-split"):
         args += ["-ts", tensor_split]
     main_gpu = _positive_int(config, "main_gpu")
-    if main_gpu:
+    if main_gpu and want("--main-gpu", "-mg", "--main-gpu"):
         args += ["-mg", str(main_gpu)]
     cache_reuse = _positive_int(config, "cache_reuse")
-    if cache_reuse:
+    if cache_reuse and want("--cache-reuse", "--cache-reuse"):
         args += ["--cache-reuse", str(cache_reuse)]
     extra = str(config.get("extra_args") or "").strip()
     if extra:
@@ -189,8 +210,24 @@ def build_server_args(
                 + ", ".join(blocked)
                 + ". The app controls the host, port, API key, and web UI."
             )
+        if caps is not None:
+            unknown = []
+            for token in parsed:
+                if not token.startswith("-") or token in ("-", "--"):
+                    continue
+                if re.match(r"^-\d", token):
+                    continue  # negative-number value, not a flag
+                flag = token.split("=", 1)[0]
+                if not caps.supports(flag) and flag not in unknown:
+                    unknown.append(flag)
+            if unknown:
+                raise LlamaError(
+                    "This llama-server build does not support: "
+                    + ", ".join(unknown)
+                    + ". Remove them from extra args or upgrade llama.cpp."
+                )
         args += parsed
-    return args, binary_path, model_path, port
+    return args, binary_path, model_path, port, skipped
 
 
 def build_sampling_params(
@@ -227,6 +264,115 @@ def build_sampling_params(
     if repeat_number != 1.0:
         params["repeat_penalty"] = repeat_number
     return params
+
+
+FLAG_RE = re.compile(r"(?:^|[\s,\[])(-{1,2}[A-Za-z][A-Za-z0-9_-]*)")
+
+
+class ServerCapabilities:
+    """Flag set parsed from ``llama-server --help`` output."""
+
+    def __init__(self, flags, help_text: str = "") -> None:
+        self.flags = frozenset(flags)
+        self.help_text = help_text
+
+    @classmethod
+    def from_help(cls, text: str) -> "ServerCapabilities":
+        return cls(FLAG_RE.findall(text or ""), text or "")
+
+    def supports(self, *aliases: str) -> bool:
+        """Whether any spelling of a flag appears in the help output."""
+        return any(alias in self.flags for alias in aliases)
+
+    def takes_value(self, long_flag: str) -> bool:
+        """Whether *long_flag* takes a value in this build.
+
+        Any help line showing a value form (``[...]``, ``<...>`` or an
+        uppercase metavariable such as ``N``) counts.  Used for flags whose
+        shape changed across releases, like ``--flash-attn``.
+        """
+        for line in self.help_text.splitlines():
+            if long_flag not in line:
+                continue
+            rest = line.split(long_flag, 1)[1].strip(" \t,")
+            if not rest:
+                continue
+            if rest[0] in "[<=(":
+                return True
+            token = rest.split()[0].strip(",;")
+            if token and token.isupper() and any(ch.isalpha() for ch in token):
+                return True
+        return False
+
+
+_capabilities_cache: dict[tuple[str, float, int], ServerCapabilities | None] = {}
+_capabilities_lock = threading.Lock()
+
+
+def _capabilities_key(binary: Path) -> tuple[str, float, int] | None:
+    try:
+        stat = binary.stat()
+    except OSError:
+        return None
+    return (str(binary), stat.st_mtime, stat.st_size)
+
+
+def _server_env(binary_path: Path) -> dict[str, str]:
+    # The server is a helper launched by the privileged Flask process, so
+    # it gets the same scrubbed environment as agent commands: the app's
+    # API keys and cloud credentials stay in the parent.
+    child_env = {**allowlisted_environ(), "PYTHONUNBUFFERED": "1"}
+    library_dir = str(binary_path.parent)
+    if os.name == "posix":
+        key = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
+        existing = child_env.get(key, "")
+        child_env[key] = library_dir + (os.pathsep + existing if existing else "")
+    return child_env
+
+
+def probe_capabilities(binary: Path) -> ServerCapabilities | None:
+    """Parse ``<binary> --help`` once per binary version.
+
+    The result is cached by path, mtime, and size.  Returns ``None`` when
+    the probe fails (unknown capabilities: callers pass every flag through
+    with a warning instead of blocking the run).
+    """
+    key = _capabilities_key(binary)
+    if key is None:
+        return None
+    with _capabilities_lock:
+        if key in _capabilities_cache:
+            return _capabilities_cache[key]
+    caps: ServerCapabilities | None = None
+    try:
+        completed = subprocess.run(
+            [str(binary), "--help"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            env=_server_env(binary),
+        )
+        text = (completed.stdout or "") + "\n" + (completed.stderr or "")
+        if text.strip():
+            caps = ServerCapabilities.from_help(text)
+    except Exception:  # noqa: BLE001 - a failed probe must not fail the run
+        caps = None
+    with _capabilities_lock:
+        _capabilities_cache[key] = caps
+    return caps
+
+
+def cached_capabilities(binary: str) -> list[str] | None:
+    """Cache-only capability lookup for status payloads (never spawns)."""
+    if not binary:
+        return None
+    path = Path(binary).expanduser()
+    key = _capabilities_key(path)
+    if key is None:
+        return None
+    with _capabilities_lock:
+        caps = _capabilities_cache.get(key)
+    return sorted(caps.flags) if caps is not None else None
 
 
 def _bounded_gguf_walk(root: Path):
@@ -322,6 +468,7 @@ class LlamaServer:
             "port": self._port,
             "pid": self._proc.pid if self._proc else None,
             "logs": list(self._logs)[-30:],
+            "capabilities": cached_capabilities(self._binary),
         }
 
     def status(self) -> dict:
@@ -391,19 +538,37 @@ class LlamaServer:
         self, config: dict, stop_event: threading.Event | None = None
     ) -> None:
         stop_event = stop_event or threading.Event()
+        binary_probe = Path(str(config.get("binary") or "").strip()).expanduser()
+        caps = probe_capabilities(binary_probe) if binary_probe.is_file() else None
+        if binary_probe.is_file() and caps is None:
+            self._append_log(
+                "Could not read llama-server capabilities; passing all flags through."
+            )
+        work_config = {**config, "capabilities": caps}
         jinja_mode = str(config.get("jinja") or "auto").strip().lower()
         if jinja_mode == "on":
             attempts = [True]
         elif jinja_mode == "off":
+            attempts = [False]
+        elif caps is not None and not caps.supports("--jinja"):
+            self._append_log(
+                "This llama-server build does not support --jinja; starting without it."
+            )
             attempts = [False]
         else:
             # auto: try with Jinja templates first, fall back without them.
             attempts = [True, False]
 
         for attempt, use_jinja in enumerate(attempts):
-            args, binary_path, model_path, port = build_server_args(
-                config, jinja=use_jinja
+            args, binary_path, model_path, port, skipped = build_server_args(
+                work_config, jinja=use_jinja
             )
+            if attempt == 0 and skipped:
+                self._append_log(
+                    "llama-server build does not support "
+                    + ", ".join(skipped)
+                    + "; ignoring."
+                )
             if attempt > 0:
                 self._append_log("Retrying without --jinja…")
             try:
@@ -444,15 +609,7 @@ class LlamaServer:
         self._publish_status()
         self._append_log(f"$ {shlex.join(args)}")
 
-        # The server is a helper launched by the privileged Flask process, so
-        # it gets the same scrubbed environment as agent commands: the app's
-        # API keys and cloud credentials stay in the parent.
-        child_env = {**allowlisted_environ(), "PYTHONUNBUFFERED": "1"}
-        library_dir = str(binary_path.parent)
-        if os.name == "posix":
-            key = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
-            existing = child_env.get(key, "")
-            child_env[key] = library_dir + (os.pathsep + existing if existing else "")
+        child_env = _server_env(binary_path)
 
         try:
             proc = subprocess.Popen(

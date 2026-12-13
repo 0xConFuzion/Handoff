@@ -23,7 +23,7 @@ def cfg(tmp_path):
 
 
 def base_argv(cfg):
-    args, _binary, _model, port = build_server_args(cfg)
+    args, _binary, _model, port, _skipped = build_server_args(cfg)
     return args
 
 
@@ -57,7 +57,7 @@ def test_full_tuning_flags(cfg):
             "cache_reuse": "256",
         }
     )
-    args, _binary, _model, port = build_server_args(cfg, jinja=True)
+    args, _binary, _model, port, _skipped = build_server_args(cfg, jinja=True)
     assert port == 8090
     for expected in [
         "-c", "4096", "-ngl", "99", "-t", "8",
