@@ -130,8 +130,11 @@ volumes:
 Without them the tab still works; those rows show `—`. See
 [Performance tracking](performance.md#docker-and-containers).
 
-Permissions: the entrypoint chowns `/workspace` and the default app folders to
-`PUID`/`PGID` (default 1000). For an additional custom mount point, either set
+Permissions: the entrypoint chowns `/workspace`, the default app folders, and
+the app user's home caches (`~/.cache`, `~/.npm` — Mesa shaders, npm,
+Hugging Face, Playwright browsers) to `PUID`/`PGID` (default 1000), so a
+remapped runtime user can still write caches instead of failing with
+`Permission denied` lines. For an additional custom mount point, either set
 `PUID`/`PGID` to your host user's ids, or list the container path in
 `HANDOFF_CHOWN_DIRS`:
 
