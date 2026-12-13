@@ -481,11 +481,20 @@ put shared context under a heading above the list. Return only the markdown.
 
 ## Security
 
-- Plugins run in-process. Only install code you trust.
+- Plugins run in-process. Only install code you trust; see
+  [security-threat-model.md](security-threat-model.md) for the trust boundary.
 - No remote plugin marketplace or automatic plugin installs.
 - Entry paths cannot escape the plugin folder.
 - Secrets are redacted from API responses.
 - Broken or disabled providers fail with a clear run error.
+- Disabled providers/services cannot be dispatched: the core checks
+  `provider_enabled()` / `is_enabled()` before every provider run and plugin
+  action, not only at run start.
+- Reloading plugins is refused while a run is active (409) so running agents
+  cannot be steered by a fresh import.
+- Manifests may declare `permissions` and `capabilities` (for example
+  `["network", "subprocess"]`); they are surfaced in the Plugins API so the
+  operator can review what a plugin may do before enabling it.
 - Importer output is written only through the core into the handoff folder.
 - Remote URL loading resolves once, validates the address, and connects only
   to that pinned IP (HTTPS keeps the original SNI/certificate host). It blocks

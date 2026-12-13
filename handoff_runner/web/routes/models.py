@@ -184,9 +184,13 @@ def api_llama_stop():
 
 @bp.get("/api/models")
 def api_models():
+    from handoff_runner.engines.llamacpp import describe_model_file
+
     settings = helpers.raw_settings()
     # Only look where the user pointed us (plus the bundled models folder) —
     # the app should not crawl the whole home directory looking for files.
+    # SEC-28: never recursively scan the selected model's parent directory;
+    # the selected file is described directly and appended when missing.
     dirs: list[str] = []
     for candidate in (
         settings.get("models_dir", ""),
@@ -194,15 +198,22 @@ def api_models():
     ):
         if candidate and candidate not in dirs:
             dirs.append(candidate)
-    if settings.get("model_path"):
-        parent = str(Path(settings["model_path"]).expanduser().parent)
-        if parent not in dirs:
-            dirs.append(parent)
     models = scan_models(*dirs)
+    selected = str(settings.get("model_path") or "")
+    if selected:
+        known = {item.get("path") for item in models}
+        known |= {item.get("resolved") for item in models if item.get("resolved")}
+        if selected not in known:
+            info = describe_model_file(selected)
+            if info is not None:
+                resolved = str(info.pop("resolved", info["path"]))
+                if resolved not in known and info["path"] not in known:
+                    models.append({k: v for k, v in info.items() if k != "resolved"})
+                    models.sort(key=lambda item: str(item.get("name") or "").lower())
     return jsonify(
         {
             "models": models,
             "dirs": [str(Path(directory).expanduser()) for directory in dirs],
-            "selected": settings.get("model_path", ""),
+            "selected": selected,
         }
     )

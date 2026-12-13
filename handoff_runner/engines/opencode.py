@@ -157,7 +157,14 @@ def build_command(
     *,
     untrusted: tuple[Path, ...] = (),
 ) -> str:
-    """Build a shell-safe `opencode run` command for one handoff."""
+    """Build a shell-safe `opencode run` command for one handoff.
+
+    SEC-25: handoff content never travels in argv. The handoff file the
+    runner already manages is always attached via ``--file`` and the model
+    is told to read it; ``content`` is only used to decide the prompt
+    wording, never appended to argv. This avoids process-list leaks,
+    argv length limits, and shell-quoting hazards.
+    """
     resolved = find_binary(binary, untrusted=untrusted)
     if not resolved:
         raise OpenCodeError(
@@ -171,22 +178,19 @@ def build_command(
         args += ["--agent", agent.strip()]
     if auto:
         args.append("--auto")
-    if attach_file and file_path:
-        args += ["--file", file_path]
-        args.append(
-            "Read and execute the handoff document in the attached file. "
-            "Follow it carefully in the current working directory."
-        )
-    elif file_path and len(content.encode("utf-8", "replace")) > MAX_ARGV_CONTENT_BYTES:
-        # Long handoffs exceed the per-argument limit (MAX_ARG_STRLEN on Linux).
-        # Attach the handoff file the runner already manages instead.
+    if file_path:
         args += ["--file", file_path]
         args.append(
             "Read and execute the handoff document in the attached file. "
             "Follow it carefully in the current working directory."
         )
     else:
-        args.append(content)
+        # No file path (tests / dry runs): fall back to stdin-style prompt
+        # without inlining large content into argv.
+        args.append(
+            "Read the handoff document provided via the attached context. "
+            "Follow it carefully in the current working directory."
+        )
     return shlex.join(args)
 
 

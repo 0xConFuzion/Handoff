@@ -77,6 +77,8 @@ class PluginRegistry:
                     "healthy": True,
                     "error": "",
                     "config_schema": provider.config_schema,
+                    "permissions": list(getattr(provider, "permissions", []) or []),
+                    "capabilities": list(getattr(provider, "capabilities", []) or []),
                 }
             )
 
@@ -175,6 +177,11 @@ class PluginRegistry:
                     isinstance(field, dict) for field in config_schema
                 ):
                     raise ValueError("config_schema must be a list of objects")
+                def _str_list(value: object) -> list[str]:
+                    if not isinstance(value, list):
+                        return []
+                    return [str(item) for item in value if isinstance(item, str) and str(item).strip()][:32]
+
                 descriptor = {
                     "id": plugin_id,
                     "name": str(manifest.get("name") or getattr(instance, "name", plugin_id)),
@@ -200,6 +207,12 @@ class PluginRegistry:
                     "config_schema": config_schema,
                     "config_actions": list(getattr(instance, "config_actions", []) or []),
                     "hooks": list(getattr(instance, "hooks", []) or []),
+                    # SEC-10: permission/capability declarations. Manifests
+                    # may declare what a plugin can do (network, filesystem,
+                    # subprocess, ...). Surfaced in the API so the operator can
+                    # review the trust boundary before enabling.
+                    "permissions": _str_list(manifest.get("permissions")),
+                    "capabilities": _str_list(manifest.get("capabilities")),
                     "manifest": manifest,
                     "path": str(folder),
                 }

@@ -296,6 +296,10 @@ class BaseProvider:
     plan_model_key = ""
     config_schema: list[dict[str, Any]] = []
     config_actions: list[dict[str, Any]] = []
+    # SEC-10: permission/capability declarations surfaced in the Plugins UI
+    # so the operator can review the trust boundary before enabling.
+    permissions: list[str] = []
+    capabilities: list[str] = []
 
     def validate(self, options: dict[str, Any]) -> None:
         return

@@ -51,6 +51,9 @@ ANSI_RE = re.compile(
 )
 MAX_LINE_LENGTH = 4000
 MAX_SSE_SUBSCRIBERS = 64
+MAX_SSE_QUEUE = 500
+MAX_LINE_QUEUE = 2000
+MAX_RUN_LOG_BYTES = 10 * 1024 * 1024
 MAX_MODEL_LENGTH = 200
 LOG_FLUSH_EVERY = 50
 LOG_FLUSH_INTERVAL = 0.25
@@ -244,6 +247,23 @@ def _collect_secrets(options: dict[str, Any], registry: Any) -> tuple[str, ...]:
 
 
 def _redact(text: str, secrets: tuple[str, ...]) -> str:
+    if text:
+        # Generic token-like substrings (SEC-11): even when the exact secret
+        # value is unknown (e.g. a token baked into a command template), a
+        # token-shaped value in a stored label must not reach run history.
+        # Keep this conservative: long base64/hex blobs and known prefixes.
+        text = re.sub(
+            r"(?i)\b(ghp_[A-Za-z0-9]{8,}|gho_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|"
+            r"xox[baprs]-[A-Za-z0-9-]{8,}|sk-[A-Za-z0-9]{8,}|"
+            r"Bearer\s+[A-Za-z0-9\-._~+/=]{8,})",
+            REDACTED,
+            text,
+        )
+        text = re.sub(
+            r"(?i)(api[_-]?key|token|secret|password)(\s*[:=]\s*)([A-Za-z0-9\-._~+/=]{8,})",
+            lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}",
+            text,
+        )
     if not secrets or not text:
         return text
     for secret in secrets:
@@ -304,6 +324,8 @@ class RunManager:
         self._secrets: tuple[str, ...] = ()
         self._logs: deque[dict] = deque(maxlen=5000)
         self._state = "idle"  # idle | running | stopping
+        self._run_log_bytes = 0
+        self._run_log_truncated = False
         self._run: dict | None = None
         self._current_item_id: int | None = None
         self._stop_event = threading.Event()
@@ -404,7 +426,7 @@ class RunManager:
         with self._lock:
             if len(self._subscribers) >= MAX_SSE_SUBSCRIBERS:
                 return None
-            subscription: queue.Queue = queue.Queue(maxsize=2000)
+            subscription: queue.Queue = queue.Queue(maxsize=MAX_SSE_QUEUE)
             self._subscribers.add(subscription)
             return subscription
 
@@ -413,14 +435,22 @@ class RunManager:
             self._subscribers.discard(subscription)
 
     def _broadcast(self, event: str, data: Any) -> None:
+        # SEC-26: bounded per-subscriber queues; lagging consumers that fall
+        # more than one full queue behind are disconnected so one slow tab
+        # cannot grow memory or stall the run.
         message = {"event": event, "data": data}
         with self._lock:
             subscribers = list(self._subscribers)
+        lagging: list[queue.Queue] = []
         for subscription in subscribers:
             try:
                 subscription.put_nowait(message)
             except queue.Full:
-                pass
+                lagging.append(subscription)
+        if lagging:
+            with self._lock:
+                for subscription in lagging:
+                    self._subscribers.discard(subscription)
 
     def publish(self, event: str, data: Any) -> None:
         """Publish an app-level event (downloads, installs) over the SSE stream."""
@@ -430,8 +460,11 @@ class RunManager:
     def snapshot(self) -> dict:
         pending = self._visible_pending_approval()
         with self._lock:
+            lifecycle = "restoring" if self._op_holder == "restore" else self._state
             return {
                 "state": self._state,
+                "lifecycle": lifecycle,
+                "operation": self._op_holder,
                 "run": copy.deepcopy(self._run),
                 "logs": list(self._logs),
                 "current_item_id": self._current_item_id,
@@ -468,6 +501,24 @@ class RunManager:
     def is_running(self) -> bool:
         with self._lock:
             return self._state in {"running", "stopping"}
+
+    @property
+    def operation_holder(self) -> str | None:
+        """Current lifecycle-mutex holder: start | restore | workspace | None."""
+        with self._lock:
+            return self._op_holder
+
+    @property
+    def lifecycle_state(self) -> str:
+        """Explicit restoring state for the UI (SEC-27).
+
+        Returns ``restoring`` while a backup restore holds the lifecycle
+        mutex, otherwise the run state (idle | running | stopping).
+        """
+        with self._lock:
+            if self._op_holder == "restore":
+                return "restoring"
+            return self._state
 
     # -- workdir operation gate --------------------------------------------
     def _acquire_operation(self, holder: str, running_message: str) -> None:
@@ -828,6 +879,8 @@ class RunManager:
             self._approval_decision = None
             self._logs.clear()
             self._log_buffer.clear()
+            self._run_log_bytes = 0
+            self._run_log_truncated = False
             self._last_log_flush = time.monotonic()
             self._current_item_id = None
             self._last_leaf_model = None
@@ -995,8 +1048,11 @@ class RunManager:
     def _status_payload(self) -> dict:
         pending = self._visible_pending_approval()
         with self._lock:
+            lifecycle = "restoring" if self._op_holder == "restore" else self._state
             return {
                 "state": self._state,
+                "lifecycle": lifecycle,
+                "operation": self._op_holder,
                 "run": copy.deepcopy(self._run),
                 "current_item_id": self._current_item_id,
                 "completed_items": self._run["completed_items"] if self._run else 0,
@@ -1293,29 +1349,57 @@ class RunManager:
 
     def _log(self, item_id: int | None, text: str, stream: str = "stdout") -> None:
         text = _redact(_clean_line(text), self._secrets)
-        entry = {
-            "ts": now_iso(),
-            "text": text,
-            "stream": stream,
-            "item_id": item_id,
-        }
+        broadcast_entry: dict | None = None
+        should_flush = False
         with self._lock:
-            self._logs.append(entry)
-            run_id = self._run["id"] if self._run else None
-            if run_id is not None:
-                self._log_buffer.append(
-                    (run_id, item_id, entry["ts"], stream, text)
+            # SEC-22: per-run byte quota. Past MAX_RUN_LOG_BYTES the run keeps
+            # a single truncation marker instead of growing SQLite/DOM forever.
+            size = len(text.encode("utf-8", "replace"))
+            if self._run is not None and self._run_log_bytes + size > MAX_RUN_LOG_BYTES:
+                if not self._run_log_truncated:
+                    self._run_log_truncated = True
+                    marker = {
+                        "ts": now_iso(),
+                        "text": (
+                            f"Run output truncated after "
+                            f"{MAX_RUN_LOG_BYTES // (1024 * 1024)} MB; "
+                            "later output is not stored."
+                        ),
+                        "stream": "system",
+                        "item_id": item_id,
+                    }
+                    self._logs.append(marker)
+                    run_id = self._run["id"]
+                    self._log_buffer.append(
+                        (run_id, item_id, marker["ts"], "system", marker["text"])
+                    )
+                    broadcast_entry = marker
+                    should_flush = True
+            else:
+                self._run_log_bytes += size
+                broadcast_entry = {
+                    "ts": now_iso(),
+                    "text": text,
+                    "stream": stream,
+                    "item_id": item_id,
+                }
+                self._logs.append(broadcast_entry)
+                run_id = self._run["id"] if self._run else None
+                if run_id is not None:
+                    self._log_buffer.append(
+                        (run_id, item_id, broadcast_entry["ts"], stream, text)
+                    )
+                should_flush = bool(
+                    run_id is not None
+                    and self._log_buffer
+                    and (
+                        len(self._log_buffer) >= LOG_FLUSH_EVERY
+                        or (time.monotonic() - self._last_log_flush)
+                        >= LOG_FLUSH_INTERVAL
+                    )
                 )
-            should_flush = bool(
-                run_id is not None
-                and self._log_buffer
-                and (
-                    len(self._log_buffer) >= LOG_FLUSH_EVERY
-                    or (time.monotonic() - self._last_log_flush)
-                    >= LOG_FLUSH_INTERVAL
-                )
-            )
-        self._broadcast("log", entry)
+        if broadcast_entry is not None:
+            self._broadcast("log", broadcast_entry)
         if should_flush:
             self._flush_logs()
 
@@ -2122,6 +2206,13 @@ class RunManager:
                 if value:
                     protected.append(Path(value))
             try:
+                # SEC-8: optional --unshare-net for plan/preview. Enabled via
+                # the sandbox_unshare_net run option or HANDOFF_UNSHARE_NET=1;
+                # read-only passes are the intended users.
+                unshare = bool(options.get("sandbox_unshare_net")) or (
+                    os.environ.get("HANDOFF_UNSHARE_NET", "0").strip() == "1"
+                    and (read_only or engine == "preview")
+                )
                 wrapped = sandbox.wrap_command(
                     [shell, "-c", command],
                     workdir=workdir,
@@ -2129,6 +2220,7 @@ class RunManager:
                     tool=_tool_name(command),
                     read_only=read_only,
                     protected_paths=protected,
+                    unshare_net=unshare,
                 )
             except Exception as exc:  # noqa: BLE001 - keep the reason for the log
                 wrapped = None
@@ -2226,7 +2318,10 @@ class RunManager:
             self._proc = proc
 
         group_start = process_start_ticks(proc.pid) or 0
-        line_queue: queue.Queue = queue.Queue()
+        # SEC-22: bounded line queue so a chatty process cannot grow memory
+        # without bound; the pump blocks when full (backpressure) instead of
+        # queuing forever.
+        line_queue: queue.Queue = queue.Queue(maxsize=MAX_LINE_QUEUE)
         if use_pty:
             reader = threading.Thread(
                 target=self._pump_pty, args=(master_fd, line_queue), daemon=True

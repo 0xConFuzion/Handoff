@@ -414,3 +414,142 @@ class ModelDownloadManager:
             self._update(generation, state="error", message=str(exc))
         except Exception as exc:  # noqa: BLE001 - a plugin bug must not kill the app
             self._update(generation, state="error", message=f"Download failed: {exc}")
+
+
+def _manifest_files(models_dir: Path) -> list[Path]:
+    try:
+        return sorted(models_dir.rglob(".handoff-download.json"))
+    except OSError:
+        return []
+
+
+def list_download_manifests(models_dir: Path) -> list[dict[str, Any]]:
+    """Return persisted download manifests plus orphaned ``.part`` files.
+
+    SEC-7: manifests survive restarts so the UI can offer Resume/Delete;
+    ``.part`` files without a manifest are reported as orphans.
+    """
+    root = Path(models_dir).expanduser()
+    manifests: list[dict[str, Any]] = []
+    manifest_dirs: set[str] = set()
+    for path in _manifest_files(root):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        payload = dict(payload)
+        payload["manifest"] = str(path)
+        payload["directory"] = str(path.parent)
+        manifests.append(payload)
+        try:
+            manifest_dirs.add(str(path.parent.resolve()))
+        except OSError:
+            manifest_dirs.add(str(path.parent))
+    orphans: list[dict[str, Any]] = []
+    try:
+        parts = sorted(root.rglob("*.part"))
+    except OSError:
+        parts = []
+    for part in parts:
+        try:
+            parent = str(part.parent.resolve())
+        except OSError:
+            parent = str(part.parent)
+        if parent in manifest_dirs:
+            continue
+        try:
+            stat = part.stat()
+        except OSError:
+            continue
+        orphans.append(
+            {
+                "path": str(part),
+                "bytes": stat.st_size,
+                "modified": stat.st_mtime,
+                "orphan": True,
+            }
+        )
+    return manifests + orphans
+
+
+def delete_download(path: str | Path, models_dir: Path) -> bool:
+    """Delete a manifest + its ``.part`` siblings, or a single orphan ``.part``.
+
+    Confined to *models_dir*; returns True when something was removed.
+    The request value is normalized with ``os.path.realpath`` (resolving
+    ``..`` and symlinks) and gated on the controlled prefix before it is
+    ever used — the same realpath+prefix barrier the model-path route uses,
+    which CodeQL models as a containment check.
+    """
+    raw = str(path or "")
+    if any(part == ".." for part in Path(raw).parts):
+        raise ModelSourceError("Download path is outside the models folder.")
+    base = os.path.realpath(os.path.expanduser(str(models_dir)))
+    expanded = os.path.expanduser(raw)
+    text = (
+        os.path.realpath(expanded)
+        if os.path.isabs(expanded)
+        else os.path.realpath(os.path.join(base, expanded))
+    )
+    if not text.startswith(base + os.sep):
+        raise ModelSourceError("Download path is outside the models folder.")
+    name = os.path.basename(text)
+    removed = False
+    if name == ".handoff-download.json":
+        parent = os.path.dirname(text)
+        try:
+            entries = os.listdir(parent)
+        except OSError:
+            entries = []
+        for entry in entries:
+            if not entry.endswith(".part"):
+                continue
+            full = os.path.realpath(os.path.join(parent, entry))
+            if not full.startswith(base + os.sep):
+                continue
+            try:
+                os.unlink(full)
+                removed = True
+            except OSError:
+                pass
+        try:
+            os.unlink(text)
+            removed = True
+        except OSError:
+            pass
+        return removed
+    if name.endswith(".part"):
+        try:
+            os.unlink(text)
+            return True
+        except OSError:
+            return False
+    return False
+
+
+def cleanup_orphan_parts(models_dir: Path, max_age_seconds: int = 7 * 24 * 3600) -> int:
+    """Remove stale orphaned ``.part`` files (SEC-7).
+
+    Only ``.part`` files with no sibling manifest and older than
+    *max_age_seconds* are removed. Returns the number removed.
+    """
+    root = Path(models_dir).expanduser()
+    count = 0
+    now = time.time()
+    for entry in list_download_manifests(root):
+        if not entry.get("orphan"):
+            continue
+        try:
+            age = now - float(entry.get("modified") or 0)
+        except (TypeError, ValueError):
+            age = 0
+        if age < max_age_seconds:
+            continue
+        try:
+            Path(str(entry["path"])).unlink(missing_ok=True)
+            count += 1
+        except OSError:
+            pass
+    return count

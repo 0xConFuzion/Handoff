@@ -415,16 +415,45 @@ def _bounded_gguf_walk(root: Path):
                 continue
 
 
+# Cache for configured-root scans (SEC-28): root -> (mtime snapshot, models).
+# Prevents repeated full-tree walks on every /api/models poll.
+_SCAN_CACHE: dict[str, tuple[float, list[dict]]] = {}
+_SCAN_CACHE_TTL = 30.0
+_SCAN_CACHE_LOCK = threading.Lock()
+
+
 def scan_models(*directories: str | Path) -> list[dict]:
-    """Find GGUF files in the given directories (recursive, de-duplicated)."""
-    seen: set[str] = set()
-    models: list[dict] = []
+    """Find GGUF files in the given directories (recursive, de-duplicated).
+
+    Bounded by depth/entry/model caps and skips symlinked directories so a
+    hostile or huge tree cannot hang the app (SEC-28). Results for a fixed
+    set of configured roots are cached briefly to avoid re-walking on
+    every status poll.
+    """
+    roots: list[str] = []
     for directory in directories:
         if not directory:
             continue
         root = Path(directory).expanduser()
         if not root.is_dir():
             continue
+        try:
+            roots.append(str(root.resolve()))
+        except OSError:
+            continue
+    roots = sorted(set(roots))
+    if not roots:
+        return []
+    cache_key = "\x00".join(roots)
+    now = time.monotonic()
+    with _SCAN_CACHE_LOCK:
+        cached = _SCAN_CACHE.get(cache_key)
+        if cached and now - cached[0] < _SCAN_CACHE_TTL:
+            return [dict(item) for item in cached[1]]
+    seen: set[str] = set()
+    models: list[dict] = []
+    for resolved in roots:
+        root = Path(resolved)
         for path in _bounded_gguf_walk(root):
             key = str(path.resolve())
             if key in seen or not path.is_file():
@@ -445,8 +474,32 @@ def scan_models(*directories: str | Path) -> list[dict]:
             )
             if len(models) >= MAX_SCAN_MODELS:
                 break
+        if len(models) >= MAX_SCAN_MODELS:
+            break
     models.sort(key=lambda item: item["name"].lower())
+    with _SCAN_CACHE_LOCK:
+        _SCAN_CACHE[cache_key] = (now, [dict(item) for item in models])
     return models
+
+
+def describe_model_file(path: str | Path) -> dict | None:
+    """Describe one GGUF file directly without scanning its parent (SEC-28)."""
+    try:
+        candidate = Path(path).expanduser()
+        if not candidate.is_file() or candidate.suffix.lower() != ".gguf":
+            return None
+        stat = candidate.stat()
+    except OSError:
+        return None
+    resolved = candidate.resolve() if hasattr(candidate, "resolve") else candidate
+    return {
+        "path": str(candidate),
+        "name": candidate.name,
+        "directory": str(candidate.parent),
+        "size": stat.st_size,
+        "modified": stat.st_mtime,
+        "resolved": str(resolved),
+    }
 
 
 class LlamaServer:

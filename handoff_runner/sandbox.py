@@ -170,6 +170,7 @@ def wrap_command(
     tool: str = "",
     read_only: bool = False,
     protected_paths: Iterable[str | Path] = (),
+    unshare_net: bool = False,
 ) -> list[str] | None:
     """Wrap *argv* in a bubblewrap sandbox with a controlled workdir.
 
@@ -231,9 +232,22 @@ def wrap_command(
     # Give the tool a writable home for its own config, even on a fresh install
     # where the folder does not exist yet.  Unknown custom commands get none:
     # they can still write inside the working directory.
+    # SEC-21: during read-only planning the tool config is mounted read-only
+    # (or omitted when missing) so a planning pass cannot persist state
+    # through the tool's home directory; code passes keep the writable bind.
     tool_key = tool if tool in TOOL_WRITABLE_DIRS else engine
     for relative in TOOL_WRITABLE_DIRS.get(tool_key, ()):
         path = Path(relative).expanduser()
+        if read_only:
+            try:
+                if path.exists():
+                    args += ["--ro-bind", str(path), str(path)]
+                # Missing config dirs are simply not bound in read-only
+                # mode: the tool sees an empty read-only view instead of a
+                # fresh writable home.
+            except OSError:
+                continue
+            continue
         try:
             path.mkdir(parents=True, exist_ok=True)
         except OSError:
@@ -260,6 +274,12 @@ def wrap_command(
             continue
         seen.add(path)
         args += ["--ro-bind", str(path), str(path)]
+
+    # SEC-8: optional network isolation for plan/preview passes. Best-effort:
+    # when the caller asks for it we add --unshare-net so a read-only
+    # planning pass cannot reach the network from inside the sandbox.
+    if unshare_net:
+        args += ["--unshare-net"]
 
     args += ["--chdir", str(workdir_path), "--", *argv]
     return args

@@ -137,6 +137,14 @@ def api_plugin_action(plugin_id: str):
     conflict = helpers.run_conflict()
     if conflict:
         return conflict
+    # SEC-24: never dispatch a disabled provider/service action.
+    if not deps.registry.is_enabled(plugin_id, helpers.raw_settings()):
+        builtin = next(
+            (item for item in deps.registry.descriptors if item["id"] == plugin_id and item.get("builtin")),
+            None,
+        )
+        if builtin is None:
+            return helpers.error("Plugin is disabled. Enable it first.", 409)
     provider = deps.registry.provider(plugin_id)
     service = deps.registry.service(plugin_id) if provider is None else None
     if provider is None and service is None:
