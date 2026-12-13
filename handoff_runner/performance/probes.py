@@ -254,6 +254,52 @@ def read_process_tree(pid: int, root: Path | str = PROC_ROOT) -> list[int]:
     return result
 
 
+def read_process_cpu_rss(pid: int, root: Path | str = PROC_ROOT) -> dict[str, Any] | None:
+    """Return only RSS + CPU seconds for one process (one ``/stat`` read).
+
+    The sampler's AI-tree rollup only needs per-process RSS and CPU time.
+    Unlike :func:`read_process` this never touches ``smaps_rollup`` (a kernel
+    page-table walk) or the ``fd`` directory (a readdir per process), so
+    scanning a whole process tree stays at one small file read per pid.
+    """
+    try:
+        stat = parse_process_stat((Path(root) / str(pid) / "stat").read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    if stat is None:
+        return None
+    return {
+        "pid": pid,
+        "rss_bytes": stat["rss_pages"] * _page_size(),
+        "cpu_seconds": round((stat["utime"] + stat["stime"]) / _clock_ticks(), 3),
+    }
+
+
+def process_tree_cpu_rss(
+    pid: int, root: Path | str = PROC_ROOT
+) -> dict[str, Any] | None:
+    """Sum RSS and CPU seconds across the app's process tree, cheaply.
+
+    Same shape as :func:`process_tree_usage` but reads exactly one file per
+    process (``/proc/<pid>/stat``) instead of three (stat + smaps_rollup +
+    fd listing). Prefer this in per-sample hot paths.
+    """
+    pids = read_process_tree(pid, root)
+    if not pids:
+        return None
+    rss = 0
+    cpu = 0.0
+    count = 0
+    for other in pids:
+        info = read_process_cpu_rss(other, root)
+        if info is None:
+            continue
+        rss += int(info.get("rss_bytes") or 0)
+        cpu += float(info.get("cpu_seconds") or 0.0)
+        count += 1
+    return {"pids": count, "pid_list": pids, "rss_bytes": rss, "cpu_seconds": round(cpu, 3)}
+
+
 def process_tree_usage(pid: int, root: Path | str = PROC_ROOT) -> dict[str, Any] | None:
     """Sum RSS and CPU seconds across the app's process tree."""
     pids = read_process_tree(pid, root)

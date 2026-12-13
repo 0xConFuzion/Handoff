@@ -8,6 +8,7 @@ the same rows plus the app's own run records and provider timing events.
 from __future__ import annotations
 
 import os
+import sqlite3
 import threading
 import time
 import traceback
@@ -88,6 +89,17 @@ class PerfCollector:
         self._gpu_cache: dict[str, Any] | None = None
         self._gpu_unavailable_until = 0.0
         self._llama_unavailable_until = 0.0
+        # hwmon sysfs barely moves between samples; cache it so the hot path
+        # does ~15 fewer sysfs reads per sample (see _cached_temps).
+        self._temps_cache: dict[str, float | None] | None = None
+        self._temps_until = 0.0
+        # Persistent app.db read connection held for the sampler's lifetime.
+        # One open handle keeps the -wal/-shm sidecars stable instead of
+        # creating and tearing them down on every sample's get_settings().
+        # Only the sampler thread touches it (guarded by _app_lock);
+        # Store keeps owning all writes and every other reader.
+        self._app_conn: sqlite3.Connection | None = None
+        self._app_lock = threading.Lock()
         self._active: dict[str, Any] | None = None
         self._last_sample_mono: float | None = None
         self._last_prune = 0.0
@@ -107,6 +119,10 @@ class PerfCollector:
             if self._thread is not None and self._thread.is_alive():
                 return
             self.perf.initialize()
+            # One writer for the sampler's whole lifetime: WAL sidecars stay
+            # stable and every sample is a single INSERT on an open handle.
+            self.perf.open_persistent()
+            self._open_app_conn()
             self._stop = threading.Event()
             self._status.update({"running": True, "started_at": _iso_now(), "last_error": ""})
             set_sink(self._on_timing)
@@ -124,6 +140,58 @@ class PerfCollector:
             thread.join(timeout=2)
         with self._lock:
             self._status["running"] = False
+        self._close_app_conn()
+        self.perf.close_persistent()
+
+    # -- persistent app.db handle ------------------------------------------
+    def _app_db_path(self) -> str | None:
+        store = self._app_store
+        path = getattr(store, "db_path", None)
+        return str(path) if path else None
+
+    def _open_app_conn(self) -> None:
+        """Open the sampler's long-lived app.db read handle (best effort)."""
+        path = self._app_db_path()
+        if path is None:
+            return
+        with self._app_lock:
+            if self._app_conn is not None:
+                return
+            try:
+                connection = sqlite3.connect(path, timeout=5.0, check_same_thread=False)
+                connection.row_factory = sqlite3.Row
+                connection.execute("PRAGMA busy_timeout=3000")
+                self._app_conn = connection
+            except sqlite3.Error:
+                self._app_conn = None
+
+    def _close_app_conn(self) -> None:
+        with self._app_lock:
+            connection, self._app_conn = self._app_conn, None
+        if connection is not None:
+            try:
+                connection.close()
+            except sqlite3.Error:
+                pass
+
+    def _read_settings(self) -> dict[str, Any]:
+        """Settings for one sample, preferring the persistent handle.
+
+        Falls back to the injected getter (tests, stores without a path,
+        or a broken handle) so sampling never fails for want of settings.
+        """
+        with self._app_lock:
+            connection = self._app_conn
+            if connection is not None:
+                try:
+                    rows = connection.execute("SELECT key, value FROM settings").fetchall()
+                    return {row["key"]: row["value"] for row in rows}
+                except sqlite3.Error:
+                    pass
+        try:
+            return self._get_settings() or {}
+        except Exception:  # noqa: BLE001 - settings must never stop sampling
+            return {}
 
     # -- public data -------------------------------------------------------
     def status(self) -> dict[str, Any]:
@@ -179,18 +247,24 @@ class PerfCollector:
     def _flush_timings(self) -> None:
         with self._lock:
             pending, self._pending_timings = self._pending_timings, []
-        for entry in pending:
-            try:
-                self.perf.insert_timing(entry)
-            except Exception:  # noqa: BLE001
-                self._record_error(traceback.format_exc())
-                continue
+        if not pending:
+            return
+        try:
+            # One transaction per flush, not one connection per row.
+            self.perf.insert_timings_batch(pending)
+        except Exception:  # noqa: BLE001
+            self._record_error(traceback.format_exc())
 
     # -- sampler -----------------------------------------------------------
     def _loop(self) -> None:
+        # start() opens these on the web thread, but tests drive
+        # _collect_once without start(): open lazily so the sampler thread
+        # always has its persistent handles.
+        self.perf.open_persistent()
+        self._open_app_conn()
         while not self._stop.is_set():
             try:
-                settings = self._get_settings() or {}
+                settings = self._read_settings()
                 interval = _number(
                     settings.get("perf_sample_seconds"),
                     SAMPLE_DEFAULTS["perf_sample_seconds"],
@@ -244,7 +318,7 @@ class PerfCollector:
                 )
             self._prev_app_cpu = cpu_seconds
 
-        snapshot = self._manager.snapshot()
+        snapshot = self._manager_run_snapshot()
         run = snapshot.get("run")
         self._track_run(run)
         active = self._active
@@ -258,7 +332,10 @@ class PerfCollector:
 
         tree_pids: list[int] = []
         if _truthy(settings.get("perf_track_ai", "1")):
-            tree = probes.process_tree_usage(app_pid)
+            # One /stat read per pid (no smaps_rollup page-table walk, no fd
+            # readdir per process) — the full read_process is reserved for the
+            # app pid itself above.
+            tree = probes.process_tree_cpu_rss(app_pid)
             if tree:
                 tree_pids = list(tree.get("pid_list") or [])
                 ai_rss = max(0, int(tree["rss_bytes"]) - int(sample.get("rss_bytes") or 0))
@@ -296,7 +373,7 @@ class PerfCollector:
             sample["gpu_temp_c"] = gpu.get("temp_c")
 
         if _truthy(settings.get("perf_track_temps", "1")):
-            temps = probes.read_hwmon_temps()
+            temps = self._cached_temps()
             sample["cpu_temp_c"] = temps.get("cpu_c")
             sample["nvme_temp_c"] = temps.get("nvme_c")
             if sample.get("gpu_temp_c") is None:
@@ -578,6 +655,42 @@ class PerfCollector:
         self._manager.publish("perf", {"run_finished": run_id})
 
     # -- helpers -----------------------------------------------------------
+    def _manager_run_snapshot(self) -> dict[str, Any]:
+        """Return ``{"run": ...}`` without the per-sample app.db hit.
+
+        Prefers the lightweight :meth:`RunManager.run_snapshot` (in-memory
+        deepcopy, no ``list_tasks`` query). Falls back to the full
+        ``snapshot()`` for third-party managers in tests/plugins.
+        """
+        getter = getattr(self._manager, "run_snapshot", None)
+        if callable(getter):
+            try:
+                return getter() or {"run": None}
+            except Exception:  # noqa: BLE001 - never break sampling
+                pass
+        try:
+            return self._manager.snapshot()
+        except Exception:  # noqa: BLE001
+            return {"run": None}
+
+    def _cached_temps(self, ttl: float = 30.0) -> dict[str, float | None]:
+        """hwmon readings cached for *ttl* seconds (temps move slowly).
+
+        A full scan walks every hwmon folder plus one file per sensor; at a
+        5s sample interval that is ~6x fewer sysfs reads with no visible
+        change on the Performance tab.
+        """
+        now = time.monotonic()
+        if self._temps_cache is not None and now < self._temps_until:
+            return self._temps_cache
+        try:
+            temps = probes.read_hwmon_temps()
+        except Exception:  # noqa: BLE001
+            return self._temps_cache or {}
+        self._temps_cache = temps
+        self._temps_until = now + max(1.0, ttl)
+        return temps
+
     def _current_payload(self) -> dict[str, Any]:
         active = self._active
         if not active:
