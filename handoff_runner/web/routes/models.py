@@ -121,21 +121,19 @@ def resolve_confined_model_path(model_path: str, models_dir: str) -> Path:
     """Resolve a configured model path, refusing anything outside *models_dir*.
 
     The request may override the saved path per load, so the value is
-    re-resolved and re-checked on every call. Three independent barriers:
-    ``..`` segments are rejected lexically, then the fully resolved path
-    (symlinks included) must equal the models folder or live under it —
-    checked as a string-prefix comparison on the resolved absolute paths,
-    so ``/models-other/evil.gguf`` can never prefix-match ``/models``.
+    re-resolved and re-checked on every call. The value is normalized with
+    ``os.path.realpath`` (resolving ``..`` and symlinks) and then gated on
+    the controlled prefix before it is ever used: only a path strictly
+    inside the models folder is returned.
     """
     raw = str(model_path or "")
     if any(part == ".." for part in Path(raw).parts):
         raise ValueError("Model path must be within the configured models directory.")
-    candidate = Path(raw).expanduser().resolve()
-    root = Path(models_dir).expanduser().resolve()
-    text, base = os.fspath(candidate), os.fspath(root)
-    if text != base and not text.startswith(base + os.sep):
+    text = os.path.realpath(os.path.expanduser(raw))
+    base = os.path.realpath(os.path.expanduser(models_dir))
+    if not text.startswith(base + os.sep):
         raise ValueError("Model path must be within the configured models directory.")
-    return candidate
+    return Path(text)
 
 
 @bp.post("/api/llama/start")
