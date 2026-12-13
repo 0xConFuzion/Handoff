@@ -42,12 +42,14 @@ TRUST_CONFIG_FIELDS = [
         "label": "Trust read-only annotations (skip approval)",
         "type": "switch",
         "default": "0",
+        "description": "Tools the server marks read-only run without asking first.",
     },
     {
         "key": "trusted_readonly_tools",
         "label": "Trusted read-only tools (raw or mcp__ names; * = all)",
         "type": "text",
         "optional": True,
+        "description": "Comma-separated tool names that skip approval; blank trusts none.",
     },
 ]
 

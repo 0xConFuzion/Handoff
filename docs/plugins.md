@@ -409,7 +409,9 @@ Supported field types:
 
 Optional fields can set `"optional": true`. A field can set `"default"` (for
 example `"default": "1"` or `"default": "auto"`); the Plugins UI and the
-plugin receive that value until the user saves an override. Secret values are
+plugin receive that value until the user saves an override. A field can set
+`"description"` for a one-line hint shown beside the label, same as the
+engine settings. Secret values are
 stored in the local SQLite settings database and returned only as a `__set`
 flag.
 
