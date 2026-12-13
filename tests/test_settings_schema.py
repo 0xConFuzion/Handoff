@@ -145,3 +145,13 @@ def test_settings_that_accept_free_text_are_strings():
     assert by_key["llama_gpu_layers"]["type"] == "string"
     assert by_key["llama_threads"]["type"] == "string"
 
+
+def test_every_setting_has_a_hint():
+    """The info-dot renderer needs hint text for every schema key."""
+    missing = [
+        field["key"]
+        for field in SETTINGS_SCHEMA
+        if not (field.get("hint") or "").strip()
+    ]
+    assert not missing, f"Settings without hint text: {missing}"
+

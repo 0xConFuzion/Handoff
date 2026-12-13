@@ -3365,6 +3365,60 @@ function confirmDeleteRun(run) {
 }
 
 /* -- settings ------------------------------------------------------------ */
+function renderSettingHints() {
+  const form = $('#settingsForm');
+  const schema = S.settingsSchema || [];
+  if (!form || !schema.length) return;
+  const byKey = {};
+  schema.forEach((field) => { byKey[field.key] = field; });
+  const attach = (anchor, key, label, hint) => {
+    if (!anchor || !hint) return;
+    if (document.getElementById('hint-' + key)) return;
+    const dot = document.createElement('button');
+    dot.type = 'button';
+    dot.className = 'info-dot';
+    dot.textContent = 'i';
+    dot.dataset.hint = hint;
+    dot.setAttribute('aria-label', 'About ' + (label || key));
+    dot.setAttribute('aria-describedby', 'hint-' + key);
+    const tip = document.createElement('span');
+    tip.className = 'sr-only';
+    tip.id = 'hint-' + key;
+    tip.textContent = hint;
+    anchor.insertAdjacentElement('afterend', dot);
+    dot.insertAdjacentElement('afterend', tip);
+  };
+  $$('[name]', form).forEach((element) => {
+    if (!element.name || element.type === 'hidden') return;
+    const field = byKey[element.name];
+    if (!field) return;
+    attach(element, element.name, field.label, field.hint);
+  });
+  // Widgets without a named input get one-off hints anchored by id.
+  Object.entries(EXTRA_HINTS).forEach(([id, hint]) => {
+    attach(document.getElementById(id), id, hint.label, hint.text);
+  });
+}
+
+// Anchors without a settings-form field name: installer variant, local
+// model status card, and the model download card.
+const EXTRA_HINTS = {
+  enginePicker: {
+    label: 'execution engine',
+    text: 'Preview streams the file, OpenCode and Custom CLI use your tools, Local runs a GGUF on this machine, Local API uses your existing server.',
+  },  llamaVariant: {
+    label: 'llama.cpp variant',
+    text: 'Acceleration build to install: CPU works everywhere, Vulkan/CUDA/ROCm/Metal use the GPU.',
+  },
+  llamaSettingsTitle: {
+    label: 'local model status',
+    text: 'Start keeps the model loaded between runs; Stop unloads it.',
+  },
+  modelDownloadTitle: {
+    label: 'model download',
+    text: 'Downloads land under the configured models folder with progress, resume, and checksum verification.',
+  },
+};
 function populateSettings(force = false) {
   if (S.settingsPopulated && !force) {
     updateEnginePanels();
@@ -3408,9 +3462,11 @@ function populateSettings(force = false) {
   
   // Initialize retention policy visibility
   initRetentionPolicyVisibility();
-  
+
   // Initialize retention policy visibility
   initRetentionPolicyVisibility();
+
+  renderSettingHints();
 }
 
 async function loadModelProfiles() {

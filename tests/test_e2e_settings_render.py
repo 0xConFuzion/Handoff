@@ -62,3 +62,47 @@ def test_settings_plain_field_save_roundtrip(e2e_page):
     box = page.locator('[name="backup_before_run"]')
     box.wait_for(state="visible")
     assert box.is_checked() is (not before)
+
+
+def test_settings_fields_each_have_one_hint(e2e_page):
+    page = e2e_page.page
+    page.goto(e2e_page.base)
+    page.click("#tabSettings")
+    page.wait_for_selector("#settingsForm")
+
+    # The engine picker owns the visible control; the hidden input is skipped.
+    expected = [
+        key
+        for key in sorted(set(ALLOWED_SETTINGS) - CUSTOM_KEYS - DYNAMIC_KEYS)
+        if key != "engine"
+    ]
+    report = page.evaluate(
+        """(keys) => {
+            const form = document.querySelector('#settingsForm');
+            const out = {};
+            for (const key of keys) {
+              const control = form.querySelector('[name="' + key + '"]');
+              const dot = control && control.nextElementSibling;
+              const tip = document.getElementById('hint-' + key);
+              out[key] = {
+                dot: dot && dot.classList.contains('info-dot') ? 1 : 0,
+                tip: tip && tip.textContent.trim() ? 1 : 0,
+              };
+            }
+            for (const id of ['enginePicker', 'llamaVariant', 'llamaSettingsTitle', 'modelDownloadTitle']) {
+              const anchor = document.getElementById(id);
+              const dot = anchor && anchor.nextElementSibling;
+              out['#' + id] = {
+                dot: dot && dot.classList.contains('info-dot') ? 1 : 0,
+                tip: 1,
+              };
+            }
+            return out;
+        }""",
+        expected,
+    )
+
+    missing = [key for key, value in report.items() if not value["dot"]]
+    tipless = [key for key, value in report.items() if not value["tip"]]
+    assert not missing, f"settings fields without an info-dot: {missing}"
+    assert not tipless, f"settings fields without hint text: {tipless}"
