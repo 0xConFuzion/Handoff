@@ -493,6 +493,7 @@ class CommandReviewService(BaseService):
         {"key": "timeout_seconds", "label": "Model timeout (seconds)", "type": "number", "default": "5"},
         {"key": "auto_max_per_run", "label": "Maximum auto decisions per run", "type": "number", "default": "10"},
         {"key": "audit_verdicts", "label": "Audit verdicts to data/command-review-audit.jsonl", "type": "switch", "default": "1"},
+        {"key": "log_auto_decisions", "label": "Log auto-decisions to the run log", "type": "switch", "default": "1"},
         {"key": "model_url", "label": "Model base URL (optional)", "type": "text", "optional": True},
         {"key": "model_name", "label": "Model name (optional)", "type": "text", "optional": True},
     ]
@@ -688,6 +689,7 @@ class CommandReviewService(BaseService):
                 self._audit({"kind": "approval", "action": "auto_allow", "approval_id": approval_id, "verdict": judged})
                 # Broadcast auto-allowed verdict as a review event
                 self._publish_approval_review(approval_id, judged.get("item_id"), judged.get("command"), judged)
+                self._log_auto_decision(approval_id, judged, "allowed")
                 self._publish_status(force=True)
                 return True
         elif judged["decision"] == "deny" and judged["risk"] == "too_destructive":
@@ -698,9 +700,31 @@ class CommandReviewService(BaseService):
                 self._audit({"kind": "approval", "action": "auto_deny", "approval_id": approval_id, "verdict": judged})
                 # Broadcast auto-denied verdict as a review event
                 self._publish_approval_review(approval_id, judged.get("item_id"), judged.get("command"), judged)
+                self._log_auto_decision(approval_id, judged, "denied")
                 self._publish_status(force=True)
                 return True
         return False
+
+    def _log_auto_decision(self, approval_id: str, judged: dict[str, Any], action: str) -> None:
+        if self._ctx is None:
+            return
+        config = self._ctx.current_config()
+        if not _truthy(config.get("log_auto_decisions", "1")):
+            return
+        command = str(judged.get("command") or "")[:200]
+        text = (
+            f"Command Review auto-{action}: {command} — "
+            f"{judged.get('decision')} ({judged.get('risk')} risk, "
+            f"{judged.get('confidence')} confidence, "
+            f"{'local model' if judged.get('source') == 'model' else 'deterministic judge'})"
+        )
+        logger = getattr(self._ctx.manager, "log", None)
+        if not callable(logger):
+            return
+        try:
+            logger(judged.get("item_id"), text, "system")
+        except Exception:  # noqa: BLE001
+            pass
 
     def _on_item(self, payload: Any, config: dict[str, Any]) -> None:
         if not _truthy(config.get("triage_failures")) or self._ctx is None:

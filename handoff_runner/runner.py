@@ -1247,6 +1247,10 @@ class RunManager:
             if rows:
                 self._store.append_logs_batch(rows)
 
+    def log(self, item_id: int | None, text: str, stream: str = "stdout") -> None:
+        """Public entry point for plugins/services to append a run log line."""
+        self._log(item_id, text, stream)
+
     def _log(self, item_id: int | None, text: str, stream: str = "stdout") -> None:
         text = _redact(_clean_line(text), self._secrets)
         entry = {
