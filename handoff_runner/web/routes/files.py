@@ -24,7 +24,8 @@ def api_create_file():
     try:
         path = write_text_unique(directory, filename, content)
     except (OSError, RuntimeError) as exc:
-        return helpers.error(f"Could not save the file: {exc}")
+        # OSError text carries absolute server paths; keep it in the log.
+        return helpers.error_from(exc, "Could not save the file.")
 
     return jsonify(
         {
@@ -57,7 +58,7 @@ def api_update_file(filename: str):
     try:
         path.write_text(content, encoding="utf-8")
     except OSError as exc:
-        return helpers.error(f"Could not save the file: {exc}")
+        return helpers.error_from(exc, "Could not save the file.")
 
     return jsonify({"filename": path.name, "files": helpers.queue_payload()})
 
@@ -73,7 +74,7 @@ def api_delete_file(filename: str):
         try:
             path.unlink()
         except OSError as exc:
-            return helpers.error(f"Could not delete the file: {exc}")
+            return helpers.error_from(exc, "Could not delete the file.")
     return jsonify({"files": helpers.queue_payload()})
 
 
@@ -95,7 +96,7 @@ def api_file_content(filename: str):
             return helpers.error("File is too large to preview.")
         content = path.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
-        return helpers.error(f"Could not read the file: {exc}")
+        return helpers.error_from(exc, "Could not read the file.")
     return jsonify({"filename": filename, "content": content})
 
 
@@ -118,7 +119,7 @@ def api_file_steps(filename: str):
             return helpers.error("File is too large to preview.")
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
-        return helpers.error(f"Could not read the file: {exc}")
+        return helpers.error_from(exc, "Could not read the file.")
     importer = deps.registry.importer("markdown-tasks")
     if importer is None:
         return helpers.error("The Markdown Tasks importer is not available.", 409)

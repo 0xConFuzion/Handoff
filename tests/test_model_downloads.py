@@ -143,6 +143,26 @@ def test_non_http_url_is_rejected(server, tmp_path):
         manager.start(source, "acme/repo", "model.gguf", tmp_path)
 
 
+def test_malformed_sha_is_rejected_not_dropped(server, tmp_path):
+    """A present-but-invalid checksum fails closed instead of downloading unverified."""
+    source = FakeSource(_plan(server, sha256="not-a-checksum"))
+    manager = ModelDownloadManager(lambda *args: None)
+
+    with pytest.raises(ModelSourceError, match="invalid sha256"):
+        manager.start(source, "acme/repo", "model.gguf", tmp_path)
+
+
+def test_missing_sha_still_allowed(server, tmp_path):
+    """Sources that provide no checksum keep working (verified when present)."""
+    plan = _plan(server)
+    del plan[0]["sha256"]
+    manager = ModelDownloadManager(lambda *args: None)
+
+    manager.start(FakeSource(plan), "acme/repo", "model.gguf", tmp_path)
+    status = _wait(manager, {"done"})
+    assert status["state"] == "done"
+
+
 def test_empty_plan_is_rejected(server, tmp_path):
     manager = ModelDownloadManager(lambda *args: None)
 

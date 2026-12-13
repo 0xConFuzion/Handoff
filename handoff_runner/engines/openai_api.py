@@ -20,6 +20,10 @@ def normalize_base_url(value: str) -> str:
     original = str(value or "")
     if len(original) > 2048:
         raise LlamaError("The local API URL is too long.")
+    if any(ord(char) < 32 or ord(char) == 127 for char in original):
+        # Control characters (CR/LF/TAB/...) have no business in a base URL;
+        # reject them before they can reach the HTTP request line or headers.
+        raise LlamaError("The local API URL contains invalid characters.")
     base = original.strip().rstrip("/")
     if not base:
         raise LlamaError("Set the local API base URL first.")

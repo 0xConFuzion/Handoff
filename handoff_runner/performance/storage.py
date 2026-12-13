@@ -2,13 +2,17 @@
 
 The performance database is deliberately separate from ``app.db``: it grows
 fast, is pruned aggressively, and must never put the queue or run history at
-risk. One connection is opened per call (SQLite + WAL handles the light,
-serialised write load from a single sampler thread).
+risk. Web request paths open one short-lived connection per call. The sampler
+thread instead holds a single persistent write connection for its lifetime
+(see :meth:`PerfStore.open_persistent`): keeping one writer open keeps the
+``-wal``/``-shm`` sidecars stable instead of creating and tearing them down
+on every sample, and lets bursty timing rows land in one transaction.
 """
 from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -195,6 +199,13 @@ class PerfStore:
 
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
+        # Persistent writer owned by the sampler thread. Web/request threads
+        # keep using short-lived connections so a long read never blocks the
+        # sampler's writes (and vice versa). Guarded by _writer_lock and
+        # opened with check_same_thread=False so start() (web thread) may
+        # open it while _loop (sampler thread) uses it.
+        self._writer: sqlite3.Connection | None = None
+        self._writer_lock = threading.RLock()
 
     # -- plumbing ----------------------------------------------------------
     def _connect(self) -> sqlite3.Connection:
@@ -202,6 +213,92 @@ class PerfStore:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA busy_timeout=3000")
         return connection
+
+    def open_persistent(self) -> None:
+        """Hold one write connection for the sampler's lifetime.
+
+        Idempotent. Keeps the WAL sidecars stable and lets hot-path writes
+        reuse the same connection instead of opening/closing per sample.
+        """
+        with self._writer_lock:
+            if self._writer is not None:
+                return
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            connection = sqlite3.connect(
+                self.path, timeout=5.0, check_same_thread=False
+            )
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA busy_timeout=3000")
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("PRAGMA synchronous=NORMAL")
+            self._writer = connection
+
+    def close_persistent(self) -> None:
+        """Checkpoint and close the sampler's write connection, if any."""
+        with self._writer_lock:
+            connection, self._writer = self._writer, None
+        if connection is not None:
+            try:
+                connection.execute("PRAGMA wal_checkpoint(PASSIVE)")
+                connection.commit()
+            except sqlite3.DatabaseError:
+                pass
+            finally:
+                connection.close()
+
+    def _has_writer(self) -> bool:
+        with self._writer_lock:
+            return self._writer is not None
+
+    def _write(self, sql: str, params: Any = ()) -> int:
+        """Run one write on the persistent writer when open, else per-call."""
+        with self._writer_lock:
+            writer = self._writer
+            if writer is not None:
+                cursor = writer.execute(sql, params)
+                writer.commit()
+                return cursor.rowcount
+        with self._connect() as connection:
+            cursor = connection.execute(sql, params)
+            connection.commit()
+            return cursor.rowcount
+
+    def _write_many(self, sql: str, seq_of_params: list[Any]) -> None:
+        """Run an executemany batch on the writer when open, else per-call."""
+        if not seq_of_params:
+            return
+        with self._writer_lock:
+            writer = self._writer
+            if writer is not None:
+                writer.executemany(sql, seq_of_params)
+                writer.commit()
+                return
+        with self._connect() as connection:
+            connection.executemany(sql, seq_of_params)
+            connection.commit()
+
+    def _sampler_read_one(self, sql: str, params: Any = ()) -> Any:
+        """Single-row read on the sampler thread: prefer the writer conn.
+
+        Reusing the already-open connection avoids an open/close cycle per
+        sample for the run-boundary helpers (has_run/timing_totals/
+        run_aggregates). Falls back to a short-lived connection when the
+        writer is closed (web threads, tests without start()).
+        """
+        with self._writer_lock:
+            writer = self._writer
+            if writer is not None:
+                return writer.execute(sql, params).fetchone()
+        with self._connect() as connection:
+            return connection.execute(sql, params).fetchone()
+
+    def _sampler_read_all(self, sql: str, params: Any = ()) -> list[Any]:
+        with self._writer_lock:
+            writer = self._writer
+            if writer is not None:
+                return writer.execute(sql, params).fetchall()
+        with self._connect() as connection:
+            return connection.execute(sql, params).fetchall()
 
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -259,21 +356,28 @@ class PerfStore:
         row = {field: sample.get(field) for field in SAMPLE_FIELDS}
         placeholders = ", ".join("?" for _ in SAMPLE_FIELDS)
         columns = ", ".join(SAMPLE_FIELDS)
-        with self._connect() as connection:
-            connection.execute(
-                f"INSERT INTO samples ({columns}) VALUES ({placeholders})",
-                [row[field] for field in SAMPLE_FIELDS],
-            )
+        self._write(
+            f"INSERT INTO samples ({columns}) VALUES ({placeholders})",
+            [row[field] for field in SAMPLE_FIELDS],
+        )
 
     def insert_timing(self, timing: dict[str, Any]) -> None:
-        row = {field: timing.get(field) for field in TIMING_FIELDS}
+        self.insert_timings_batch([timing])
+
+    def insert_timings_batch(self, timings: list[dict[str, Any]]) -> None:
+        """Insert many timing rows in a single transaction.
+
+        The sampler flushes provider timings once per sample; batching turns
+        N open/commit cycles into one and keeps the WAL append small.
+        """
+        if not timings:
+            return
         placeholders = ", ".join("?" for _ in TIMING_FIELDS)
         columns = ", ".join(TIMING_FIELDS)
-        with self._connect() as connection:
-            connection.execute(
-                f"INSERT INTO timings ({columns}) VALUES ({placeholders})",
-                [row[field] for field in TIMING_FIELDS],
-            )
+        self._write_many(
+            f"INSERT INTO timings ({columns}) VALUES ({placeholders})",
+            [[entry.get(field) for field in TIMING_FIELDS] for entry in timings],
+        )
 
     def upsert_run(self, stats: dict[str, Any], models: list[tuple[str, str]] | None = None) -> None:
         row = {field: stats.get(field) for field in RUN_FIELDS}
@@ -282,20 +386,34 @@ class PerfStore:
         updates = ", ".join(
             f"{field}=excluded.{field}" for field in RUN_FIELDS if field != "run_id"
         )
-        with self._connect() as connection:
-            connection.execute(
-                f"INSERT INTO run_stats ({columns}) VALUES ({placeholders}) "
-                f"ON CONFLICT(run_id) DO UPDATE SET {updates}",
-                [row[field] for field in RUN_FIELDS],
-            )
-            if models:
-                for model, role in models:
-                    if not model:
-                        continue
-                    connection.execute(
+        sql = (
+            f"INSERT INTO run_stats ({columns}) VALUES ({placeholders}) "
+            f"ON CONFLICT(run_id) DO UPDATE SET {updates}"
+        )
+        params: list[Any] = [row[field] for field in RUN_FIELDS]
+        model_rows = [
+            (int(stats["run_id"]), str(model), str(role or ""))
+            for model, role in (models or [])
+            if model
+        ]
+        with self._writer_lock:
+            writer = self._writer
+            if writer is not None:
+                writer.execute(sql, params)
+                if model_rows:
+                    writer.executemany(
                         "INSERT OR IGNORE INTO run_models (run_id, model, role) VALUES (?, ?, ?)",
-                        (int(stats["run_id"]), str(model), str(role or "")),
+                        model_rows,
                     )
+                writer.commit()
+                return
+        with self._connect() as connection:
+            connection.execute(sql, params)
+            if model_rows:
+                connection.executemany(
+                    "INSERT OR IGNORE INTO run_models (run_id, model, role) VALUES (?, ?, ?)",
+                    model_rows,
+                )
 
     # -- reads -------------------------------------------------------------
     def latest_sample(self) -> dict[str, Any] | None:
@@ -524,6 +642,34 @@ class PerfStore:
 
     def timing_totals(self, run_id: int) -> dict[str, Any]:
         """Token and throughput totals reported by providers during one run."""
+        if self._has_writer():
+            with self._writer_lock:
+                writer = self._writer
+                if writer is not None:
+                    row = writer.execute(
+                        """
+                        SELECT COALESCE(SUM(prompt_tokens), 0),
+                               COALESCE(SUM(completion_tokens), 0),
+                               AVG(CASE WHEN role = 'code' THEN decode_tps END),
+                               AVG(decode_tps),
+                               AVG(ttft_ms),
+                               MAX(context_tokens),
+                               MAX(context_window),
+                               MAX(kv_cache_pct)
+                        FROM timings WHERE run_id = ?
+                        """,
+                        (int(run_id),),
+                    ).fetchone()
+                    models = [
+                        dict(model_row)
+                        for model_row in writer.execute(
+                            "SELECT model, role, SUM(completion_tokens) AS completion_tokens, "
+                            "AVG(decode_tps) AS decode_tps FROM timings WHERE run_id = ? "
+                            "GROUP BY model, role",
+                            (int(run_id),),
+                        ).fetchall()
+                    ]
+                    return _timing_totals_payload(row, models)
         with self._connect() as connection:
             row = connection.execute(
                 """
@@ -548,33 +694,20 @@ class PerfStore:
                     (int(run_id),),
                 ).fetchall()
             ]
-        if row is None:
-            return {"models": []}
-        avg_code, avg_all = row[2], row[3]
-        return {
-            "prompt_tokens": int(row[0] or 0),
-            "completion_tokens": int(row[1] or 0),
-            "avg_decode_tps": _round(avg_code) if avg_code is not None else _round(avg_all),
-            "avg_ttft_ms": _round(row[4]),
-            "peak_context_tokens": int(row[5]) if row[5] is not None else None,
-            "context_window": int(row[6]) if row[6] is not None else None,
-            "peak_kv_cache_pct": _round(row[7]),
-            "models": [entry for entry in models if entry.get("model")],
-        }
+        return _timing_totals_payload(row, models)
 
     def run_aggregates(self, run_id: int) -> dict[str, Any]:
         """Peaks and I/O rates recorded while a run was active."""
-        with self._connect() as connection:
-            row = connection.execute(
-                """
-                SELECT MAX(rss_bytes), MAX(ai_rss_bytes), MAX(gpu_mem_used),
-                       MAX(gpu_temp_c), MAX(cpu_temp_c),
-                       AVG(disk_read_bps), AVG(disk_write_bps),
-                       MAX(kv_cache_pct), COUNT(*)
-                FROM samples WHERE run_id = ?
-                """,
-                (int(run_id),),
-            ).fetchone()
+        row = self._sampler_read_one(
+            """
+            SELECT MAX(rss_bytes), MAX(ai_rss_bytes), MAX(gpu_mem_used),
+                   MAX(gpu_temp_c), MAX(cpu_temp_c),
+                   AVG(disk_read_bps), AVG(disk_write_bps),
+                   MAX(kv_cache_pct), COUNT(*)
+            FROM samples WHERE run_id = ?
+            """,
+            (int(run_id),),
+        )
         keys = (
             "peak_rss_bytes",
             "peak_ai_rss_bytes",
@@ -617,16 +750,44 @@ class PerfStore:
             }
 
     def has_run(self, run_id: int) -> bool:
-        with self._connect() as connection:
-            row = connection.execute(
-                "SELECT 1 FROM run_stats WHERE run_id = ? LIMIT 1", (int(run_id),)
-            ).fetchone()
+        row = self._sampler_read_one(
+            "SELECT 1 FROM run_stats WHERE run_id = ? LIMIT 1", (int(run_id),)
+        )
         return row is not None
 
     # -- maintenance -------------------------------------------------------
     def prune(self, days: float = 14.0, max_bytes: int = 0) -> int:
-        """Drop old samples and shrink when the configured cap is exceeded."""
+        """Drop old samples and shrink when the configured cap is exceeded.
+
+        Runs on the sampler thread (at most once a minute), so it uses the
+        persistent writer when open: one connection instead of one per
+        pruning phase.
+        """
         removed = 0
+        with self._writer_lock:
+            writer = self._writer
+            if writer is not None:
+                if days and days > 0:
+                    cutoff = time.time() - float(days) * 86400
+                    removed += writer.execute(
+                        "DELETE FROM samples WHERE ts < ?", (cutoff,)
+                    ).rowcount
+                    writer.execute("DELETE FROM timings WHERE ts < ?", (cutoff,))
+                    writer.commit()
+                if max_bytes and max_bytes > 0:
+                    for _ in range(64):
+                        if _logical_bytes(writer) <= max_bytes:
+                            break
+                        cursor = writer.execute(
+                            "DELETE FROM samples WHERE id IN "
+                            "(SELECT id FROM samples ORDER BY id LIMIT 500)"
+                        )
+                        writer.commit()
+                        writer.execute("PRAGMA incremental_vacuum(256)")
+                        if not cursor.rowcount:
+                            break
+                        removed += cursor.rowcount
+                return removed
         if days and days > 0:
             cutoff = time.time() - float(days) * 86400
             with self._connect() as connection:
@@ -651,6 +812,16 @@ class PerfStore:
         return removed
 
     def reset(self) -> None:
+        with self._writer_lock:
+            writer = self._writer
+            if writer is not None:
+                writer.execute("DELETE FROM samples")
+                writer.execute("DELETE FROM timings")
+                writer.execute("DELETE FROM run_models")
+                writer.execute("DELETE FROM run_stats")
+                writer.commit()
+                writer.execute("VACUUM")
+                return
         with self._connect() as connection:
             connection.execute("DELETE FROM samples")
             connection.execute("DELETE FROM timings")
@@ -658,6 +829,22 @@ class PerfStore:
             connection.execute("DELETE FROM run_stats")
             connection.commit()
             connection.execute("VACUUM")
+
+
+def _timing_totals_payload(row: Any, models: list[dict[str, Any]]) -> dict[str, Any]:
+    if row is None:
+        return {"models": []}
+    avg_code, avg_all = row[2], row[3]
+    return {
+        "prompt_tokens": int(row[0] or 0),
+        "completion_tokens": int(row[1] or 0),
+        "avg_decode_tps": _round(avg_code) if avg_code is not None else _round(avg_all),
+        "avg_ttft_ms": _round(row[4]),
+        "peak_context_tokens": int(row[5]) if row[5] is not None else None,
+        "context_window": int(row[6]) if row[6] is not None else None,
+        "peak_kv_cache_pct": _round(row[7]),
+        "models": [entry for entry in models if entry.get("model")],
+    }
 
 
 def _round(value: Any, digits: int = 1) -> Any:

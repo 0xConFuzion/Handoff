@@ -565,25 +565,60 @@ def test_restore_api_requires_confirmation_and_saved_workdir(api_client):
     assert (work / "change.txt").read_text(encoding="utf-8") == "original"
 
 
+def _poison_zip_modes(archive_path: Path, modes: dict[str, int]) -> None:
+    """Rewrite *archive_path* with crafted permission bits on some entries.
+
+    Only the low permission bits are replaced; file-type bits and all other
+    metadata are preserved. Lets mode-clamping tests simulate a hostile
+    archive without creating world-writable files anywhere on disk.
+    """
+    patched = archive_path.with_name(archive_path.name + ".patched")
+    with zipfile.ZipFile(archive_path) as src, zipfile.ZipFile(
+        patched, "w", zipfile.ZIP_DEFLATED, compresslevel=6
+    ) as dst:
+        for info in src.infolist():
+            data = src.read(info.filename)
+            fresh = zipfile.ZipInfo(info.filename, date_time=info.date_time)
+            fresh.create_system = info.create_system
+            fresh.compress_type = info.compress_type
+            fresh.comment = info.comment
+            fresh.extra = info.extra
+            fresh.internal_attr = info.internal_attr
+            current = (info.external_attr >> 16) & 0xFFFF
+            key = info.filename.rstrip("/")
+            poisoned = (current & ~0o7777) | modes.get(key, current)
+            fresh.external_attr = (poisoned & 0xFFFF) << 16
+            fresh.file_size = info.file_size
+            dst.writestr(fresh, data)
+    os.replace(patched, archive_path)
+
+
 def test_restore_backup_clamps_file_modes(tmp_path):
     """Restored files with unsafe modes must be clamped to safe values."""
-    # Create a backup with files that have unsafe modes
+    # Create a backup with normal files, then poison the *archive* modes to
+    # the unsafe values: the restore path reads modes from the zip entries,
+    # so this exercises the exact clamping logic without ever creating a
+    # world-writable file on disk (not even in tmp_path).
     workdir = tmp_path / "workdir"
     workdir.mkdir()
 
-    # Create files with unsafe modes
     (workdir / "unsafe_file.txt").write_text("test content")
-    os.chmod(workdir / "unsafe_file.txt", 0o7777)
 
     (workdir / "unsafe_dir").mkdir()
     (workdir / "unsafe_dir" / "nested.txt").write_text("nested content")
-    os.chmod(workdir / "unsafe_dir", 0o7777)
-    os.chmod(workdir / "unsafe_dir" / "nested.txt", 0o7777)
 
     # Create backup
     backups_dir = tmp_path / "backups"
     info = create_backup(workdir, backups_dir)
     archive_path = Path(info["path"])
+    _poison_zip_modes(
+        archive_path,
+        {
+            "unsafe_file.txt": 0o7777,
+            "unsafe_dir": 0o7777,
+            "unsafe_dir/nested.txt": 0o7777,
+        },
+    )
 
     # Restore to a new location
     restore_dir = tmp_path / "restored"
@@ -607,23 +642,27 @@ def test_restore_backup_clamps_file_modes(tmp_path):
 
 def test_restore_backup_clamps_non_executable_file_modes(tmp_path):
     """Restored files with non-executable unsafe modes must be clamped to 0o644."""
-    # Create a backup with files that have non-executable unsafe modes
+    # Same archive-mode poisoning as above: no world-writable fixture files.
     workdir = tmp_path / "workdir"
     workdir.mkdir()
 
-    # Create files with non-executable unsafe modes (group/world write)
     (workdir / "unsafe_file.txt").write_text("test content")
-    os.chmod(workdir / "unsafe_file.txt", 0o666)  # Non-executable but with group/world write
 
     (workdir / "unsafe_dir").mkdir()
     (workdir / "unsafe_dir" / "nested.txt").write_text("nested content")
-    os.chmod(workdir / "unsafe_dir", 0o777)  # Directory with unsafe mode
-    os.chmod(workdir / "unsafe_dir" / "nested.txt", 0o666)  # Non-executable with group/world write
 
     # Create backup
     backups_dir = tmp_path / "backups"
     info = create_backup(workdir, backups_dir)
     archive_path = Path(info["path"])
+    _poison_zip_modes(
+        archive_path,
+        {
+            "unsafe_file.txt": 0o666,
+            "unsafe_dir": 0o777,
+            "unsafe_dir/nested.txt": 0o666,
+        },
+    )
 
     # Restore to a new location
     restore_dir = tmp_path / "restored"

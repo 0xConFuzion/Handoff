@@ -49,6 +49,13 @@ class TestSSRFAlert1:
         with pytest.raises(LlamaError, match="http:// or https://"):
             normalize_base_url("ftp://localhost:8080/v1")
 
+    def test_normalize_base_url_rejects_control_characters(self):
+        """CR/LF/TAB must never reach the HTTP request line or headers."""
+        with pytest.raises(LlamaError, match="invalid characters"):
+            normalize_base_url("http://localhost:8080/v1\r\nX-Injected: 1")
+        with pytest.raises(LlamaError, match="invalid characters"):
+            normalize_base_url("http://localhost:8080/\tv1")
+
 
 class TestSSRFAlert18:
     """Tests for Alert #18: fetch_url() redirect validation."""
@@ -94,6 +101,13 @@ class TestSSRFAlert18:
         with pytest.raises(TaskImportError, match="too long"):
             _parse_remote_url(long_url)
 
+    def test_parse_remote_url_rejects_control_characters(self):
+        """Control characters must never reach the raw HTTP request line."""
+        with pytest.raises(TaskImportError, match="invalid characters"):
+            _parse_remote_url("http://example.com/path\r\nX-Injected: 1")
+        with pytest.raises(TaskImportError, match="invalid characters"):
+            _parse_remote_url("http://example.com/\tpath")
+
     def test_parse_remote_url_rejects_invalid_scheme(self):
         """Should reject URLs with invalid schemes."""
         with pytest.raises(TaskImportError, match="Only http:// and https://"):
@@ -124,7 +138,6 @@ class TestSSRFAlert18:
 
 class TestRedirectValidation:
     """Tests for redirect URL validation."""
-
     def test_redirect_location_with_crlf_should_be_rejected(self):
         """Should reject Location headers with CR/LF characters."""
         with pytest.raises(TaskImportError, match="invalid characters"):
@@ -143,3 +156,70 @@ class TestRedirectValidation:
         """Redirect targets go through the same SSRF policy as the first URL."""
         with pytest.raises(TaskImportError, match="private or local address"):
             _parse_remote_url("http://127.0.0.1:8080/path", allow_private=False)
+
+class TestModelPathConfinement:
+    """Tests for alert #22: the per-load model_path override stays inside models_dir."""
+
+    def test_accepts_path_inside_models_dir(self, tmp_path):
+        from handoff_runner.web.routes.models import resolve_confined_model_path
+
+        target = tmp_path / "models" / "qwen.gguf"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"GGUF")
+        resolved = resolve_confined_model_path(str(target), str(tmp_path / "models"))
+        assert resolved == target.resolve()
+
+    def test_rejects_dotdot_escape(self, tmp_path):
+        from handoff_runner.web.routes.models import resolve_confined_model_path
+
+        with pytest.raises(ValueError, match="within the configured models directory"):
+            resolve_confined_model_path(
+                str(tmp_path / "models" / ".." / "evil.gguf"), str(tmp_path / "models")
+            )
+
+    def test_rejects_absolute_outsider(self, tmp_path):
+        from handoff_runner.web.routes.models import resolve_confined_model_path
+
+        outside = tmp_path / "elsewhere" / "evil.gguf"
+        outside.parent.mkdir(parents=True)
+        outside.write_bytes(b"GGUF")
+        with pytest.raises(ValueError, match="within the configured models directory"):
+            resolve_confined_model_path(str(outside), str(tmp_path / "models"))
+
+    def test_rejects_symlink_escape(self, tmp_path):
+        from handoff_runner.web.routes.models import resolve_confined_model_path
+
+        outside = tmp_path / "elsewhere" / "evil.gguf"
+        outside.parent.mkdir(parents=True)
+        outside.write_bytes(b"GGUF")
+        link = tmp_path / "models" / "sneaky.gguf"
+        link.parent.mkdir(parents=True)
+        try:
+            link.symlink_to(outside)
+        except OSError:
+            pytest.skip("symlinks unavailable")
+        with pytest.raises(ValueError, match="within the configured models directory"):
+            resolve_confined_model_path(str(link), str(tmp_path / "models"))
+
+
+class TestHandoffPublishConfinement:
+    """Tests for alerts #5-9: the atomic publisher never leaves its directory."""
+
+    def test_confined_refuses_separators(self, tmp_path):
+        from handoff_runner.file_names import _confined
+
+        with pytest.raises(RuntimeError, match="outside the handoff folder"):
+            _confined(tmp_path, "sub/evil.md")
+
+    def test_confined_accepts_plain_leaf(self, tmp_path):
+        from handoff_runner.file_names import _confined
+
+        assert _confined(tmp_path, "note (1).md") == tmp_path / "note (1).md"
+
+    def test_write_text_unique_defaults_to_owner_only(self, tmp_path):
+        import stat as stat_module
+
+        from handoff_runner.file_names import write_text_unique
+
+        path = write_text_unique(tmp_path, "secret-note.md", "sk-live-abc123")
+        assert stat_module.S_IMODE(path.stat().st_mode) == 0o600

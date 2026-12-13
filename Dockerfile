@@ -42,11 +42,14 @@ RUN userdel -r ubuntu 2>/dev/null || true \
     && useradd -m -u 1000 runner
 
 # Node.js powers the MCP tool-source servers. Install them globally so a
-# container never needs a runtime npx download. @playwright/mcp tracks
-# Playwright main, so it pins an alpha driver; the Chromium it would download
-# is not installed here. Instead the Python Playwright browser below is shared
-# with it through --executable-path (see PLAYWRIGHT_MCP_EXECUTABLE_PATH).
-RUN npm install -g @playwright/mcp@0.0.87 mcp-shrimp-task-manager @upstash/context7-mcp
+# container never needs a runtime npx download. Every global is pinned so
+# image builds stay reproducible (Dependabot can propose the bumps); a
+# floating `latest` would silently change the supply chain on every rebuild.
+# @playwright/mcp tracks Playwright main, so it pins an alpha driver; the
+# Chromium it would download is not installed here. Instead the Python
+# Playwright browser below is shared with it through --executable-path
+# (see PLAYWRIGHT_MCP_EXECUTABLE_PATH).
+RUN npm install -g @playwright/mcp@0.0.87 mcp-shrimp-task-manager@1.0.21 @upstash/context7-mcp@4.9.9
 
 WORKDIR /app
 
@@ -57,7 +60,7 @@ COPY requirements.txt .
 RUN python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
     && /opt/venv/bin/pip install --no-cache-dir \
-        "Flask>=3.0,<4.0" "flask-compress>=1.15.0" \
+        "Flask>=3.1.3,<4.0" "flask-compress>=1.15.0" \
         "pytest>=9.2.0" "playwright==1.66.0"
 
 # One Chromium for both Python tests and the MCP browser. --with-deps installs

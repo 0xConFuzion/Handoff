@@ -440,6 +440,18 @@ class RunManager:
                 "context": copy.deepcopy(self._run_context),
             }
 
+    def run_snapshot(self) -> dict:
+        """Return just the current run record without touching ``app.db``.
+
+        The performance sampler polls this every sample: unlike
+        :meth:`snapshot` it performs no ``list_tasks`` query (which opens an
+        ``app.db`` connection per call and churns the WAL sidecars), copies
+        no logs, and holds the lock only for a deepcopy of the in-memory
+        run dict.
+        """
+        with self._lock:
+            return {"run": copy.deepcopy(self._run)}
+
     def _task_snapshot(self) -> list[dict]:
         run_id = self._run["id"] if self._run else None
         if run_id is None:

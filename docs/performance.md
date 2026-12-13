@@ -149,5 +149,9 @@ other API route). See the [API reference](api.md#performance) for payloads.
 - Tracking is best-effort: a probe failure never fails a run, a settings save,
   or the app.
 - The sampler is one daemon thread and starts only when tracking is enabled.
+- While it runs it holds one persistent write handle on `perf.db` and one
+  read handle on `app.db`, so the WAL sidecars stay stable instead of being
+  created and torn down every sample; provider timings flush in a single
+  batch transaction.
 - Model names come from the run record and provider timings; a model path is
   shortened to its file name for display.

@@ -4698,6 +4698,13 @@ function renderModelBrowser() {
   if (S.models.detail) {
     const detail = S.models.detail;
     const files = modelDisplayFiles(detail.files || []);
+    // The source URL arrives inside API JSON: only render it as a link when
+    // it is an http(s) URL, so a compromised payload cannot smuggle in a
+    // `javascript:` href (esc() cannot stop those inside an attribute).
+    const sourceUrl = typeof detail.url === 'string' && /^https?:\/\//i.test(detail.url) ? detail.url : '';
+    const sourceLink = sourceUrl
+      ? '<a class="link-btn" href="' + esc(sourceUrl) + '" target="_blank" rel="noreferrer">Open on ' + esc((currentModelSource() || {}).name || 'source') + '</a>'
+      : '';
     container.innerHTML =
       '<div class="hf-model-head">' +
         '<button class="link-btn" data-model-back type="button">← Back to results</button>' +
@@ -4705,7 +4712,7 @@ function renderModelBrowser() {
         '<p class="hint">' + esc(detail.license || 'License unknown') + ' · ' +
           esc(detail.pipeline_tag || 'GGUF model') + ' · ' +
           Number(detail.downloads || 0).toLocaleString() + ' downloads</p>' +
-        '<a class="link-btn" href="' + esc(detail.url) + '" target="_blank" rel="noreferrer">Open on ' + esc((currentModelSource() || {}).name || 'source') + '</a>' +
+        sourceLink +
       '</div>' +
       '<div class="hf-files">' + files.map((file) => {
         const fit = fitLabel(file.groupSize);
