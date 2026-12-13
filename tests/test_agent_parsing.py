@@ -199,6 +199,49 @@ def test_prose_guard_never_returns_calls(text: str) -> None:
     assert parse_tool_calls(text) == []
 
 
+def test_leading_prose_is_allowed_when_opted_in() -> None:
+    text = (
+        "I will inspect the workspace first.\n"
+        "<tool_call><function=list_dir><parameter=path>.</parameter>"
+        "</function></tool_call>"
+    )
+    assert parse_tool_calls(text) == []
+
+    calls = parse_tool_calls(text, allow_leading_prose=True)
+    assert [call.name for call in calls] == ["list_dir"]
+    assert _args(calls[0]) == {"path": "."}
+
+
+def test_bare_function_with_leading_prose_is_normalized_when_opted_in() -> None:
+    text = (
+        "Let me list the workspace.\n"
+        "<function=list_dir><parameter=path>.</parameter></function>"
+    )
+    assert parse_tool_calls(text) == []
+
+    calls = parse_tool_calls(text, allow_leading_prose=True)
+    assert [call.name for call in calls] == ["list_dir"]
+    assert _args(calls[0]) == {"path": "."}
+
+
+def test_prose_after_or_between_blocks_is_still_rejected() -> None:
+    trailing = (
+        "<tool_call><function=list_dir><parameter=path>.</parameter>"
+        "</function></tool_call>\nThat was an example."
+    )
+    assert parse_tool_calls(trailing, allow_leading_prose=True) == []
+
+    between = (
+        "First:\n"
+        "<tool_call><function=list_dir><parameter=path>.</parameter>"
+        "</function></tool_call>\n"
+        "Then:\n"
+        "<tool_call><function=list_dir><parameter=path>.</parameter>"
+        "</function></tool_call>"
+    )
+    assert parse_tool_calls(between, allow_leading_prose=True) == []
+
+
 def test_plain_text_has_no_calls() -> None:
     assert parse_tool_calls("Just a normal answer.") == []
     assert not has_tool_markup("Just a normal answer.")

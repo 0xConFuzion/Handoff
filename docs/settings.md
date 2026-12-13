@@ -260,6 +260,11 @@ agent loop. The model can call these tools:
   through the same approval flow; tools a server marks read-only may also run in
   planning passes. See [Plugins](plugins.md#tool-source-manifest).
 
+Textual tool calls may be introduced by a short explanation (Qwen often writes
+one before the call). The explanation is kept in the transcript and the call is
+executed. Prose after or between tool blocks is treated as text, so an
+illustrative example is not executed.
+
 `tool_approval_mode` controls prompts:
 
 | Mode | Behaviour |

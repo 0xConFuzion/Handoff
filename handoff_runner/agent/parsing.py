@@ -11,9 +11,11 @@ Bare Qwen XML blocks (a ``<function=…>`` without the surrounding
 ``<tool_call>`` wrapper) are normalized before parsing, and orphaned closing
 tags are dropped.
 
-Parsing is all-or-nothing.  A malformed block raises :class:`ToolParseError`;
-a message that mixes prose with a block is treated as plain text (the prose
-guard) so an illustrative example is never executed.
+Parsing is all-or-nothing.  A malformed block raises :class:`ToolParseError`.
+By default a message that mixes prose with a block is treated as plain text
+(the prose guard) so an illustrative example is never executed.  Agent-loop
+callers can set ``allow_leading_prose`` to accept an explanation before the
+first block; prose after or between blocks still disables execution.
 """
 from __future__ import annotations
 
@@ -148,18 +150,27 @@ def detect_tool_calls(text: str) -> bool:
 contains_tool_call = has_tool_markup
 
 
-def parse_tool_calls(text: str, *, validate: bool = True) -> list[ToolCall]:
+def parse_tool_calls(
+    text: str,
+    *,
+    validate: bool = True,
+    allow_leading_prose: bool = False,
+) -> list[ToolCall]:
     """Parse *text* into tool calls.
 
     Returns an empty list when the message has no tool markup, or when prose is
-    mixed with a tool block (prose guard).  Raises :class:`ToolParseError` for a
-    malformed tool-call block.
+    mixed with a tool block (prose guard).  ``allow_leading_prose=True`` keeps
+    that guard for prose between or after blocks but ignores an explanation
+    before the first block, which is how Qwen models often introduce a call.
+    Raises :class:`ToolParseError` for a malformed tool-call block.
     """
     if not text:
         return []
     text = normalize_tool_call_text(text)
     if TOOL_CALL_OPEN in text or TOOL_CALL_CLOSE in text:
-        calls = _parse_tool_call_blocks(text)
+        calls = _parse_tool_call_blocks(
+            text, allow_leading_prose=allow_leading_prose
+        )
     elif MISTRAL_MARKER in text:
         calls = _parse_mistral(text)
     elif LLAMA_MARKER in text:
@@ -193,7 +204,9 @@ def parse_tool_calls(text: str, *, validate: bool = True) -> list[ToolCall]:
 # -- <tool_call> blocks (Qwen XML and Hermes JSON) -------------------------
 
 
-def _parse_tool_call_blocks(text: str) -> list[ToolCall]:
+def _parse_tool_call_blocks(
+    text: str, *, allow_leading_prose: bool = False
+) -> list[ToolCall]:
     opens = [match.start() for match in re.finditer(re.escape(TOOL_CALL_OPEN), text)]
     closes = [match.end() for match in re.finditer(re.escape(TOOL_CALL_CLOSE), text)]
     if len(opens) != len(closes):
@@ -204,14 +217,21 @@ def _parse_tool_call_blocks(text: str) -> list[ToolCall]:
         return []
 
     blocks: list[str] = []
+    segments: list[str] = []
+    position = 0
     for start, end in zip(opens, closes):
         blocks.append(text[start + len(TOOL_CALL_OPEN) : end - len(TOOL_CALL_CLOSE)])
+        segments.append(text[position:start])
+        position = end
+    segments.append(text[position:])
 
-    remainder = text
-    for start, end in reversed(list(zip(opens, closes))):
-        remainder = remainder[:start] + remainder[end:]
-    if not _is_blank(remainder):
+    # The first segment is any text before the first block.  Callers that opt
+    # in may ignore an explanation there, but prose between blocks or after the
+    # last block still means the message is an example, not an action.
+    if not allow_leading_prose and not _is_blank(segments[0]):
         # Prose mixed with an example block: treat the whole message as text.
+        return []
+    if any(not _is_blank(segment) for segment in segments[1:]):
         return []
 
     calls: list[ToolCall] = []

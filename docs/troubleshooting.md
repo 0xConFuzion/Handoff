@@ -143,8 +143,10 @@ opencode models
 - LM Studio, vLLM, and Ollama `/v1` usually support native tool calls.
 - Some servers reject the `tools` payload with HTTP 400. The app retries once
   without tools and parses common textual formats (Qwen, Hermes, Mistral,
-  Llama). Prose and a tool example in the same message are treated as text, so
-  the example is never executed.
+  Llama). The standalone parser treats prose mixed with a block as text, so an
+  example is never executed. The agent loop accepts an explanation before the
+  block (Qwen often prefaces its calls) but still rejects prose after or
+  between blocks.
 - If the item fails with `tool step limit reached`, raise **Max tool steps** or
   set it to `0` for unlimited steps, or split the handoff. `no progress` means
   the same call repeated three times.
