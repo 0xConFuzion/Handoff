@@ -457,6 +457,11 @@ def test_model_profile_save_update_reload_delete(e2e_page):
 
     # Update the stored profile from the form.
     page.select_option("#modelProfileSelect", "profile-one")
+    # Context lives in the collapsed Server tuning section — expand it first.
+    page.locator(
+        '[data-engine-panel="local"] details.advanced summary',
+        has_text="Server tuning",
+    ).click()
     page.locator('[name="llama_ctx"]').fill("8192")
     page.click("#modelProfileUpdate")
     page.wait_for_function(
