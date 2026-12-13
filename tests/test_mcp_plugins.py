@@ -71,6 +71,15 @@ def test_taskmanager_defaults_to_the_bundled_command(registry):
     assert config["command"] == "mcp-shrimp-task-manager"
 
 
+def test_taskmanager_data_dir_defaults_somewhere_writable(registry):
+    """Shrimp defaults DATA_DIR under its install dir (root-owned in Docker)."""
+    from handoff_runner.agent.mcp import _parse_env
+
+    config = registry.config_for("mcp-taskmanager", {})
+    env = _parse_env(config["env"])
+    assert env.get("DATA_DIR", "").startswith("/app/data/")
+
+
 def test_playwright_headless_is_a_toggle(registry):
     source = registry.tool_source("mcp-playwright")
     headless = source._options({"headless": "1"})

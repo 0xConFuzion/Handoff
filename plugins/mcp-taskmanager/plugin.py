@@ -24,6 +24,8 @@ TOOL_SOURCE = McpToolSource(
             "label": "Environment (KEY=VALUE per line)",
             "type": "secret_textarea",
             "optional": True,
+            "default": "DATA_DIR=/app/data/taskmanager",
+            "description": "Shrimp stores its task data under DATA_DIR; it must be writable by the app user.",
         },
         {"key": "timeout", "label": "Timeout (seconds)", "type": "number", "default": "30"},
         *TRUST_CONFIG_FIELDS,
