@@ -820,7 +820,7 @@ SETTINGS_SCHEMA = [
         "hint": "Require approval for tool usage",
         "advanced": True,
         "show_if": None,
-        "options": ["auto_safe", "always", "never"],
+        "options": ["auto_safe", "always", "never", "command_review"],
         "min": None,
         "max": None,
         "step": None,

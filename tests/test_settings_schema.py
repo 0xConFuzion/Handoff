@@ -50,7 +50,7 @@ def test_tool_approval_mode_is_not_boolean():
         field for field in SETTINGS_SCHEMA if field["key"] == "tool_approval_mode"
     )
     assert field["type"] != "boolean"
-    assert field["options"] == ["auto_safe", "always", "never"]
+    assert field["options"] == ["auto_safe", "always", "never", "command_review"]
 
 
 # The save path coerces anything in BOOLEAN_SETTINGS to "0"/"1" and validates
@@ -117,7 +117,7 @@ def test_derived_settings_sets_match_legacy_api():
 
 def test_enum_settings_render_as_selects():
     by_key = {field["key"]: field for field in SETTINGS_SCHEMA}
-    assert by_key["tool_approval_mode"]["options"] == ["auto_safe", "always", "never"]
+    assert by_key["tool_approval_mode"]["options"] == ["auto_safe", "always", "never", "command_review"]
     assert by_key["live_output_detail"]["options"] == ["quiet", "normal", "verbose"]
     assert by_key["backup_retention_mode"]["options"] == [
         "keep_all",
