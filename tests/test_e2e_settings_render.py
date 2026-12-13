@@ -106,7 +106,30 @@ def test_settings_fields_each_have_one_hint(e2e_page):
     assert not missing, f"settings fields without an info-dot: {missing}"
     assert not tipless, f"settings fields without hint text: {tipless}"
 
-    # Hint dots must never become grid items: onee did and pushed the whole
+    # Hint text must match the schema, not just exist: a past bug shifted
+    # every rewritten hint one entry late and existence checks passed.
+    expected_hints = {
+        field["key"]: field["hint"]
+        for field in SETTINGS_SCHEMA
+        if field.get("hint")
+    }
+    mismatched = page.evaluate(
+        """(expected) => {
+            const bad = [];
+            for (const [key, hint] of Object.entries(expected)) {
+              const dot = document.querySelector(
+                '.info-dot[aria-describedby="hint-' + key + '"]'
+              );
+              if (!dot) continue; // absent keys are covered above
+              if (dot.dataset.hint !== hint) bad.push(key);
+            }
+            return bad;
+        }""",
+        expected_hints,
+    )
+    assert not mismatched, f"info-dot text does not match schema: {mismatched}"
+
+    # Hint dots must never become grid items: one did and pushed the whole
     # engine panel into the narrow picker column.
     stray = page.evaluate(
         "() => document.querySelectorAll('.engine-layout > .info-dot').length"
