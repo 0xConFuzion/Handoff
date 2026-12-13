@@ -122,6 +122,9 @@ def build_server_args(
     except (TypeError, ValueError) as exc:
         raise LlamaError("Port and context size must be numbers.") from exc
 
+    caps = config.get("capabilities")
+    skipped: list[str] = []
+
     args = [
         str(binary_path),
         "-m",
@@ -132,12 +135,14 @@ def build_server_args(
         str(port),
         "--alias",
         "handoff-local",
-        "--no-webui",
     ]
+    if caps is not None and caps.supports("--no-ui"):
+        args += ["--no-ui"]
+    else:
+        # Older builds only know the deprecated spelling.
+        args += ["--no-webui"]
     if ctx > 0:
         args += ["-c", str(ctx)]
-    caps = config.get("capabilities")
-    skipped: list[str] = []
 
     def want(description: str, *aliases: str) -> bool:
         if caps is None or caps.supports(*aliases):
@@ -174,7 +179,22 @@ def build_server_args(
     parallel = _positive_int(config, "parallel")
     if parallel and want("--parallel", "-np", "--parallel"):
         args += ["-np", str(parallel)]
-    if jinja:
+    extra = str(config.get("extra_args") or "").strip()
+    parsed_extra: list[str] = []
+    if extra:
+        try:
+            parsed_extra = shlex.split(extra)
+        except ValueError as exc:
+            raise LlamaError(f"Could not parse extra llama.cpp arguments: {exc}") from exc
+        blocked = validate_extra_args(parsed_extra)
+        if blocked:
+            raise LlamaError(
+                "These extra arguments are not allowed: "
+                + ", ".join(blocked)
+                + ". The app controls the host, port, API key, and web UI."
+            )
+    extra_flags = {token.split("=", 1)[0] for token in parsed_extra}
+    if jinja and "--jinja" not in extra_flags:
         if caps is not None and not caps.supports("--jinja"):
             raise LlamaError(
                 "This llama-server build does not support --jinja. "
@@ -206,36 +226,23 @@ def build_server_args(
     cache_reuse = _positive_int(config, "cache_reuse")
     if cache_reuse and want("--cache-reuse", "--cache-reuse"):
         args += ["--cache-reuse", str(cache_reuse)]
-    extra = str(config.get("extra_args") or "").strip()
-    if extra:
-        try:
-            parsed = shlex.split(extra)
-        except ValueError as exc:
-            raise LlamaError(f"Could not parse extra llama.cpp arguments: {exc}") from exc
-        blocked = validate_extra_args(parsed)
-        if blocked:
+    if caps is not None:
+        unknown = []
+        for token in parsed_extra:
+            if not token.startswith("-") or token in ("-", "--"):
+                continue
+            if re.match(r"^-\d", token):
+                continue  # negative-number value, not a flag
+            flag = token.split("=", 1)[0]
+            if not caps.supports(flag) and flag not in unknown:
+                unknown.append(flag)
+        if unknown:
             raise LlamaError(
-                "These extra arguments are not allowed: "
-                + ", ".join(blocked)
-                + ". The app controls the host, port, API key, and web UI."
+                "This llama-server build does not support: "
+                + ", ".join(unknown)
+                + ". Remove them from extra args or upgrade llama.cpp."
             )
-        if caps is not None:
-            unknown = []
-            for token in parsed:
-                if not token.startswith("-") or token in ("-", "--"):
-                    continue
-                if re.match(r"^-\d", token):
-                    continue  # negative-number value, not a flag
-                flag = token.split("=", 1)[0]
-                if not caps.supports(flag) and flag not in unknown:
-                    unknown.append(flag)
-            if unknown:
-                raise LlamaError(
-                    "This llama-server build does not support: "
-                    + ", ".join(unknown)
-                    + ". Remove them from extra args or upgrade llama.cpp."
-                )
-        args += parsed
+    args += parsed_extra
     return args, binary_path, model_path, port, skipped
 
 

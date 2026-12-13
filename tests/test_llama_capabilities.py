@@ -228,3 +228,22 @@ def test_old_builds_keep_mmap_flags(cfg):
     assert "--no-mmap" in args and "--mlock" in args
     assert "--load-mode" not in args
     assert skipped == []
+
+
+def test_no_ui_preferred_when_supported(cfg):
+    caps = ServerCapabilities.from_help("--no-ui\n  disable web UI\n")
+    cfg.update({"capabilities": caps})
+    args, *_rest, _skipped = build_server_args(cfg)
+    assert "--no-ui" in args
+    assert "--no-webui" not in args
+
+
+def test_no_webui_fallback_without_capabilities(cfg):
+    args, *_rest, _skipped = build_server_args(cfg)
+    assert "--no-webui" in args
+
+
+def test_extra_jinja_suppresses_managed_flag(cfg):
+    cfg.update({"jinja": "on", "extra_args": "--jinja"})
+    args, *_rest, _skipped = build_server_args(cfg, jinja=True)
+    assert args.count("--jinja") == 1
