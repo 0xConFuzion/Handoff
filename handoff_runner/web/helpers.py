@@ -254,6 +254,19 @@ def error(message: str, status: int = 400):
     return jsonify({"error": message}), status
 
 
+def error_from(exc: BaseException, message: str, status: int = 500):
+    """Log a raw exception server-side and return a generic client message.
+
+    Use this wherever the exception text can carry server internals
+    (absolute paths, SQL, upstream bodies) that must never reach the API
+    response. Domain exceptions with curated user-facing messages keep using
+    :func:`error`.
+    """
+    logging.error("Exception: %s", exc)
+    logging.error("Traceback: %s", traceback.format_exc())
+    return error(message, status)
+
+
 def safe_error(exc: Exception, status: int = 500, message: str = "An error occurred."):
     """Return a generic error message to the client while logging the full exception."""
     logging.error("Exception: %s", exc)

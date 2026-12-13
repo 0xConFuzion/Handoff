@@ -22,13 +22,26 @@ def sanitize_filename(name: str) -> str:
     return stem + ".md"
 
 
+def _confined(directory: Path, leaf: str) -> Path:
+    """Join *leaf* onto the resolved *directory*, refusing any escape.
+
+    ``sanitize_filename`` already strips directory components, so this never
+    fires today; it is a second barrier so a future edit to the sanitizer
+    cannot silently turn this writer into a path traversal.
+    """
+    candidate = directory / leaf
+    if candidate.parent != directory:
+        raise RuntimeError(f"Refusing to publish outside the handoff folder: {leaf!r}")
+    return candidate
+
+
 def write_text_unique(
     directory: Path,
     filename: str,
     content: str,
     *,
     encoding: str = "utf-8",
-    mode: int = 0o644,
+    mode: int = 0o600,
 ) -> Path:
     """Create a new file without ever replacing or following an existing path.
 
@@ -36,6 +49,10 @@ def write_text_unique(
     same free name. This function uses ``O_CREAT | O_EXCL`` (and ``O_NOFOLLOW``
     where available) so the loser gets ``FileExistsError`` and tries the next
     suffix instead of clobbering a file or following a symlink.
+
+    Files default to owner-only: handoff content routinely carries API keys
+    and private notes, and the app already keeps its data directory and
+    databases owner-only.
     """
     # The directory is chosen by the server (for example the configured
     # handoff folder), so it may legitimately live anywhere on disk. The
@@ -61,7 +78,8 @@ def write_text_unique(
             handle.flush()
             os.fsync(handle.fileno())
         for index in range(1, 1000):
-            candidate = directory / (sanitized_filename if index == 1 else f"{stem} ({index}){suffix}")
+            leaf = sanitized_filename if index == 1 else f"{stem} ({index}){suffix}"
+            candidate = _confined(directory, leaf)
             try:
                 # link() is an atomic no-replace publish. The .tmp file is not
                 # discovered as a handoff, so readers never see partial content.

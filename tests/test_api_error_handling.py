@@ -173,3 +173,20 @@ def test_run_api_does_not_leak_exception_details(api_client):
     assert "Traceback" not in error_message
     assert "File" not in error_message
     assert "line" not in error_message.lower()
+
+def test_file_api_hides_os_error_paths(api_client, monkeypatch):
+    """OSError text (absolute server paths) must stay in the log, not the API."""
+    client, app_module, tmp_path = api_client
+
+    def _boom(*args, **kwargs):
+        raise OSError(13, "Permission denied: '/home/somebody/secret/handoffs/x.md'")
+
+    monkeypatch.setattr(
+        "handoff_runner.web.routes.files.write_text_unique", _boom
+    )
+    response = client.post("/api/files", json={"filename": "x.md", "content": "hello"})
+    assert response.status_code == 500
+    message = str(response.get_json().get("error", ""))
+    assert message == "Could not save the file."
+    assert "home" not in message and "Permission denied" not in message
+    assert ".md" not in message

@@ -116,6 +116,21 @@ def api_llama_status():
     return jsonify(deps.manager.llama.status())
 
 
+def resolve_confined_model_path(model_path: str, models_dir: str) -> Path:
+    """Resolve a configured model path, refusing anything outside *models_dir*.
+
+    The request may override the saved path per load, so the value is
+    re-resolved and re-checked on every call: symlinks, ``..`` segments, and
+    absolute outsiders all land outside the resolved models folder and are
+    rejected before the path ever reaches the llama-server command line.
+    """
+    candidate = Path(model_path).expanduser().resolve()
+    root = Path(models_dir).expanduser().resolve()
+    if candidate != root and not candidate.is_relative_to(root):
+        raise ValueError("Model path must be within the configured models directory.")
+    return candidate
+
+
 @bp.post("/api/llama/start")
 def api_llama_start():
     conflict = helpers.run_conflict()
@@ -132,13 +147,13 @@ def api_llama_start():
     if not cfg["model_path"]:
         return helpers.error("Choose a valid GGUF model file first.")
 
-    model_path = Path(cfg["model_path"]).expanduser().resolve()
     settings = helpers.raw_settings()
-    models_dir = Path(settings.get("models_dir", config.MODELS_DIR)).expanduser().resolve()
-
-    # Ensure the model path is within the allowed models directory.
-    if not (model_path.is_relative_to(models_dir) or model_path == models_dir):
-        return helpers.error("Model path must be within the configured models directory.")
+    try:
+        model_path = resolve_confined_model_path(
+            cfg["model_path"], settings.get("models_dir", config.MODELS_DIR)
+        )
+    except ValueError as exc:
+        return helpers.error(str(exc))
 
     if not model_path.is_file():
         return helpers.error("Choose a valid GGUF model file first.")

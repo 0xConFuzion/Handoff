@@ -246,6 +246,11 @@ def _parse_remote_url(
         raise TaskImportError("Enter a URL.")
     if len(text) > MAX_URL_LENGTH:
         raise TaskImportError("That URL is too long.")
+    if any(ord(char) < 32 or ord(char) == 127 for char in text):
+        # Control characters would reach the raw HTTP request line via
+        # putrequest(); reject them before urlsplit, same as CR/LF in
+        # redirect targets.
+        raise TaskImportError("That URL contains invalid characters.")
     try:
         parts = urlsplit(text)
     except ValueError as exc:
