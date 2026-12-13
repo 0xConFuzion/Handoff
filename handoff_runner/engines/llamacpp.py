@@ -56,10 +56,177 @@ class LlamaCancelled(LlamaError):
     """The user stopped the run while the model was starting/inferring."""
 
 
+class _ServerExited(RuntimeError):
+    """The server process exited while loading, possibly retryable."""
+
+
 # Bounds for the model scan: a hostile or huge tree must not hang the app.
 MAX_SCAN_DEPTH = 8
 MAX_SCAN_ENTRIES = 20000
 MAX_SCAN_MODELS = 500
+
+
+def _is_enabled(value: Any, default: bool) -> bool:
+    """Interpret a settings-style flag (bool, "1"/"0", "on"/"off", ...) liberally."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    return str(value).strip().lower() in {"1", "true", "on", "yes"}
+
+
+def _positive_int(config: dict, key: str) -> int:
+    try:
+        number = int(str(config.get(key) or "0").strip() or "0")
+    except (TypeError, ValueError) as exc:
+        raise LlamaError(f"{key} must be a number.") from exc
+    return number if number > 0 else 0
+
+
+def build_server_args(
+    config: dict, *, jinja: bool = False
+) -> tuple[list[str], Path, Path, int]:
+    """Build the ``llama-server`` argv for *config*.
+
+    Returns ``(args, binary_path, model_path, port)``.  Every tuning option
+    follows the same rule: the unset/default value omits the flag entirely so
+    older server builds keep working.  Raises :class:`LlamaError` for values
+    that can never launch (missing binary/model, bad numbers, blocked flags).
+    """
+    binary = str(config.get("binary") or "").strip()
+    if not binary:
+        raise LlamaError(
+            "llama-server was not found. Set the binary path in Settings or "
+            "install llama.cpp first."
+        )
+    binary_path = Path(binary).expanduser()
+    if not binary_path.is_file():
+        raise LlamaError(f"llama-server not found at: {binary_path}")
+
+    model = str(config.get("model_path") or "").strip()
+    if not model:
+        raise LlamaError("Choose a GGUF model file in Settings.")
+    model_path = Path(model).expanduser()
+    if not model_path.is_file():
+        raise LlamaError(f"Model file not found: {model_path}")
+
+    try:
+        port = int(config.get("port") or 8090)
+        ctx = int(config.get("ctx") or 0)
+    except (TypeError, ValueError) as exc:
+        raise LlamaError("Port and context size must be numbers.") from exc
+
+    args = [
+        str(binary_path),
+        "-m",
+        str(model_path),
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
+        "--alias",
+        "handoff-local",
+        "--no-webui",
+    ]
+    if ctx > 0:
+        args += ["-c", str(ctx)]
+    gpu_layers = str(config.get("gpu_layers") or "").strip()
+    if gpu_layers and gpu_layers.lower() != "auto":
+        args += ["-ngl", gpu_layers]
+    threads = str(config.get("threads") or "").strip()
+    if threads:
+        args += ["-t", threads]
+    flash = str(config.get("flash_attn") or "auto").strip().lower()
+    if flash == "on":
+        args += ["-fa", "on"]
+    elif flash == "off":
+        args += ["-fa", "off"]
+    kv_k = str(config.get("kv_type_k") or "default").strip().lower()
+    if kv_k and kv_k != "default":
+        args += ["-ctk", kv_k]
+    kv_v = str(config.get("kv_type_v") or "default").strip().lower()
+    if kv_v and kv_v != "default":
+        args += ["-ctv", kv_v]
+    batch = _positive_int(config, "batch_size")
+    if batch:
+        args += ["-b", str(batch)]
+    ubatch = _positive_int(config, "ubatch_size")
+    if ubatch:
+        args += ["-ub", str(ubatch)]
+    parallel = _positive_int(config, "parallel")
+    if parallel:
+        args += ["-np", str(parallel)]
+    if jinja:
+        args += ["--jinja"]
+    if not _is_enabled(config.get("mmap"), True):
+        args += ["--no-mmap"]
+    if _is_enabled(config.get("mlock"), False):
+        args += ["--mlock"]
+    split_mode = str(config.get("split_mode") or "default").strip().lower()
+    if split_mode and split_mode != "default":
+        args += ["-sm", split_mode]
+    tensor_split = str(config.get("tensor_split") or "").strip()
+    if tensor_split:
+        args += ["-ts", tensor_split]
+    main_gpu = _positive_int(config, "main_gpu")
+    if main_gpu:
+        args += ["-mg", str(main_gpu)]
+    cache_reuse = _positive_int(config, "cache_reuse")
+    if cache_reuse:
+        args += ["--cache-reuse", str(cache_reuse)]
+    extra = str(config.get("extra_args") or "").strip()
+    if extra:
+        try:
+            parsed = shlex.split(extra)
+        except ValueError as exc:
+            raise LlamaError(f"Could not parse extra llama.cpp arguments: {exc}") from exc
+        blocked = validate_extra_args(parsed)
+        if blocked:
+            raise LlamaError(
+                "These extra arguments are not allowed: "
+                + ", ".join(blocked)
+                + ". The app controls the host, port, API key, and web UI."
+            )
+        args += parsed
+    return args, binary_path, model_path, port
+
+
+def build_sampling_params(
+    *,
+    seed: int = -1,
+    top_k: int = 0,
+    top_p: float = 1.0,
+    repeat_penalty: float = 1.0,
+) -> dict[str, Any]:
+    """Return the non-default sampling fields for a chat payload."""
+    params: dict[str, Any] = {}
+    try:
+        seed_number = int(seed)
+    except (TypeError, ValueError):
+        seed_number = -1
+    if seed_number >= 0:
+        params["seed"] = seed_number
+    try:
+        top_k_number = int(top_k)
+    except (TypeError, ValueError):
+        top_k_number = 0
+    if top_k_number > 0:
+        params["top_k"] = top_k_number
+    try:
+        top_p_number = float(top_p)
+    except (TypeError, ValueError):
+        top_p_number = 1.0
+    if top_p_number < 1.0:
+        params["top_p"] = top_p_number
+    try:
+        repeat_number = float(repeat_penalty)
+    except (TypeError, ValueError):
+        repeat_number = 1.0
+    if repeat_number != 1.0:
+        params["repeat_penalty"] = repeat_number
+    return params
 
 
 def _bounded_gguf_walk(root: Path):
@@ -223,64 +390,47 @@ class LlamaServer:
     def _start_locked(
         self, config: dict, stop_event: threading.Event | None = None
     ) -> None:
-        binary = str(config.get("binary") or "").strip()
-        if not binary:
-            raise LlamaError(
-                "llama-server was not found. Set the binary path in Settings or "
-                "install llama.cpp first."
-            )
-        binary_path = Path(binary).expanduser()
-        if not binary_path.is_file():
-            raise LlamaError(f"llama-server not found at: {binary_path}")
-
-        model = str(config.get("model_path") or "").strip()
-        if not model:
-            raise LlamaError("Choose a GGUF model file in Settings.")
-        model_path = Path(model).expanduser()
-        if not model_path.is_file():
-            raise LlamaError(f"Model file not found: {model_path}")
-
-        try:
-            port = int(config.get("port") or 8090)
-            ctx = int(config.get("ctx") or 0)
-        except (TypeError, ValueError) as exc:
-            raise LlamaError("Port and context size must be numbers.") from exc
-
         stop_event = stop_event or threading.Event()
-        args = [
-            str(binary_path),
-            "-m",
-            str(model_path),
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-            "--alias",
-            "handoff-local",
-            "--no-webui",
-        ]
-        if ctx > 0:
-            args += ["-c", str(ctx)]
-        gpu_layers = str(config.get("gpu_layers") or "").strip()
-        if gpu_layers and gpu_layers.lower() != "auto":
-            args += ["-ngl", gpu_layers]
-        threads = str(config.get("threads") or "").strip()
-        if threads:
-            args += ["-t", threads]
-        extra = str(config.get("extra_args") or "").strip()
-        if extra:
+        jinja_mode = str(config.get("jinja") or "auto").strip().lower()
+        if jinja_mode == "on":
+            attempts = [True]
+        elif jinja_mode == "off":
+            attempts = [False]
+        else:
+            # auto: try with Jinja templates first, fall back without them.
+            attempts = [True, False]
+
+        for attempt, use_jinja in enumerate(attempts):
+            args, binary_path, model_path, port = build_server_args(
+                config, jinja=use_jinja
+            )
+            if attempt > 0:
+                self._append_log("Retrying without --jinja…")
             try:
-                parsed = shlex.split(extra)
-            except ValueError as exc:
-                raise LlamaError(f"Could not parse extra llama.cpp arguments: {exc}") from exc
-            blocked = validate_extra_args(parsed)
-            if blocked:
-                raise LlamaError(
-                    "These extra arguments are not allowed: "
-                    + ", ".join(blocked)
-                    + ". The app controls the host, port, API key, and web UI."
+                self._spawn_and_wait(
+                    args, binary_path, model_path, port, config, stop_event
                 )
-            args += parsed
+            except _ServerExited as exc:
+                if attempt < len(attempts) - 1:
+                    self._stop_locked()
+                    continue
+                raise LlamaError(str(exc)) from exc
+            if attempt > 0:
+                self._append_log(
+                    "This build failed with --jinja; running without it. "
+                    "Native tool calls are unavailable."
+                )
+            return
+
+    def _spawn_and_wait(
+        self,
+        args: list[str],
+        binary_path: Path,
+        model_path: Path,
+        port: int,
+        config: dict,
+        stop_event: threading.Event,
+    ) -> None:
 
         with self._lock:
             self._logs.clear()
@@ -341,7 +491,7 @@ class LlamaServer:
                 if detail:
                     message += f": {detail}"
                 self._set_state("error", message, message)
-                raise LlamaError(message)
+                raise _ServerExited(message)
             if self._health(health_url):
                 self._set_state(
                     "running", f"{model_path.name} ready on port {port}"
@@ -424,6 +574,10 @@ class LlamaServer:
         system_prompt: str = "",
         temperature: float = 0.3,
         max_tokens: int = 4096,
+        seed: int = -1,
+        top_k: int = 0,
+        top_p: float = 1.0,
+        repeat_penalty: float = 1.0,
         stop_event: threading.Event | None = None,
         on_chunk: Callable[[str], None] | None = None,
         on_reasoning: Callable[[str], None] | None = None,
@@ -455,6 +609,14 @@ class LlamaServer:
         }
         if max_tokens and max_tokens > 0:
             payload["max_tokens"] = int(max_tokens)
+        payload.update(
+            build_sampling_params(
+                seed=seed,
+                top_k=top_k,
+                top_p=top_p,
+                repeat_penalty=repeat_penalty,
+            )
+        )
         tools_sent = bool(tools)
         if tools_sent:
             payload["tools"] = list(tools or [])
