@@ -231,11 +231,33 @@ The server is managed by the app:
 | System prompt | Sent with every handoff |
 | Temperature | `0`–`2` |
 | Max tokens | `-1` for the server default |
+| Seed | `-1` for a random seed per request |
+| Top K / Top P | `0` / `1.0` disables that sampler |
+| Repeat penalty | `1.0` disables it |
 | Context | Context window in tokens |
 | GPU layers | `auto` or a number |
-| Extra args | Passed through to `llama-server` |
 
 Advanced fields are folded under **Advanced model options** in Settings.
+
+### Server tuning
+
+**Server tuning** holds the `llama-server` launch flags. Changing any of
+them restarts the warm server. Before launching, the app reads the binary's
+`--help` once (cached until the binary changes) and skips flags the build
+does not support, with a run-log note; explicitly typed **Extra args** fail
+fast instead, naming the unsupported flags.
+
+| Field | Flag | Notes |
+| --- | --- | --- |
+| Flash attention | `-fa on\|off` | `auto` omits the flag; old bare-boolean builds get `--flash-attn` |
+| KV cache K / V | `-ctk` / `-ctv` | Set one or both; quantized cache trades quality for memory |
+| Batch / Micro-batch | `-b` / `-ub` | `0` uses the server default |
+| Parallel slots | `-np` | More slots multiply KV memory |
+| Jinja templates | `--jinja` | `auto` retries once without it; needed for native tool calls |
+| Memory-map / Lock | `--no-mmap` / `--mlock` | Unmapping loads the model fully into RAM |
+| Split mode / Tensor split / Main GPU | `-sm` / `-ts` / `-mg` | Multi-GPU placement |
+| Prefix cache | `--cache-reuse N` | `0` disables it |
+| Threads / Extra args | `-t` / … | Passed through as before |
 
 ### Tool loop
 

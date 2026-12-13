@@ -10,7 +10,10 @@
         "llama_binary": "/home/me/llama.cpp/build/bin/llama-server",
         "llama_ctx": 16384,
         "llama_gpu_layers": 99,
-        "llama_extra_args": "-fa on -ctk q8_0 -ctv q8_0 --cache-reuse 256"
+        "llama_flash_attn": "on",
+        "llama_kv_type_k": "q8_0",
+        "llama_kv_type_v": "q8_0",
+        "llama_cache_reuse": 256
       }
     },
     "local-cpu": {
