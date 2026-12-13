@@ -6,6 +6,7 @@ import json
 import pytest
 
 from handoff_runner.agent.chat import ToolCall
+from handoff_runner.agent.parsing import parse_tool_calls
 from handoff_runner.agent.tools import ToolExecutor, ToolValidationError
 
 
@@ -72,6 +73,24 @@ class TestMcpExecutor:
         assert "read_file" in names
         assert "mcp__fake-mcp__echo" in names
         assert "mcp__fake-mcp__write_note" in names
+
+    def test_zero_argument_mcp_tool_accepts_empty_arguments(self, tmp_path):
+        source = FakeSource(
+            tools=[
+                {
+                    "name": "ping",
+                    "description": "Ping with no arguments.",
+                    "inputSchema": {"type": "object", "properties": {}},
+                }
+            ]
+        )
+        executor = _executor(tmp_path, source)
+        calls = parse_tool_calls(
+            "<function=mcp__fake-mcp__ping>\n</function>", validate=False
+        )
+        parsed = executor.validate(calls[0])
+        assert parsed.name == "mcp__fake-mcp__ping"
+        assert parsed.arguments == {}
 
     def test_schema_is_preserved(self, tmp_path):
         executor = _executor(tmp_path, FakeSource())
