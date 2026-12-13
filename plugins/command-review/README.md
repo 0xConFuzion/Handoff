@@ -45,7 +45,7 @@ sent. The service row shows the resolved model name next to its availability.
 | --- | --- |
 | `off` | Nothing is reviewed |
 | `advise` (default) | A verdict is published; you decide |
-| `auto` | The deterministic judge may allow proven-safe commands or deny proven-dangerous ones, up to `auto_max_per_run`. Anything uncertain still asks you. |
+| `auto` | The deterministic judge may allow proven-safe commands or deny proven-dangerous ones, up to `auto_max_per_run`. Trusted read-only MCP tools are auto-allowed. Anything uncertain still asks you — but no approval waits longer than `auto_timeout_seconds` (default 10): an undecided approval is then allowed and logged as `auto-allowed after Ns`. |
 
 `allow_workdir_writes` extends the allow rule to writes and build/test steps
 whose targets stay inside the working directory. It is off by default.
@@ -61,6 +61,12 @@ explanation (deterministic first, model-enhanced when available) published as a
 - The judge never auto-allows a command it could not fully parse.
 - `too_destructive` commands are never auto-allowed.
 - Model timeouts, malformed JSON, or an unreachable server fall back to you.
+- Auto-denials carry the judge's reason: the run log shows it and the agent
+  hears `Denied by Command Review: <reason>` instead of a bare denial, so it
+  can adjust instead of retrying blindly.
+- The `auto_timeout_seconds` fail-open only applies in `auto` mode, respects
+  `auto_max_per_run`, and is always logged — a user decision at any moment
+  wins the race.
 - Verdicts are appended to `data/command-review-audit.jsonl` when
   `audit_verdicts` is on.
 - The sandbox remains the real boundary; this plugin only decides when to

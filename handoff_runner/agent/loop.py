@@ -294,8 +294,14 @@ class AgentLoop:
                         self.executor.report(
                             "tool_result", f"← denied · {parsed.name}", name=parsed.name
                         )
+                        if decision.startswith("deny:"):
+                            denied_text = (
+                                "Denied by Command Review: " + decision[5:].strip()
+                            )
+                        else:
+                            denied_text = _DENIED_TEXT
                         messages.append(
-                            self._tool_message(call.id, _DENIED_TEXT, name=call.name)
+                            self._tool_message(call.id, denied_text, name=call.name)
                         )
                         continue
 
@@ -596,10 +602,11 @@ def _approval_decision(value: Any) -> str:
         return "deny"
     if isinstance(value, dict):
         value = value.get("decision")
-    text = str(value or "").strip().lower()
-    if text in {"allow", "allowed", "yes", "true", "allow_once", "approve"}:
+    text = str(value or "").strip()
+    lowered = text.lower()
+    if lowered in {"allow", "allowed", "yes", "true", "allow_once", "approve"}:
         return "allow"
-    if text in {
+    if lowered in {
         "allow_run",
         "allow_all_run",
         "allow-for-run",
@@ -607,10 +614,15 @@ def _approval_decision(value: Any) -> str:
         "always",
     }:
         return "allow_run"
-    if text in {"timeout", "timed_out", "timed-out"}:
+    if lowered in {"timeout", "timed_out", "timed-out"}:
         return "timeout"
-    if text in {"stop", "cancelled", "canceled"}:
+    if lowered in {"stop", "cancelled", "canceled"}:
         return "stop"
+    # A "deny:<reason>" from an auto-reviewer keeps its reason for the model
+    # reply; everything else collapses to a plain denial.
+    if lowered.startswith("deny:"):
+        reason = text[5:].strip()
+        return "deny:" + reason if reason else "deny"
     return "deny"
 
 

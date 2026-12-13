@@ -10,10 +10,12 @@ import importlib.util
 import json
 import queue
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from unittest import mock
 
 PLUGIN_PATH = (
     Path(__file__).resolve().parent.parent / "plugins" / "command-review" / "plugin.py"
@@ -66,8 +68,8 @@ class FakeManager:
     def publish(self, event, data):
         self.published.append((event, data))
 
-    def decide_approval(self, approval_id, decision):
-        self.decisions.append((approval_id, decision))
+    def decide_approval(self, approval_id, decision, reason=""):
+        self.decisions.append((approval_id, decision, reason))
         return True
 
 
@@ -322,7 +324,7 @@ class TestApprovals:
         service._on_approval(
             _approval("ls -la"), {"review_mode": "auto", "auto_max_per_run": "10"}
         )
-        assert manager.decisions == [("approval-1", "allow")]
+        assert manager.decisions == [("approval-1", "allow", "")]
         assert service.status({})["auto_allowed"] == 1
 
     def test_auto_respects_the_cap(self, review, tmp_path):
@@ -340,7 +342,9 @@ class TestApprovals:
         service._on_approval(
             _approval("mkfs.ext4 /dev/sda"), {"review_mode": "auto", "auto_max_per_run": "10"}
         )
-        assert manager.decisions == [("approval-1", "deny")]
+        assert manager.decisions == [("approval-1", "deny", mock.ANY)]
+        _pid, _decision, reason = manager.decisions[0]
+        assert reason, "auto-deny must carry the judge's reason"
 
     def test_auto_allows_writes_during_writable_pass(self, review, tmp_path):
         manager = FakeManager()
@@ -353,7 +357,7 @@ class TestApprovals:
                 "allow_workdir_writes": "1",
             },
         )
-        assert manager.decisions == [("approval-w", "allow")]
+        assert manager.decisions == [("approval-w", "allow", "")]
 
     def test_auto_holds_writes_during_read_only_pass(self, review, tmp_path):
         # The runner stamps approvals from a planning pass with read_only;
@@ -442,6 +446,116 @@ class TestApprovals:
         judged = review.judge_command("ls -la", workdir=tmp_path)
         service._record_verdict(_approval("ls -la"), judged, "advise")
         assert not (tmp_path / "command-review-audit.jsonl").exists()
+
+
+def _mcp_approval(tool="mcp__mcp-github__get_repo", read_only=True, approval_id="approval-mcp"):
+    return {
+        "id": approval_id,
+        "item_id": 5,
+        "tool_name": tool,
+        "summary": tool,
+        "tool_read_only": read_only,
+        "arguments": {"repo": "x/y"},
+    }
+
+
+# -- MCP approvals ---------------------------------------------------------------
+class TestMcpApprovals:
+    def test_auto_allows_trusted_read_only_mcp_tool(self, review, tmp_path):
+        manager = FakeManager()
+        service = _service(review, _ctx(manager, tmp_path))
+        service._on_approval(
+            _mcp_approval(), {"review_mode": "auto", "auto_max_per_run": "10"}
+        )
+        assert manager.decisions == [("approval-mcp", "allow", "")]
+        assert service.status({})["auto_allowed"] == 1
+
+    def test_advise_publishes_but_does_not_act(self, review, tmp_path):
+        manager = FakeManager()
+        service = _service(review, _ctx(manager, tmp_path))
+        service._on_approval(_mcp_approval(), {"review_mode": "advise"})
+        assert manager.decisions == []
+        published = _reviews(manager)
+        assert published[0]["verdict"]["decision"] == "allow"
+
+    def test_mutating_mcp_tool_escalates_for_review(self, review, tmp_path):
+        manager = FakeManager()
+        service = _service(review, _ctx(manager, tmp_path))
+        service._on_approval(
+            _mcp_approval(tool="mcp__mcp-github__create_issue", read_only=False),
+            {"review_mode": "auto", "auto_max_per_run": "10"},
+        )
+        assert manager.decisions == []
+        published = _reviews(manager)
+        assert published[0]["verdict"]["decision"] == "escalate"
+        assert service._jobs.qsize() == 1
+
+    def test_non_mcp_non_shell_tools_are_ignored(self, review, tmp_path):
+        manager = FakeManager()
+        service = _service(review, _ctx(manager, tmp_path))
+        approval = _approval("x")
+        approval["tool_name"] = "write_file"
+        service._on_approval(approval, {"review_mode": "auto"})
+        assert manager.decisions == []
+        assert _reviews(manager) == []
+        assert service._jobs.qsize() == 0
+
+
+# -- auto timeout -----------------------------------------------------------------
+class TestAutoTimeout:
+    def _pending_manager(self, approval_id="approval-1", command="mytool --x"):
+        manager = FakeManager()
+        manager._snapshot["pending_approval"] = {
+            "id": approval_id, "item_id": 5, "summary": command,
+        }
+        return manager
+
+    def _stale_service(self, review, manager, tmp_path, approval_id="approval-1"):
+        service = _service(review, _ctx(manager, tmp_path))
+        service._on_approval(
+            _approval("mytool --x", approval_id=approval_id),
+            {"review_mode": "auto", "auto_max_per_run": "10"},
+        )
+        assert manager.decisions == []  # escalate: no immediate decision
+        service._seen_approval_at = time.monotonic() - 30
+        return service
+
+    def test_timeout_allows_a_stale_approval(self, review, tmp_path):
+        manager = self._pending_manager()
+        service = self._stale_service(review, manager, tmp_path)
+        logged = []
+        manager.log = lambda item_id, text, stream="system": logged.append(text)
+        service._maybe_timeout_allow(
+            {"review_mode": "auto", "auto_timeout_seconds": "10"}
+        )
+        assert manager.decisions == [("approval-1", "allow", "")]
+        assert service.status({})["auto_allowed"] == 1
+        assert any("auto-allowed after" in text for text in logged)
+
+    def test_timeout_respects_the_cap(self, review, tmp_path):
+        manager = self._pending_manager()
+        service = self._stale_service(review, manager, tmp_path)
+        service._maybe_timeout_allow(
+            {"review_mode": "auto", "auto_timeout_seconds": "10", "auto_max_per_run": "0"}
+        )
+        assert manager.decisions == []
+
+    def test_timeout_only_fires_in_auto_mode(self, review, tmp_path):
+        manager = self._pending_manager()
+        service = self._stale_service(review, manager, tmp_path)
+        service._maybe_timeout_allow(
+            {"review_mode": "advise", "auto_timeout_seconds": "10"}
+        )
+        assert manager.decisions == []
+
+    def test_cleared_approval_is_left_alone(self, review, tmp_path):
+        manager = FakeManager()  # snapshot has no pending approval
+        service = self._stale_service(review, manager, tmp_path)
+        service._maybe_timeout_allow(
+            {"review_mode": "auto", "auto_timeout_seconds": "10"}
+        )
+        assert manager.decisions == []
+        assert service._seen_approval is None
 
 
 # -- failure triage ---------------------------------------------------------------

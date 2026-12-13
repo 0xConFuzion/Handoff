@@ -295,6 +295,27 @@ def test_approval_deny_fails_when_no_later_success(workdir: Path) -> None:
     )
 
 
+def test_approval_deny_with_reason_reaches_the_model(workdir: Path) -> None:
+    client = ScriptedClient(
+        [
+            tool_turn("write_file", {"path": "x.txt", "content": "hello"}),
+            text_turn("I could not write the file."),
+        ]
+    )
+    result = AgentLoop(
+        client,
+        make_executor(workdir),
+        approval=lambda call: "deny:writing outside the workdir is disabled",
+    ).run(messages())
+    assert result.status == "failed"
+    assert any(
+        message.get("content")
+        == "Denied by Command Review: writing outside the workdir is disabled"
+        for message in result.messages
+        if message.get("role") == "tool"
+    )
+
+
 def test_approval_allow_run_is_sticky(workdir: Path) -> None:
     approvals = []
 

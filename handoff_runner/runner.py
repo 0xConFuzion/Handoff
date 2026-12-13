@@ -319,6 +319,10 @@ class RunManager:
         self._pending_approval: dict | None = None
         self._approval_event: threading.Event | None = None
         self._approval_decision: str | None = None
+        # Recorded when an auto-reviewer denies with a reason; returned to the
+        # agent loop as "deny:<reason>" so the model learns why, while the
+        # normalized vocabulary ("deny") is unchanged for everyone else.
+        self._approval_reason: str | None = None
         self._effective_approval_mode = "auto_safe"
         self._last_leaf_model: str | None = None
         #: Latest context snapshot reported by the active provider (runner view).
@@ -1077,6 +1081,11 @@ class RunManager:
                 "tool_name": str(self._call_attribute(call, "name", "") or ""),
                 "summary": self._approval_summary(call),
                 "read_only": bool(read_only),
+                # Per-tool side-effect flag (MCP readOnlyHint trust included);
+                # unknown tools fail safe to mutating.
+                "tool_read_only": not bool(
+                    self._call_attribute(call, "mutating", True)
+                ),
                 "arguments": copy.deepcopy(
                     self._call_attribute(call, "arguments", {}) or {}
                 ),
@@ -1085,11 +1094,13 @@ class RunManager:
             }
             self._approval_event = event
             self._approval_decision = None
+            self._approval_reason = None
 
         self._broadcast("approval", self._pending_approval_snapshot())
         self._broadcast("status", self._status_payload())
 
         decision: str | None = None
+        reason: str | None = None
         while True:
             if self._stop_event.is_set():
                 decision = "stop"
@@ -1097,6 +1108,7 @@ class RunManager:
             if event.wait(0.1):
                 with self._approval_lock:
                     decision = self._approval_decision
+                    reason = self._approval_reason
                 break
             if time.monotonic() >= approval_deadline:
                 decision = "timeout"
@@ -1106,6 +1118,7 @@ class RunManager:
             self._pending_approval = None
             self._approval_event = None
             self._approval_decision = None
+            self._approval_reason = None
 
         self._broadcast("approval", None)
         self._broadcast("status", self._status_payload())
@@ -1120,10 +1133,18 @@ class RunManager:
             return "stop"
         if decision == "timeout":
             return "timeout"
+        if reason:
+            return f"deny:{reason}"
         return "deny"
 
-    def decide_approval(self, approval_id: str, decision: str) -> bool:
-        """Resolve a pending approval.  Returns False for stale ids."""
+    def decide_approval(
+        self, approval_id: str, decision: str, reason: str = ""
+    ) -> bool:
+        """Resolve a pending approval.  Returns False for stale ids.
+
+        *reason* is recorded for denials and returned to the agent loop as
+        ``deny:<reason>`` (normalized back to ``deny`` everywhere else).
+        """
         if decision not in {"allow", "allow_all_run", "deny"}:
             return False
         with self._approval_lock:
@@ -1135,6 +1156,11 @@ class RunManager:
             ):
                 return False
             pending["decision"] = decision
+            if decision == "deny" and reason:
+                pending["deny_reason"] = str(reason)[:300]
+                self._approval_reason = str(reason)[:300]
+            else:
+                self._approval_reason = None
             event = self._approval_event
             self._approval_decision = decision
         if event is not None:
@@ -1147,6 +1173,7 @@ class RunManager:
                 return
             event = self._approval_event
             self._approval_decision = "deny"
+            self._approval_reason = None
             # Hide the prompt immediately; the waiting worker still reads the
             # decision from the lock and then finishes its cleanup.
             self._pending_approval = None
@@ -1160,6 +1187,7 @@ class RunManager:
             self._pending_approval = None
             self._approval_event = None
             self._approval_decision = None
+            self._approval_reason = None
 
     def _emit_tool_event(self, item_id: int | None, event: dict) -> None:
         """Persist and broadcast one structured tool line."""
