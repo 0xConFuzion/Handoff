@@ -3385,6 +3385,12 @@ function renderSettingHints() {
     tip.className = 'sr-only';
     tip.id = 'hint-' + key;
     tip.textContent = hint;
+    if (anchor.tagName === 'STRONG' && anchor.closest('.switch-row')) {
+      // Headings are block-level: nest the dot so it sits on the same line.
+      anchor.appendChild(dot);
+      dot.insertAdjacentElement('afterend', tip);
+      return;
+    }
     anchor.insertAdjacentElement('afterend', dot);
     dot.insertAdjacentElement('afterend', tip);
   };
@@ -3392,9 +3398,18 @@ function renderSettingHints() {
     if (!element.name || element.type === 'hidden') return;
     const field = byKey[element.name];
     if (!field) return;
-    attach(element, element.name, field.label, field.hint);
+    // Toggle switches live inside label.switch next to the toggle itself;
+    // hang the dot off the row heading instead so it never collides.
+    const row = element.closest('.switch-row');
+    const head = row && element.type === 'checkbox'
+      ? row.querySelector('strong')
+      : null;
+    attach(head || element, element.name, field.label, field.hint);
   });
   // Widgets without a named input get one-off hints anchored by id.
+  // NOTE: anchors must not be direct children of a grid/flex layout: the
+  // dot is inserted right after the anchor and would become a layout item.
+  // (engineDescription lives inside .engine-panels, so it is safe.)
   Object.entries(EXTRA_HINTS).forEach(([id, hint]) => {
     attach(document.getElementById(id), id, hint.label, hint.text);
   });
@@ -3403,7 +3418,7 @@ function renderSettingHints() {
 // Anchors without a settings-form field name: installer variant, local
 // model status card, and the model download card.
 const EXTRA_HINTS = {
-  enginePicker: {
+  engineDescription: {
     label: 'execution engine',
     text: 'Preview streams the file, OpenCode and Custom CLI use your tools, Local runs a GGUF on this machine, Local API uses your existing server.',
   },  llamaVariant: {

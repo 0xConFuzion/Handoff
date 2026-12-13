@@ -81,15 +81,14 @@ def test_settings_fields_each_have_one_hint(e2e_page):
             const form = document.querySelector('#settingsForm');
             const out = {};
             for (const key of keys) {
-              const control = form.querySelector('[name="' + key + '"]');
-              const dot = control && control.nextElementSibling;
+              const dot = form.querySelector('.info-dot[aria-describedby="hint-' + key + '"]');
               const tip = document.getElementById('hint-' + key);
               out[key] = {
-                dot: dot && dot.classList.contains('info-dot') ? 1 : 0,
+                dot: dot ? 1 : 0,
                 tip: tip && tip.textContent.trim() ? 1 : 0,
               };
             }
-            for (const id of ['enginePicker', 'llamaVariant', 'llamaSettingsTitle', 'modelDownloadTitle']) {
+            for (const id of ['engineDescription', 'llamaVariant', 'llamaSettingsTitle', 'modelDownloadTitle']) {
               const anchor = document.getElementById(id);
               const dot = anchor && anchor.nextElementSibling;
               out['#' + id] = {
@@ -106,3 +105,10 @@ def test_settings_fields_each_have_one_hint(e2e_page):
     tipless = [key for key, value in report.items() if not value["tip"]]
     assert not missing, f"settings fields without an info-dot: {missing}"
     assert not tipless, f"settings fields without hint text: {tipless}"
+
+    # Hint dots must never become grid items: onee did and pushed the whole
+    # engine panel into the narrow picker column.
+    stray = page.evaluate(
+        "() => document.querySelectorAll('.engine-layout > .info-dot').length"
+    )
+    assert stray == 0, "info-dot leaked into the engine layout grid"
