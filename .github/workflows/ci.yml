@@ -3,7 +3,18 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "handoffs/**"
+      - "*.md"
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "handoffs/**"
+      - "*.md"
+  schedule:
+    # Nightly full run: both Python versions, Playwright, and the containers.
+    - cron: "0 4 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -14,13 +25,31 @@ permissions:
   contents: read
 
 jobs:
+  # The matrix cannot be conditioned on matrix values, so PRs get a one-entry
+  # list and main/nightly get both. fromJSON keeps a single unit job.
+  scope:
+    name: scope
+    runs-on: ubuntu-latest
+    outputs:
+      python-versions: ${{ steps.set.outputs.value }}
+    steps:
+      - id: set
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo 'value=["3.10"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'value=["3.10","3.14"]' >> "$GITHUB_OUTPUT"
+          fi
+
   unit:
     name: unit · py${{ matrix.python-version }}
+    needs: scope
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.14"]
+        python-version: ${{ fromJSON(needs.scope.outputs.python-versions) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -28,11 +57,42 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - run: pip install -r requirements.txt
-      - run: pytest -m "not e2e" -q
+      # loadscope keeps each test module on one worker, so module-level
+      # fixtures and shared state stay safe while the suite still runs in
+      # parallel.
+      - run: pytest -m "not e2e" -q -n auto --dist loadscope
+
+  # Fast PR coverage for the views that regressed recently; the full suite
+  # still runs on main, nightly, and dispatch.
+  smoke:
+    name: smoke · playwright
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: |
+          pytest -q \
+            tests/test_e2e_history.py \
+            tests/test_e2e_edit_window.py \
+            tests/test_e2e_settings_plugins.py::test_tool_source_plugin_row_and_config \
+            tests/test_e2e_settings_plugins.py::test_tool_source_env_is_a_masked_secret_textarea \
+            tests/test_e2e_queue_steps.py::test_queue_step_model_read_only
 
   e2e:
-    name: e2e · playwright
+    name: e2e · playwright + containers
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # The browser/container job is the expensive one. It runs on main, the
+    # nightly schedule, and manual dispatch; PRs touching Docker or compose
+    # files are covered by docker.yml instead.
+    if: github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -52,9 +112,30 @@ jobs:
           fi
           sudo apparmor_parser -r deploy/apparmor/handoff-runner
           sudo aa-status | grep -i handoff-runner || true
+      - name: Validate compose files
+        run: |
+          docker compose -f compose.yaml config -q
+          docker compose -f compose.vulkan.yaml config -q
+      # Build the image once here and let both container test modules reuse it
+      # via SMOKE_IMAGE instead of each running their own docker build. The
+      # gha cache keeps the heavy Node/Chromium layers between runs.
+      - name: Build the runtime image (cached)
+        run: |
+          docker buildx create --name handoff --driver docker-container --use
+          docker buildx inspect --bootstrap
+          docker buildx build --load \
+            --cache-from type=gha,scope=handoff-image \
+            --cache-to type=gha,mode=max,scope=handoff-image \
+            --target runtime -t handoff-runner:ci .
+      - name: Build the vulkan target
+        run: |
+          docker buildx build \
+            --cache-from type=gha,scope=handoff-image \
+            --target vulkan -t handoff-runner:vulkan .
       - run: pytest -m e2e -q
         env:
           SMOKE_APPARMOR_PROFILE: handoff-runner
+          SMOKE_IMAGE: handoff-runner:ci
       - name: Dump AppArmor denials
         if: failure()
         run: sudo dmesg | grep -iE 'apparmor="DENIED"|apparmor=.*operation' | tail -30 || true
