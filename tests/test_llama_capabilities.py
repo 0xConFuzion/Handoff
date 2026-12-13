@@ -201,3 +201,30 @@ def test_jinja_on_unsupported_fails_fast(cfg, monkeypatch):
     )
     with pytest.raises(LlamaError, match="does not support --jinja"):
         server._start_locked(cfg)
+
+
+def test_load_mode_replaces_mmap_flags_on_new_builds(cfg):
+    caps = ServerCapabilities.from_help("--load-mode MODE\n  how to load the model\n")
+    cfg.update({"mmap": "0", "mlock": "0", "capabilities": caps})
+    args, *_rest, skipped = build_server_args(cfg)
+    assert "--load-mode" in args and "none" in args
+    assert "--no-mmap" not in args
+    assert skipped == []
+
+    cfg.update({"mmap": "1", "mlock": "1"})
+    args, *_rest, skipped = build_server_args(cfg)
+    assert "mmap+mlock" in args
+    assert "--mlock" not in args
+
+    cfg.update({"mmap": "1", "mlock": "0"})
+    args, *_rest, skipped = build_server_args(cfg)
+    assert "--load-mode" not in args
+
+
+def test_old_builds_keep_mmap_flags(cfg):
+    caps = ServerCapabilities.from_help("--no-mmap\n  do not memory-map\n--mlock\n  lock in RAM\n")
+    cfg.update({"mmap": "0", "mlock": "1", "capabilities": caps})
+    args, *_rest, skipped = build_server_args(cfg)
+    assert "--no-mmap" in args and "--mlock" in args
+    assert "--load-mode" not in args
+    assert skipped == []
