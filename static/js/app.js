@@ -1469,42 +1469,45 @@ function renderRunner() {
 }
 
 function renderRunContext() {
-  const output = $('#runContext');
-  if (!output) return;
   const context = S.runner.context || {};
-  const used = context.context_tokens;
-  const window = context.context_window;
-  const hasUsed = used != null && Number.isFinite(Number(used));
-  const hasWindow = window != null && Number.isFinite(Number(window)) && Number(window) > 0;
-  let label = '—';
-  let title = '';
-  if (hasUsed) {
-    const tokens = Math.max(0, Math.round(Number(used)));
-    if (hasWindow) {
-      const size = Math.round(Number(window));
-      const percent = Math.min(100, Math.round((tokens / size) * 100));
-      label = formatTokenCount(tokens) + ' / ' + formatTokenCount(size) + ' · ' + percent + '%';
-      title = tokens.toLocaleString() + ' of ' + size.toLocaleString() +
-        ' context tokens (' + ((tokens / size) * 100).toFixed(1) + '%)';
-    } else {
-      label = formatTokenCount(tokens) + ' tok';
-      title = tokens.toLocaleString() + ' context tokens (window size unknown)';
+  const output = $('#runContext');
+  if (output) {
+    const used = context.context_tokens;
+    const window = context.context_window;
+    const hasUsed = used != null && Number.isFinite(Number(used));
+    const hasWindow = window != null && Number.isFinite(Number(window)) && Number(window) > 0;
+    let label = '—';
+    let title = '';
+    if (hasUsed) {
+      const tokens = Math.max(0, Math.round(Number(used)));
+      if (hasWindow) {
+        const size = Math.round(Number(window));
+        const percent = Math.min(100, Math.round((tokens / size) * 100));
+        label = formatTokenCount(tokens) + ' / ' + formatTokenCount(size) + ' · ' + percent + '%';
+        title = tokens.toLocaleString() + ' of ' + size.toLocaleString() +
+          ' context tokens (' + ((tokens / size) * 100).toFixed(1) + '%)';
+      } else {
+        label = formatTokenCount(tokens) + ' tok';
+        title = tokens.toLocaleString() + ' context tokens (window size unknown)';
+      }
     }
+    output.textContent = label;
+    output.title = title;
   }
-  output.textContent = label;
-  output.title = title;
 
   const kvStat = $('#runKvStat');
-  if (!kvStat) return;
-  const kv = context.kv_cache_pct;
-  const hasKv = kv != null && Number.isFinite(Number(kv));
-  kvStat.hidden = !hasKv;
-  if (hasKv) {
-    const value = Math.max(0, Math.min(100, Number(kv)));
-    $('#runKv').textContent = Math.round(value) + '%';
-    kvStat.title = 'llama.cpp KV cache ' + value.toFixed(1) + '% full';
+  if (kvStat) {
+    const kv = context.kv_cache_pct;
+    const hasKv = kv != null && Number.isFinite(Number(kv));
+    kvStat.hidden = !hasKv;
+    if (hasKv) {
+      const value = Math.max(0, Math.min(100, Number(kv)));
+      const runKv = $('#runKv');
+      if (runKv) runKv.textContent = Math.round(value) + '%';
+      kvStat.title = 'llama.cpp KV cache ' + value.toFixed(1) + '% full';
+    }
   }
-  
+
   // Render the new runner status bar
   renderRunnerStatusBar();
 }
@@ -1554,64 +1557,75 @@ function renderCommandReviewPanel(data) {
 function renderRunnerStatusBar() {
   const statusBar = $('#runnerStatusBar');
   if (!statusBar) return;
-  
-  // Show the status bar when there's context data or run is active
-  const context = S.runner.context || {};
-  const hasContext = context.context_tokens != null || context.kv_cache_pct != null;
-  const isActive = S.runner.state === 'running' || S.runner.state === 'idle';
-  
-  if (isActive && (hasContext || S.runner.engine || S.runner.elapsed || S.runner.current)) {
-    statusBar.hidden = false;
-    statusBar.classList.add('is-active');
-    
-    // Update context info
-    const contextUsed = context.context_tokens;
-    const contextWindow = context.context_window;
-    let contextLabel = '—';
-    if (contextUsed != null) {
-      const tokens = Math.max(0, Math.round(Number(contextUsed)));
-      if (contextWindow != null && Number(contextWindow) > 0) {
-        const size = Math.round(Number(contextWindow));
-        const percent = Math.min(100, Math.round((tokens / size) * 100));
-        contextLabel = formatTokenCount(tokens) + ' / ' + formatTokenCount(size);
-      } else {
-        contextLabel = formatTokenCount(tokens) + ' tok';
-      }
-    }
-    $('#statusContext').textContent = contextLabel;
-    
-    // Update KV cache info
-    const kv = context.kv_cache_pct;
-    if (kv != null && Number.isFinite(Number(kv))) {
-      const value = Math.max(0, Math.min(100, Number(kv)));
-      $('#statusKv').textContent = Math.round(value) + '%';
-    } else {
-      $('#statusKv').textContent = '—';
-    }
-    
-    // Update engine info
-    if (S.runner.engine) {
-      $('#statusEngine').textContent = S.runner.engine;
-    } else {
-      $('#statusEngine').textContent = '—';
-    }
-    
-    // Update elapsed time
-    if (S.runner.elapsed != null) {
-      $('#statusElapsed').textContent = formatDuration(S.runner.elapsed);
-    } else {
-      $('#statusElapsed').textContent = '00:00';
-    }
-    
-    // Update current step
-    if (S.runner.current) {
-      $('#statusStep').textContent = S.runner.current;
-    } else {
-      $('#statusStep').textContent = '—';
-    }
-  } else {
+
+  const run = S.runner.run;
+  const state = S.runner.state;
+  const running = state === 'running' || state === 'stopping';
+
+  // The status bar is the live "context usage and other info" strip for an
+  // active run. It should appear for every running/stopping run, even before
+  // the first context sample arrives, instead of depending on context data.
+  if (!running || !run) {
     statusBar.hidden = true;
     statusBar.classList.remove('is-active');
+    return;
+  }
+
+  statusBar.hidden = false;
+  statusBar.classList.add('is-active');
+
+  const context = S.runner.context || {};
+
+  // Update context info
+  const contextUsed = context.context_tokens;
+  const contextWindow = context.context_window;
+  let contextLabel = '—';
+  if (contextUsed != null) {
+    const tokens = Math.max(0, Math.round(Number(contextUsed)));
+    if (contextWindow != null && Number(contextWindow) > 0) {
+      const size = Math.round(Number(contextWindow));
+      contextLabel = formatTokenCount(tokens) + ' / ' + formatTokenCount(size);
+    } else {
+      contextLabel = formatTokenCount(tokens) + ' tok';
+    }
+  }
+  const statusContext = $('#statusContext');
+  if (statusContext) statusContext.textContent = contextLabel;
+
+  // Update KV cache info
+  const kv = context.kv_cache_pct;
+  const statusKv = $('#statusKv');
+  if (statusKv) {
+    if (kv != null && Number.isFinite(Number(kv))) {
+      const value = Math.max(0, Math.min(100, Number(kv)));
+      statusKv.textContent = Math.round(value) + '%';
+    } else {
+      statusKv.textContent = '—';
+    }
+  }
+
+  // Update engine info
+  const statusEngine = $('#statusEngine');
+  if (statusEngine) statusEngine.textContent = runEngineLabel(run);
+
+  // Update elapsed time
+  const elapsed = durationOf(run);
+  const statusElapsed = $('#statusElapsed');
+  if (statusElapsed) {
+    statusElapsed.textContent = elapsed != null ? formatDuration(elapsed) : '00:00';
+  }
+
+  // Update current step
+  const item = currentItem(run);
+  const statusStep = $('#statusStep');
+  if (statusStep) {
+    if (item) {
+      statusStep.textContent = item.filename || '—';
+    } else if (state === 'stopping') {
+      statusStep.textContent = 'Stopping…';
+    } else {
+      statusStep.textContent = 'Starting…';
+    }
   }
 }
 
@@ -1941,16 +1955,19 @@ async function stopTask(taskId) {
 function updateElapsed() {
   const run = S.runner.run;
   const elapsed = durationOf(run);
-  if (elapsed == null) {
-    $('#runElapsed').textContent = '00:00';
-    return;
+  let text = '00:00';
+  if (elapsed != null) {
+    const total = Math.floor(elapsed / 1000);
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const seconds = total % 60;
+    text = (hours ? String(hours).padStart(2, '0') + ':' : '') +
+      String(minutes).padStart(2, '0') + ':' + String(seconds).padStart(2, '0');
   }
-  const total = Math.floor(elapsed / 1000);
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const seconds = total % 60;
-  $('#runElapsed').textContent = (hours ? String(hours).padStart(2, '0') + ':' : '') +
-    String(minutes).padStart(2, '0') + ':' + String(seconds).padStart(2, '0');
+  const runElapsed = $('#runElapsed');
+  if (runElapsed) runElapsed.textContent = text;
+  const statusElapsed = $('#statusElapsed');
+  if (statusElapsed) statusElapsed.textContent = text;
 }
 
 /* -- terminal ------------------------------------------------------------ */
