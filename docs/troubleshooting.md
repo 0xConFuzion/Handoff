@@ -197,9 +197,9 @@ opencode models
   usually faster and uses much less power; ROCm is the better pick for Instinct
   cards. If a ROCm build behaves oddly on RDNA4 (`gfx120x`), try Vulkan or set
   `ROCBLAS_USE_HIPBLASLT=0` in the environment before starting the app.
-- Flash attention, quantized KV cache, and prefix reuse are not added by the
-  app. For faster local runs, add extra args such as
-  `-fa on -ctk q8_0 -ctv q8_0 --cache-reuse 256`.
+- If a run complains about an unsupported flag, the local build predates it:
+  either clear that setting or upgrade llama.cpp (extra args fail fast with
+  the flag names; first-class settings are skipped with a run-log warning).
 
 ## The local model reloads between plan and code
 

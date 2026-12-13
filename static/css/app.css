@@ -196,6 +196,77 @@ code {
   border: 0;
 }
 
+/* One-letter hint buttons: CSS tooltip on hover/focus, full hint text in
+   an sr-only span wired through aria-describedby for screen readers. */
+.info-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-left: 6px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-style: italic;
+  font-weight: 700;
+  line-height: 1;
+  cursor: help;
+  vertical-align: middle;
+  position: relative;
+}
+.info-dot:hover,
+.info-dot:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+  outline: none;
+}
+.info-dot:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.info-dot::after {
+  content: attr(data-hint);
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 240px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--surface);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+  z-index: 60;
+}
+.info-dot:hover::after,
+.info-dot:focus-visible::after {
+  opacity: 1;
+}
+@media (max-width: 760px) {
+  .info-dot::after {
+    position: fixed;
+    bottom: auto;
+    top: 12px;
+    left: 12px;
+    right: 12px;
+    transform: none;
+    max-width: none;
+  }
+}
+
 .muted {
   color: var(--text-secondary);
 }

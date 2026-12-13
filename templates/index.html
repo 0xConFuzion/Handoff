@@ -782,11 +782,10 @@
                 <input name="models_dir" spellcheck="false" placeholder="/path/to/models">
               </label>
 
-              <div class="field-grid three">
-                <label class="field"><span>Port</span><input name="llama_port" type="number" min="1" max="65535"></label>
-                <label class="field"><span>Context</span><input name="llama_ctx" type="number" min="0" step="512"></label>
-                <label class="field"><span>GPU layers</span><input name="llama_gpu_layers" placeholder="auto"></label>
-              </div>
+              <label class="field">
+                <span>Port</span>
+                <input name="llama_port" type="number" min="1" max="65535">
+              </label>
 
               <details class="advanced">
                 <summary>Advanced model options</summary>
@@ -803,6 +802,104 @@
                 <div class="field-grid two">
                   <label class="field"><span>Temperature</span><input name="local_temperature" type="number" min="0" max="2" step="0.1"></label>
                   <label class="field"><span>Max tokens</span><input name="local_max_tokens" type="number" min="-1" step="1"></label>
+                </div>
+
+                <div class="field-grid two">
+                  <label class="field"><span>Seed <em>-1 random</em></span><input name="local_seed" type="number" min="-1" max="2147483647" step="1"></label>
+                  <label class="field"><span>Top K <em>0 off</em></span><input name="local_top_k" type="number" min="0" max="1000" step="1"></label>
+                </div>
+
+                <div class="field-grid two">
+                  <label class="field"><span>Top P</span><input name="local_top_p" type="number" min="0" max="1" step="0.01"></label>
+                  <label class="field"><span>Repeat penalty</span><input name="local_repeat_penalty" type="number" min="0" max="2" step="0.01"></label>
+                </div>
+              </details>
+
+              <details class="advanced">
+                <summary>Server tuning</summary>
+                <div class="field-grid three">
+                  <label class="field"><span>Context</span><input name="llama_ctx" type="number" min="0" step="512"></label>
+                  <label class="field"><span>GPU layers</span><input name="llama_gpu_layers" placeholder="auto"></label>
+                  <label class="field"><span>Parallel slots <em>0 default</em></span><input name="llama_parallel" type="number" min="0" max="256" step="1"></label>
+                </div>
+
+                <div class="field-grid two">
+                  <label class="field"><span>Flash attention</span>
+                    <select name="llama_flash_attn">
+                      <option value="auto">auto</option>
+                      <option value="on">on</option>
+                      <option value="off">off</option>
+                    </select>
+                  </label>
+                  <label class="field"><span>Jinja templates</span>
+                    <select name="llama_jinja">
+                      <option value="auto">auto</option>
+                      <option value="on">on</option>
+                      <option value="off">off</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div class="field-grid three">
+                  <label class="field"><span>Batch size <em>0 default</em></span><input name="llama_batch_size" type="number" min="0" max="65536" step="1"></label>
+                  <label class="field"><span>Micro-batch <em>0 default</em></span><input name="llama_ubatch_size" type="number" min="0" max="65536" step="1"></label>
+                  <label class="field"><span>Prefix cache <em>0 off</em></span><input name="llama_cache_reuse" type="number" min="0" max="65536" step="1"></label>
+                </div>
+
+                <div class="field-grid two">
+                  <label class="field"><span>KV cache K</span>
+                    <select name="llama_kv_type_k">
+                      <option value="default">server default</option>
+                      <option value="f16">f16</option>
+                      <option value="q8_0">q8_0</option>
+                      <option value="q4_0">q4_0</option>
+                      <option value="q4_1">q4_1</option>
+                      <option value="iq4_nl">iq4_nl</option>
+                      <option value="q5_0">q5_0</option>
+                      <option value="q5_1">q5_1</option>
+                    </select>
+                  </label>
+                  <label class="field"><span>KV cache V</span>
+                    <select name="llama_kv_type_v">
+                      <option value="default">server default</option>
+                      <option value="f16">f16</option>
+                      <option value="q8_0">q8_0</option>
+                      <option value="q4_0">q4_0</option>
+                      <option value="q4_1">q4_1</option>
+                      <option value="iq4_nl">iq4_nl</option>
+                      <option value="q5_0">q5_0</option>
+                      <option value="q5_1">q5_1</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div class="switch-row">
+                  <div>
+                    <strong>Memory-map model file</strong>
+                    <p class="muted">Off loads the whole model into RAM instead of mapping it.</p>
+                  </div>
+                  <label class="switch"><input type="checkbox" name="llama_mmap" aria-label="Memory-map the model file"><span></span></label>
+                </div>
+                <div class="switch-row">
+                  <div>
+                    <strong>Lock model in RAM</strong>
+                    <p class="muted">Prevents swapping; needs enough memory for the full model.</p>
+                  </div>
+                  <label class="switch"><input type="checkbox" name="llama_mlock" aria-label="Lock the model in RAM"><span></span></label>
+                </div>
+
+                <div class="field-grid three">
+                  <label class="field"><span>Split mode</span>
+                    <select name="llama_split_mode">
+                      <option value="default">server default</option>
+                      <option value="none">none</option>
+                      <option value="layer">layer</option>
+                      <option value="row">row</option>
+                      <option value="tensor">tensor</option>
+                    </select>
+                  </label>
+                  <label class="field"><span>Tensor split</span><input name="llama_tensor_split" placeholder="3,1" spellcheck="false"></label>
+                  <label class="field"><span>Main GPU <em>0 default</em></span><input name="llama_main_gpu" type="number" min="0" max="16" step="1"></label>
                 </div>
               </details>
 

@@ -74,10 +74,18 @@ class LlamaChatClient:
         *,
         temperature: float = 0.3,
         max_tokens: int = 4096,
+        seed: int = -1,
+        top_k: int = 0,
+        top_p: float = 1.0,
+        repeat_penalty: float = 1.0,
     ) -> None:
         self.server = server
         self.temperature = temperature
         self.max_tokens = max_tokens
+        self.seed = seed
+        self.top_k = top_k
+        self.top_p = top_p
+        self.repeat_penalty = repeat_penalty
 
     def stream(
         self,
@@ -94,6 +102,10 @@ class LlamaChatClient:
             messages=messages,
             temperature=self.temperature,
             max_tokens=self.max_tokens,
+            seed=self.seed,
+            top_k=self.top_k,
+            top_p=self.top_p,
+            repeat_penalty=self.repeat_penalty,
             tools=tools,
             tool_choice=tool_choice,
             stop_event=stop_event,

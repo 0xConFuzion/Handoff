@@ -126,11 +126,12 @@ Basic fields:
   the planning pass and swapped back out for coding)
 - Models folder
 - Port
-- Context
-- GPU layers
 
 **Advanced model options** contains threads, extra args, the system prompt,
-temperature, and max tokens.
+temperature, max tokens, and sampling (seed, top-k, top-p, repeat penalty).
+**Server tuning** contains the launch flags: flash attention, KV cache types,
+batch/micro-batch, parallel slots, Jinja, mmap/mlock, split placement, and
+prefix cache.
 
 Changing the binary, model, port, or context stops a running server so the next
 run starts with the new configuration.

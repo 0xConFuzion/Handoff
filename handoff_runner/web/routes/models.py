@@ -95,6 +95,19 @@ def llama_config() -> dict[str, Any]:
         "gpu_layers": settings["llama_gpu_layers"],
         "threads": settings["llama_threads"],
         "extra_args": settings["llama_extra_args"],
+        "flash_attn": settings["llama_flash_attn"],
+        "kv_type_k": settings["llama_kv_type_k"],
+        "kv_type_v": settings["llama_kv_type_v"],
+        "batch_size": settings["llama_batch_size"],
+        "ubatch_size": settings["llama_ubatch_size"],
+        "parallel": settings["llama_parallel"],
+        "jinja": settings["llama_jinja"],
+        "mmap": settings["llama_mmap"],
+        "mlock": settings["llama_mlock"],
+        "split_mode": settings["llama_split_mode"],
+        "tensor_split": settings["llama_tensor_split"],
+        "main_gpu": settings["llama_main_gpu"],
+        "cache_reuse": settings["llama_cache_reuse"],
     }
 
 

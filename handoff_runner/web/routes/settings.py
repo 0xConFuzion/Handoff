@@ -129,6 +129,56 @@ def api_settings_save():
             "live_output_detail must be one of: quiet, normal, verbose."
         )
 
+    if "llama_flash_attn" in updated and updated["llama_flash_attn"] not in {
+        "auto",
+        "on",
+        "off",
+    }:
+        return helpers.error("llama_flash_attn must be one of: auto, on, off.")
+    if "llama_jinja" in updated and updated["llama_jinja"] not in {
+        "auto",
+        "on",
+        "off",
+    }:
+        return helpers.error("llama_jinja must be one of: auto, on, off.")
+    for _kv_key in ("llama_kv_type_k", "llama_kv_type_v"):
+        if _kv_key in updated and updated[_kv_key] not in {
+            "default",
+            "f16",
+            "q8_0",
+            "q4_0",
+            "q4_1",
+            "iq4_nl",
+            "q5_0",
+            "q5_1",
+        }:
+            return helpers.error(f"{_kv_key} is not a supported KV cache type.")
+    if "llama_split_mode" in updated and updated["llama_split_mode"] not in {
+        "default",
+        "none",
+        "layer",
+        "row",
+        "tensor",
+    }:
+        return helpers.error(
+            "llama_split_mode must be one of: default, none, layer, row, tensor."
+        )
+    if "llama_tensor_split" in updated and updated["llama_tensor_split"]:
+        try:
+            parts = [
+                part.strip()
+                for part in str(updated["llama_tensor_split"]).split(",")
+            ]
+            if not parts or any(not part for part in parts):
+                raise ValueError("empty entry")
+            for part in parts:
+                if float(part) < 0:
+                    raise ValueError("negative share")
+        except (TypeError, ValueError):
+            return helpers.error(
+                "llama_tensor_split must be a comma-separated list of non-negative numbers, e.g. 3,1."
+            )
+
     if "handoff_dir" in updated:
         try:
             updated["handoff_dir"] = str(helpers.resolve_dir(updated["handoff_dir"]))
@@ -228,10 +278,22 @@ def api_settings_save():
 
     llama_changed = any(
         key in updated
-        for key in ("llama_binary", "model_path", "llama_port", "llama_ctx")
+        for key in (
+            "llama_binary", "model_path", "llama_port", "llama_ctx",
+            "llama_flash_attn", "llama_kv_type_k", "llama_kv_type_v",
+            "llama_batch_size", "llama_ubatch_size", "llama_parallel",
+            "llama_jinja", "llama_mmap", "llama_mlock", "llama_split_mode",
+            "llama_tensor_split", "llama_main_gpu", "llama_cache_reuse",
+        )
     ) and any(
         updated.get(key, current.get(key)) != current.get(key)
-        for key in ("llama_binary", "model_path", "llama_port", "llama_ctx")
+        for key in (
+            "llama_binary", "model_path", "llama_port", "llama_ctx",
+            "llama_flash_attn", "llama_kv_type_k", "llama_kv_type_v",
+            "llama_batch_size", "llama_ubatch_size", "llama_parallel",
+            "llama_jinja", "llama_mmap", "llama_mlock", "llama_split_mode",
+            "llama_tensor_split", "llama_main_gpu", "llama_cache_reuse",
+        )
     )
     if llama_changed:
         deps.manager.llama.stop()

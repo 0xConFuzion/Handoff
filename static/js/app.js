@@ -3365,6 +3365,75 @@ function confirmDeleteRun(run) {
 }
 
 /* -- settings ------------------------------------------------------------ */
+function renderSettingHints() {
+  const form = $('#settingsForm');
+  const schema = S.settingsSchema || [];
+  if (!form || !schema.length) return;
+  const byKey = {};
+  schema.forEach((field) => { byKey[field.key] = field; });
+  const attach = (anchor, key, label, hint) => {
+    if (!anchor || !hint) return;
+    if (document.getElementById('hint-' + key)) return;
+    const dot = document.createElement('button');
+    dot.type = 'button';
+    dot.className = 'info-dot';
+    dot.textContent = 'i';
+    dot.dataset.hint = hint;
+    dot.setAttribute('aria-label', 'About ' + (label || key));
+    dot.setAttribute('aria-describedby', 'hint-' + key);
+    const tip = document.createElement('span');
+    tip.className = 'sr-only';
+    tip.id = 'hint-' + key;
+    tip.textContent = hint;
+    if (anchor.tagName === 'STRONG' && anchor.closest('.switch-row')) {
+      // Headings are block-level: nest the dot so it sits on the same line.
+      anchor.appendChild(dot);
+      dot.insertAdjacentElement('afterend', tip);
+      return;
+    }
+    anchor.insertAdjacentElement('afterend', dot);
+    dot.insertAdjacentElement('afterend', tip);
+  };
+  $$('[name]', form).forEach((element) => {
+    if (!element.name || element.type === 'hidden') return;
+    const field = byKey[element.name];
+    if (!field) return;
+    // Toggle switches live inside label.switch next to the toggle itself;
+    // hang the dot off the row heading instead so it never collides.
+    const row = element.closest('.switch-row');
+    const head = row && element.type === 'checkbox'
+      ? row.querySelector('strong')
+      : null;
+    attach(head || element, element.name, field.label, field.hint);
+  });
+  // Widgets without a named input get one-off hints anchored by id.
+  // NOTE: anchors must not be direct children of a grid/flex layout: the
+  // dot is inserted right after the anchor and would become a layout item.
+  // (engineDescription lives inside .engine-panels, so it is safe.)
+  Object.entries(EXTRA_HINTS).forEach(([id, hint]) => {
+    attach(document.getElementById(id), id, hint.label, hint.text);
+  });
+}
+
+// Anchors without a settings-form field name: installer variant, local
+// model status card, and the model download card.
+const EXTRA_HINTS = {
+  engineDescription: {
+    label: 'execution engine',
+    text: 'Preview streams the file, OpenCode and Custom CLI use your tools, Local runs a GGUF on this machine, Local API uses your existing server.',
+  },  llamaVariant: {
+    label: 'llama.cpp variant',
+    text: 'Acceleration build to install: CPU works everywhere, Vulkan/CUDA/ROCm/Metal use the GPU.',
+  },
+  llamaSettingsTitle: {
+    label: 'local model status',
+    text: 'Start keeps the model loaded between runs; Stop unloads it.',
+  },
+  modelDownloadTitle: {
+    label: 'model download',
+    text: 'Downloads land under the configured models folder with progress, resume, and checksum verification.',
+  },
+};
 function populateSettings(force = false) {
   if (S.settingsPopulated && !force) {
     updateEnginePanels();
@@ -3408,9 +3477,11 @@ function populateSettings(force = false) {
   
   // Initialize retention policy visibility
   initRetentionPolicyVisibility();
-  
+
   // Initialize retention policy visibility
   initRetentionPolicyVisibility();
+
+  renderSettingHints();
 }
 
 async function loadModelProfiles() {
