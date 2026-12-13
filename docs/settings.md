@@ -126,8 +126,6 @@ Basic fields:
   the planning pass and swapped back out for coding)
 - Models folder
 - Port
-- Context
-- GPU layers
 
 **Advanced model options** contains threads, extra args, the system prompt,
 temperature, max tokens, and sampling (seed, top-k, top-p, repeat penalty).

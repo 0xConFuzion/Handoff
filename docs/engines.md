@@ -234,8 +234,6 @@ The server is managed by the app:
 | Seed | `-1` for a random seed per request |
 | Top K / Top P | `0` / `1.0` disables that sampler |
 | Repeat penalty | `1.0` disables it |
-| Context | Context window in tokens |
-| GPU layers | `auto` or a number |
 
 Advanced fields are folded under **Advanced model options** in Settings.
 
@@ -249,6 +247,8 @@ fast instead, naming the unsupported flags.
 
 | Field | Flag | Notes |
 | --- | --- | --- |
+| Context | `-c` | Context window in tokens |
+| GPU layers | `-ngl` | `auto` or a number |
 | Flash attention | `-fa on\|off` | `auto` omits the flag; old bare-boolean builds get `--flash-attn` |
 | KV cache K / V | `-ctk` / `-ctv` | Set one or both; quantized cache trades quality for memory |
 | Batch / Micro-batch | `-b` / `-ub` | `0` uses the server default |

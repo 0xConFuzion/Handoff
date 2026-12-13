@@ -782,11 +782,10 @@
                 <input name="models_dir" spellcheck="false" placeholder="/path/to/models">
               </label>
 
-              <div class="field-grid three">
-                <label class="field"><span>Port</span><input name="llama_port" type="number" min="1" max="65535"></label>
-                <label class="field"><span>Context</span><input name="llama_ctx" type="number" min="0" step="512"></label>
-                <label class="field"><span>GPU layers</span><input name="llama_gpu_layers" placeholder="auto"></label>
-              </div>
+              <label class="field">
+                <span>Port</span>
+                <input name="llama_port" type="number" min="1" max="65535">
+              </label>
 
               <details class="advanced">
                 <summary>Advanced model options</summary>
@@ -818,6 +817,12 @@
 
               <details class="advanced">
                 <summary>Server tuning</summary>
+                <div class="field-grid three">
+                  <label class="field"><span>Context</span><input name="llama_ctx" type="number" min="0" step="512"></label>
+                  <label class="field"><span>GPU layers</span><input name="llama_gpu_layers" placeholder="auto"></label>
+                  <label class="field"><span>Parallel slots <em>0 default</em></span><input name="llama_parallel" type="number" min="0" max="256" step="1"></label>
+                </div>
+
                 <div class="field-grid two">
                   <label class="field"><span>Flash attention</span>
                     <select name="llama_flash_attn">
@@ -838,10 +843,10 @@
                 <div class="field-grid three">
                   <label class="field"><span>Batch size <em>0 default</em></span><input name="llama_batch_size" type="number" min="0" max="65536" step="1"></label>
                   <label class="field"><span>Micro-batch <em>0 default</em></span><input name="llama_ubatch_size" type="number" min="0" max="65536" step="1"></label>
-                  <label class="field"><span>Parallel slots <em>0 default</em></span><input name="llama_parallel" type="number" min="0" max="256" step="1"></label>
+                  <label class="field"><span>Prefix cache <em>0 off</em></span><input name="llama_cache_reuse" type="number" min="0" max="65536" step="1"></label>
                 </div>
 
-                <div class="field-grid three">
+                <div class="field-grid two">
                   <label class="field"><span>KV cache K</span>
                     <select name="llama_kv_type_k">
                       <option value="default">server default</option>
@@ -866,7 +871,6 @@
                       <option value="q5_1">q5_1</option>
                     </select>
                   </label>
-                  <label class="field"><span>Prefix cache <em>0 off</em></span><input name="llama_cache_reuse" type="number" min="0" max="65536" step="1"></label>
                 </div>
 
                 <div class="switch-row">
