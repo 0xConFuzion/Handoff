@@ -300,7 +300,8 @@ def api_settings_save():
         deps.manager.llama.stop()
 
     deps.store.set_settings(updated)
-    if updated.get("tool_approval_mode") == "command_review":
+    effective_mode = updated.get("tool_approval_mode", helpers.raw_settings().get("tool_approval_mode"))
+    if effective_mode == "command_review":
         deps.store.set_settings(
             {
                 "plugin.command-review.enabled": "1",
