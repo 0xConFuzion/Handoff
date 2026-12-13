@@ -503,26 +503,28 @@ class Store:
             assignments.append("steps_mode = ?")
             params.append(steps_mode)
         params.append(filename)
-        conn = self.connect()
-        try:
-            conn.execute(
-                f"UPDATE queue SET {', '.join(assignments)} WHERE filename = ?",
-                params,
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        with self._queue_lock:
+            conn = self.connect()
+            try:
+                conn.execute(
+                    f"UPDATE queue SET {', '.join(assignments)} WHERE filename = ?",
+                    params,
+                )
+                conn.commit()
+            finally:
+                conn.close()
 
     def set_queue_model(self, filename: str, model: str, engine: str = "") -> None:
-        conn = self.connect()
-        try:
-            conn.execute(
-                "UPDATE queue SET model = ?, model_engine = ? WHERE filename = ?",
-                (model, engine, filename),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        with self._queue_lock:
+            conn = self.connect()
+            try:
+                conn.execute(
+                    "UPDATE queue SET model = ?, model_engine = ? WHERE filename = ?",
+                    (model, engine, filename),
+                )
+                conn.commit()
+            finally:
+                conn.close()
 
     def set_queue_github_readonly(self, filename: str, enabled: bool) -> None:
         conn = self.connect()
@@ -543,21 +545,35 @@ class Store:
             raise ValueError(f"Invalid step key: {step_key!r}")
         conn = self.connect()
         try:
-            row = conn.execute(
-                "SELECT step_models FROM queue WHERE filename = ?", (filename,)
-            ).fetchone()
-            models = self._decode_step_models(row["step_models"] if row else None)
-            if model:
-                models[step_key] = {"model": model, "engine": engine}
-            else:
-                models.pop(step_key, None)
-            conn.execute(
-                "UPDATE queue SET step_models = ? WHERE filename = ?",
-                (json.dumps(models, sort_keys=True), filename),
-            )
-            conn.commit()
+            with self._queue_lock:
+                row = conn.execute(
+                    "SELECT step_models FROM queue WHERE filename = ?", (filename,)
+                ).fetchone()
+                models = self._decode_step_models(row["step_models"] if row else None)
+                if model:
+                    models[step_key] = {"model": model, "engine": engine}
+                else:
+                    models.pop(step_key, None)
+                conn.execute(
+                    "UPDATE queue SET step_models = ? WHERE filename = ?",
+                    (json.dumps(models, sort_keys=True), filename),
+                )
+                conn.commit()
         finally:
             conn.close()
+
+    def set_queue_step_models(self, filename: str, step_models: dict) -> None:
+        """Replace the whole step_models map atomically (keys validated by caller)."""
+        with self._queue_lock:
+            conn = self.connect()
+            try:
+                conn.execute(
+                    "UPDATE queue SET step_models = ? WHERE filename = ?",
+                    (json.dumps(step_models, sort_keys=True), filename),
+                )
+                conn.commit()
+            finally:
+                conn.close()
 
     def set_order(self, filenames: Iterable[str]) -> None:
         with self._queue_lock:

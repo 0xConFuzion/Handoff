@@ -92,13 +92,17 @@ def api_queue_files_patch(filename):
         step_models = data.get("step_models", {})
         if not isinstance(step_models, dict):
             return helpers.error("Step models must be an object.")
-        
+
+        # Read the current map once, apply all updates, then write atomically so
+        # every override lands under the exact step key the client sent.
+        entry_refreshed = deps.store.get_queue_entry(filename)
+        merged = dict((entry_refreshed or {}).get("step_models") or {})
         for step_key, value in step_models.items():
             # Validate each step key
             validated_step_key, error = _validate_step_key(step_key)
             if error is not None:
                 return helpers.error(error)
-            
+
             # Validate step model value
             if isinstance(value, dict):
                 model = value.get("model", "")
@@ -108,22 +112,27 @@ def api_queue_files_patch(filename):
                 engine = ""
             else:
                 return helpers.error("Step model must be a string or object with 'model' and 'engine' keys.")
-            
+
             # Validate model name
             if not isinstance(model, str):
                 return helpers.error("Step model name must be text.")
             model = model.strip()
             if len(model) > MAX_MODEL_LENGTH:
                 return helpers.error(f"Model names are limited to {MAX_MODEL_LENGTH} characters.")
-            
-            # Validate engine 
+
+            # Validate engine
             if not isinstance(engine, str):
                 return helpers.error("Step engine must be text.")
             engine = engine.strip()
             if engine and (len(engine) > 64 or deps.registry.provider(engine) is None):
                 return helpers.error("Unknown step engine.")
-            
-            deps.store.set_queue_step_model(filename, validated_step_key, model, engine)
+
+            if model:
+                merged[validated_step_key] = {"model": model, "engine": engine}
+            else:
+                merged.pop(validated_step_key, None)
+
+        deps.store.set_queue_step_models(filename, merged)
 
     # Handle mode
     if "mode" in data:

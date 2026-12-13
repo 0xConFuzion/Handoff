@@ -115,9 +115,10 @@ def api_settings_save():
         "auto_safe",
         "always",
         "never",
+        "command_review",
     }:
         return helpers.error(
-            "tool_approval_mode must be one of: auto_safe, always, never."
+            "tool_approval_mode must be one of: auto_safe, always, never, command_review."
         )
 
     if "live_output_detail" in updated and updated["live_output_detail"] not in {
@@ -299,6 +300,15 @@ def api_settings_save():
         deps.manager.llama.stop()
 
     deps.store.set_settings(updated)
+    effective_mode = updated.get("tool_approval_mode", helpers.raw_settings().get("tool_approval_mode"))
+    if effective_mode == "command_review":
+        deps.store.set_settings(
+            {
+                "plugin.command-review.enabled": "1",
+                "plugin.command-review.review_mode": "auto",
+            }
+        )
+        deps.apply_service_state()
     if any(key.startswith("perf_") for key in updated):
         deps.apply_performance_state()
     if "handoff_dir" in updated or "workdir" in updated:
