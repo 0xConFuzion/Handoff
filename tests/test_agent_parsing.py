@@ -62,6 +62,58 @@ def test_qwen_xml_value_preserves_indentation() -> None:
     assert _args(calls[0])["content"] == "    indented\nline"
 
 
+def test_bare_qwen_xml_is_normalized() -> None:
+    text = (
+        "<function=read_file>\n"
+        "<parameter=path>src/app.py</parameter>\n"
+        "</function>"
+    )
+    calls = parse_tool_calls(text)
+    assert len(calls) == 1
+    assert calls[0].name == "read_file"
+    assert _args(calls[0]) == {"path": "src/app.py"}
+    assert has_tool_markup("<function=read_file></function>")
+
+
+def test_bare_qwen_xml_multiple_calls() -> None:
+    text = (
+        "<function=list_dir><parameter=path>.</parameter></function>\n"
+        "<function=read_file><parameter=path>README.md</parameter></function>"
+    )
+    calls = parse_tool_calls(text)
+    assert [call.name for call in calls] == ["list_dir", "read_file"]
+    assert _args(calls[1]) == {"path": "README.md"}
+
+
+def test_orphaned_tool_call_close_is_dropped() -> None:
+    text = (
+        "<function=read_file><parameter=path>x.py</parameter></function>\n"
+        "</tool_call>"
+    )
+    calls = parse_tool_calls(text)
+    assert [call.name for call in calls] == ["read_file"]
+    assert _args(calls[0]) == {"path": "x.py"}
+
+
+def test_zero_argument_function_block_parses() -> None:
+    text = "<function=list_dir>\n</function>"
+    calls = parse_tool_calls(text, validate=False)
+    assert len(calls) == 1
+    assert calls[0].name == "list_dir"
+    assert _args(calls[0]) == {}
+
+
+def test_bare_incomplete_function_is_reported() -> None:
+    text = "<function=read_file><parameter=path>x.py</parameter>"
+    with pytest.raises(ToolParseError):
+        parse_tool_calls(text)
+
+
+def test_bare_function_with_prose_is_not_executed() -> None:
+    text = "Here is an example:\n<function=list_dir></function>"
+    assert parse_tool_calls(text) == []
+
+
 def test_qwen_xml_malformed_missing_parameter_close() -> None:
     text = "<tool_call><function=read_file><parameter=path>x.py</function></tool_call>"
     with pytest.raises(ToolParseError):
