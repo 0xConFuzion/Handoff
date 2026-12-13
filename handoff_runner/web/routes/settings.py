@@ -278,10 +278,22 @@ def api_settings_save():
 
     llama_changed = any(
         key in updated
-        for key in ("llama_binary", "model_path", "llama_port", "llama_ctx")
+        for key in (
+            "llama_binary", "model_path", "llama_port", "llama_ctx",
+            "llama_flash_attn", "llama_kv_type_k", "llama_kv_type_v",
+            "llama_batch_size", "llama_ubatch_size", "llama_parallel",
+            "llama_jinja", "llama_mmap", "llama_mlock", "llama_split_mode",
+            "llama_tensor_split", "llama_main_gpu", "llama_cache_reuse",
+        )
     ) and any(
         updated.get(key, current.get(key)) != current.get(key)
-        for key in ("llama_binary", "model_path", "llama_port", "llama_ctx")
+        for key in (
+            "llama_binary", "model_path", "llama_port", "llama_ctx",
+            "llama_flash_attn", "llama_kv_type_k", "llama_kv_type_v",
+            "llama_batch_size", "llama_ubatch_size", "llama_parallel",
+            "llama_jinja", "llama_mmap", "llama_mlock", "llama_split_mode",
+            "llama_tensor_split", "llama_main_gpu", "llama_cache_reuse",
+        )
     )
     if llama_changed:
         deps.manager.llama.stop()
