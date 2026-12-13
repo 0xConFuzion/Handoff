@@ -136,8 +136,10 @@ def _validated_plan(plan: Any) -> list[dict[str, Any]]:
         except (TypeError, ValueError):
             size = 0
         sha = str(raw.get("sha256") or "").strip().lower() or None
-        if sha and not re.fullmatch(r"[0-9a-f]{64}", sha):
-            sha = None
+        if sha is not None and not re.fullmatch(r"[0-9a-f]{64}", sha):
+            # A present-but-malformed checksum must fail closed: silently
+            # dropping it would download without integrity verification.
+            raise ModelSourceError("The model source returned an invalid sha256 checksum.")
         entries.append(
             {
                 "url": url,
