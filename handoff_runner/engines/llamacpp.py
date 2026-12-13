@@ -181,10 +181,19 @@ def build_server_args(
                 "Set Jinja templates to off or auto, or upgrade llama.cpp."
             )
         args += ["--jinja"]
-    if not _is_enabled(config.get("mmap"), True) and want("--no-mmap", "--no-mmap"):
-        args += ["--no-mmap"]
-    if _is_enabled(config.get("mlock"), False) and want("--mlock", "--mlock"):
-        args += ["--mlock"]
+    mmap_on = _is_enabled(config.get("mmap"), True)
+    mlock_on = _is_enabled(config.get("mlock"), False)
+    if caps is not None and caps.supports("--load-mode"):
+        # Newer builds fold mmap/mlock into --load-mode.
+        if not mmap_on:
+            args += ["--load-mode", "none"]
+        elif mlock_on:
+            args += ["--load-mode", "mmap+mlock"]
+    else:
+        if not mmap_on and want("--no-mmap", "--no-mmap"):
+            args += ["--no-mmap"]
+        if mlock_on and want("--mlock", "--mlock"):
+            args += ["--mlock"]
     split_mode = str(config.get("split_mode") or "default").strip().lower()
     if split_mode and split_mode != "default" and want("--split-mode", "-sm", "--split-mode"):
         args += ["-sm", split_mode]
