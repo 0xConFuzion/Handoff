@@ -1,13 +1,22 @@
 """Tests for SSRF vulnerability fixes."""
 from __future__ import annotations
 
+import contextlib
 import ipaddress
+import json
 import socket
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
 import pytest
 
-from handoff_runner.engines.openai_api import LlamaError, normalize_base_url
+from handoff_runner.engines.openai_api import (
+    LlamaError,
+    chat_stream,
+    list_models,
+    normalize_base_url,
+)
 from handoff_runner.task_import import (
     TaskImportError,
     _parse_remote_url,
@@ -156,6 +165,88 @@ class TestRedirectValidation:
         """Redirect targets go through the same SSRF policy as the first URL."""
         with pytest.raises(TaskImportError, match="private or local address"):
             _parse_remote_url("http://127.0.0.1:8080/path", allow_private=False)
+
+class TestOpenAIRedirectRefused:
+    """Alert #1 follow-up: a vetted base URL must not bounce anywhere else.
+
+    Both list_models and chat_stream go through the shared opener, whose
+    redirect handler raises instead of following.
+    """
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _redirecting_server(target: str):
+        hits: list[str] = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                return
+
+            def _redirect(self):
+                self.send_response(302)
+                self.send_header("Location", target)
+                self.end_headers()
+
+            def do_GET(self):  # noqa: N802 - http.server API
+                hits.append(self.path)
+                self._redirect()
+
+            def do_POST(self):  # noqa: N802 - http.server API
+                length = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(length)
+                hits.append(self.path)
+                self._redirect()
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server, hits
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+    def test_list_models_refuses_redirect(self):
+        canary_hits: list[str] = []
+
+        class Canary(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                return
+
+            def do_GET(self):  # noqa: N802 - http.server API
+                canary_hits.append(self.path)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"data": []}')
+
+        canary = ThreadingHTTPServer(("127.0.0.1", 0), Canary)
+        thread = threading.Thread(target=canary.serve_forever, daemon=True)
+        thread.start()
+        try:
+            canary_url = f"http://127.0.0.1:{canary.server_address[1]}/steal"
+            with contextlib.ExitStack() as stack:
+                server, _ = stack.enter_context(self._redirecting_server(canary_url))
+                base = f"http://127.0.0.1:{server.server_address[1]}/v1"
+                with pytest.raises(LlamaError, match="redirect"):
+                    list_models(base, timeout=10)
+            assert canary_hits == [], "redirect target must never be requested"
+        finally:
+            canary.shutdown()
+            canary.server_close()
+            thread.join(timeout=5)
+
+    def test_chat_stream_refuses_redirect(self):
+        with contextlib.ExitStack() as stack:
+            server, hits = stack.enter_context(
+                self._redirecting_server("http://127.0.0.1:9/unreachable")
+            )
+            base = f"http://127.0.0.1:{server.server_address[1]}/v1"
+            with pytest.raises(LlamaError, match="redirect"):
+                chat_stream(base, "m", "hi", timeout=10)
+            assert hits == ["/v1/chat/completions"]
+
 
 class TestModelPathConfinement:
     """Tests for alert #22: the per-load model_path override stays inside models_dir."""
