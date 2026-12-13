@@ -5078,6 +5078,10 @@ code {
   flex: 1;
 }
 
+.plugin-probe.is-error {
+  color: var(--red);
+}
+
 @media (max-width: 760px) {
   .plugin-head {
     align-items: flex-start;

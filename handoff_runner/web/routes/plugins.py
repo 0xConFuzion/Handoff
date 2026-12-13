@@ -57,6 +57,36 @@ def api_plugin_enable(plugin_id: str):
     )
 
 
+def _plugin_config_updates(
+    plugin_id: str, descriptor: dict, body: dict
+) -> dict[str, str]:
+    """Coerce a config form payload into settings updates (shared save/test)."""
+    updates: dict[str, str] = {}
+    for field in descriptor.get("config_schema", []):
+        key = str(field.get("key") or "")
+        if not key or key not in body:
+            continue
+        value = body.get(key)
+        setting_key = deps.registry.setting_key(plugin_id, key)
+        if field.get("type") == "switch":
+            updates[setting_key] = "1" if bool(value) else "0"
+            continue
+        if is_secret_field(field):
+            if value is None or str(value) == "":
+                continue
+            updates[setting_key] = str(value).strip()
+            continue
+        if field.get("type") == "number":
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                raise ValueError(f"{field.get('label') or key} must be a number.")
+            updates[setting_key] = str(int(number)) if number.is_integer() else str(number)
+            continue
+        updates[setting_key] = str(value or "").strip()
+    return updates
+
+
 @bp.post("/api/plugins/<plugin_id>/config")
 def api_plugin_config(plugin_id: str):
     conflict = helpers.run_conflict()
@@ -76,30 +106,11 @@ def api_plugin_config(plugin_id: str):
         if not deps.registry.is_enabled(plugin_id, settings):
             return helpers.error("Plugin is disabled. Enable it first.", 400)
     body = request.get_json(silent=True) or {}
-    updates: dict[str, str] = {}
     current = helpers.raw_settings()
-    for field in descriptor.get("config_schema", []):
-        key = str(field.get("key") or "")
-        if not key or key not in body:
-            continue
-        value = body.get(key)
-        setting_key = deps.registry.setting_key(plugin_id, key)
-        if field.get("type") == "switch":
-            updates[setting_key] = "1" if bool(value) else "0"
-            continue
-        if is_secret_field(field):
-            if value is None or str(value) == "":
-                continue
-            updates[setting_key] = str(value).strip()
-            continue
-        if field.get("type") == "number":
-            try:
-                number = float(value)
-            except (TypeError, ValueError):
-                return helpers.error(f"{field.get('label') or key} must be a number.")
-            updates[setting_key] = str(int(number)) if number.is_integer() else str(number)
-            continue
-        updates[setting_key] = str(value or "").strip()
+    try:
+        updates = _plugin_config_updates(plugin_id, descriptor, body)
+    except ValueError as exc:
+        return helpers.error(str(exc))
     if descriptor.get("kind") == "service":
         service = deps.registry.service(plugin_id)
         if service is not None:
@@ -142,3 +153,58 @@ def api_plugin_action(plugin_id: str):
         logging.error("Traceback: %s", traceback.format_exc())
         return helpers.error("Plugin action failed.")
     return jsonify({"result": result})
+
+
+@bp.post("/api/plugins/<plugin_id>/test")
+def api_plugin_test(plugin_id: str):
+    """Probe an MCP tool source and report reachability plus tool count.
+
+    Uses the saved configuration and a fresh short-lived client, so a run's
+    cached client is untouched. The result is kept in memory and surfaced in
+    the plugin descriptors as ``last_probe``.
+    """
+    conflict = helpers.run_conflict()
+    if conflict:
+        return conflict
+    descriptor = next(
+        (item for item in deps.registry.descriptors if item["id"] == plugin_id), None
+    )
+    if descriptor is None:
+        return helpers.error("Plugin not found.", 404)
+    if descriptor.get("kind") != "tool_source":
+        return helpers.error("Only MCP tool sources can be tested.")
+    source = deps.registry.tool_source(plugin_id)
+    if source is None:
+        return helpers.error("Tool source is not loaded.")
+    body = request.get_json(silent=True) or {}
+    current = helpers.raw_settings()
+    try:
+        updates = _plugin_config_updates(plugin_id, descriptor, body)
+    except ValueError as exc:
+        return helpers.error(str(exc))
+    prospective = dict(current)
+    prospective.update(updates)
+    try:
+        config = deps.registry.config_for(plugin_id, prospective)
+        source.validate(config)
+    except ValueError as exc:
+        probe = {
+            "ok": False,
+            "transport": "none",
+            "tool_count": 0,
+            "tools": [],
+            "error": str(exc),
+            "code": "not-configured",
+            "hint": "Set a server Command (stdio) or an HTTP endpoint URL.",
+        }
+    else:
+        probe = source.probe(config, timeout=20.0)
+    from datetime import datetime
+
+    deps.registry.last_probes[plugin_id] = {
+        "at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        **probe,
+    }
+    return jsonify(
+        {"probe": deps.registry.last_probes[plugin_id], "plugins": helpers._plugin_descriptors()}
+    )

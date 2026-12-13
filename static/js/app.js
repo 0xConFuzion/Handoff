@@ -5238,6 +5238,18 @@ function toolSourceStatusLine(status) {
   return '<p class="hint plugin-status">' + esc(bits.join(' · ')) + '</p>';
 }
 
+function probeStatusLine(probe) {
+  if (!probe) return '';
+  if (probe.ok) {
+    const names = (probe.tools || []).slice(0, 5).join(', ');
+    return '<p class="hint plugin-status">Last test: reachable · ' + probe.tool_count +
+      ' tool' + (probe.tool_count === 1 ? '' : 's') +
+      (names ? ' (' + esc(names) + (probe.tool_count > 5 ? ', …' : '') + ')' : '') + '</p>';
+  }
+  return '<p class="plugin-error"><span data-icon="alert" aria-hidden="true"></span><span>Last test failed: ' +
+    esc(probe.error || 'unreachable') + '</span></p>';
+}
+
 function pluginFieldHtml(field, config) {
   const key = field.key;
   const value = config[key] == null ? '' : config[key];
@@ -5281,10 +5293,12 @@ function pluginConfigPanelHtml(descriptor) {
       (descriptor.config_actions || []).map((action) =>
         '<button class="btn btn-secondary btn-small" type="button" data-plugin-action="' + esc(action.id) + '">' + esc(action.label || action.id) + '</button>'
       ).join('') +
+      '<button class="btn btn-secondary btn-small" type="button" data-plugin-test>Test connection</button>' +
       '<span class="spacer"></span>' +
       '<button class="btn btn-secondary btn-small" type="button" data-plugin-collapse>Cancel</button>' +
       '<button class="btn btn-primary btn-small" type="button" data-plugin-save>Save plugin settings</button>' +
-    '</div>';
+    '</div>' +
+    '<p class="hint plugin-probe" hidden data-plugin-probe></p>';
 }
 
 function pluginRow(descriptor) {
@@ -5319,6 +5333,7 @@ function pluginRow(descriptor) {
       (isService && descriptor.enabled && descriptor.id === 'command-review' ? commandReviewStatusLine(descriptor.status) :
        isService && descriptor.enabled ? serviceStatusLine(descriptor.status) :
        isToolSource ? toolSourceStatusLine(descriptor.status) : '') +
+      (isToolSource ? probeStatusLine(descriptor.last_probe) : '') +
       (descriptor.id === 'opencode' ? '<button class="link-btn" type="button" data-plugin-settings="1">Configure in Settings</button>' : '') +
     '</div>' +
     '<div class="plugin-actions">' +
@@ -5370,6 +5385,23 @@ function collapsePluginConfig(pluginId) {
   }
 }
 
+function showProbeResult(probe) {
+  if (!probe) return;
+  const open = document.querySelector('[data-plugin-config-panel]:not([hidden])');
+  const line = open ? open.querySelector('[data-plugin-probe]') : null;
+  if (!line) return;
+  if (probe.ok) {
+    line.classList.remove('is-error');
+    line.textContent = 'Reachable · ' + probe.tool_count + ' tool' +
+      (probe.tool_count === 1 ? '' : 's') +
+      ((probe.tools || []).length ? ': ' + probe.tools.slice(0, 8).join(', ') : '') + '.';
+  } else {
+    line.classList.add('is-error');
+    line.textContent = (probe.error || 'Unreachable.') + (probe.hint ? ' ' + probe.hint : '');
+  }
+  line.hidden = false;
+}
+
 function wirePluginConfigPanel(panel, pluginId) {
   panel.querySelectorAll('[data-plugin-action]').forEach((button) => {
     button.addEventListener('click', async () => {
@@ -5396,6 +5428,28 @@ function wirePluginConfigPanel(panel, pluginId) {
   });
   const collapse = panel.querySelector('[data-plugin-collapse]');
   if (collapse) collapse.addEventListener('click', () => collapsePluginConfig(pluginId));
+  const test = panel.querySelector('[data-plugin-test]');
+  if (test) test.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    const result = panel.querySelector('[data-plugin-probe]');
+    const payload = {};
+    panel.querySelectorAll('[data-plugin-field]').forEach((input) => {
+      payload[input.dataset.pluginField] = input.type === 'checkbox' ? input.checked : input.value;
+    });
+    setPending(button, true, 'Testing…');
+    try {
+      const data = await api('/api/plugins/' + encodeURIComponent(pluginId) + '/test', { method: 'POST', body: payload });
+      S.plugins = data.plugins || S.plugins;
+      renderPlugins();
+      expandPluginConfig(pluginId, { focus: false });
+      showProbeResult(data.probe);
+      toast(data.probe && data.probe.ok ? 'Server reachable.' : 'Server unreachable.', data.probe && data.probe.ok ? 'success' : 'error');
+    } catch (error) {
+      toast(error.message, 'error');
+    } finally {
+      setPending(button, false);
+    }
+  });
   const save = panel.querySelector('[data-plugin-save]');
   if (save) save.addEventListener('click', async (event) => {
     const button = event.currentTarget;

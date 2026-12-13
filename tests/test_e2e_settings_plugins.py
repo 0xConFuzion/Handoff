@@ -311,6 +311,29 @@ def test_tool_source_plugin_row_and_config(e2e_page):
     assert app.store.get_settings()["plugin.mcp-context7.enabled"] == "1"
 
 
+def test_tool_source_test_button_reports_unreachable(e2e_page):
+    """The inline Test button surfaces probe failures on the panel and card."""
+    page, _app = e2e_page.page, e2e_page.app
+
+    page.goto(e2e_page.base)
+    page.click("#tabSettings")
+    page.wait_for_selector('#pluginToolSources [data-plugin-toggle="mcp-context7"]')
+
+    row = page.locator("#pluginToolSources .plugin-row", has_text="Context7")
+    row.locator('[data-plugin-expand="mcp-context7"]').click()
+    panel = row.locator('[data-plugin-config-panel="mcp-context7"]')
+    panel.wait_for(state="visible")
+
+    page.fill('[data-plugin-field="url"]', "http://127.0.0.1:9/mcp")
+    panel.locator('[data-plugin-test]').click()
+    result = panel.locator('[data-plugin-probe]')
+    result.wait_for(state="visible")
+    assert "127.0.0.1" in result.inner_text() or "did not answer" in result.inner_text() or "refused" in result.inner_text().lower()
+
+    row = page.locator("#pluginToolSources .plugin-row", has_text="Context7")
+    assert "Last test failed" in row.inner_text()
+
+
 def test_tool_source_env_is_a_masked_secret_textarea(e2e_page):
     """The stdio env block is multiline, saved, and never returned to the page."""
     page, app = e2e_page.page, e2e_page.app
