@@ -57,12 +57,17 @@ def test_token_redaction():
     assert "supersecret" not in clean
 
 
-def test_opencode_never_inlines_content():
+def test_opencode_never_inlines_content(tmp_path):
     from handoff_runner.engines.opencode import build_command
 
+    # Hermetic: the CI runners have no opencode binary; point at a fake
+    # executable so find_binary() resolves without the real CLI.
+    fake = tmp_path / "opencode"
+    fake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake.chmod(0o755)
     secret = "SUPER-SECRET-HANDOFF-CONTENT-123"
     cmd = build_command(
-        binary="opencode", content=secret, filename="a.md", model="m",
+        binary=str(fake), content=secret, filename="a.md", model="m",
         file_path="/tmp/a.md",
     )
     assert secret not in cmd

@@ -335,6 +335,8 @@ def _fake_app_home(tmp_path, monkeypatch):
 def test_sandbox_mounts_app_folders_read_only(tmp_path, monkeypatch):
     from handoff_runner import sandbox
 
+    if not shutil.which("bwrap"):
+        pytest.skip("bubblewrap is not installed")
     app_home = _fake_app_home(tmp_path, monkeypatch)
     workdir = tmp_path / "work"
     workdir.mkdir()
@@ -353,6 +355,8 @@ def test_sandbox_mounts_app_folders_read_only(tmp_path, monkeypatch):
 def test_sandbox_keeps_workdir_visible_under_an_app_folder(tmp_path, monkeypatch):
     from handoff_runner import sandbox
 
+    if not shutil.which("bwrap"):
+        pytest.skip("bubblewrap is not installed")
     app_home = _fake_app_home(tmp_path, monkeypatch)
     workdir = app_home / "plugins" / "custom-tool"
     workdir.mkdir()
