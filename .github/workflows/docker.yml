@@ -1,0 +1,63 @@
+name: Docker
+
+on:
+  pull_request:
+    paths:
+      - "Dockerfile"
+      - "compose.yaml"
+      - "compose.vulkan.yaml"
+      - "entrypoint.sh"
+      - "app.py"
+      - "handoff_runner/**"
+      - "plugins/**"
+      - "static/**"
+      - "templates/**"
+      - "deploy/**"
+      - "requirements.txt"
+      - ".github/workflows/docker.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build · compose · boot
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate compose files
+        run: |
+          docker compose -f compose.yaml config -q
+          docker compose -f compose.vulkan.yaml config -q
+      - name: Build the runtime image (cached)
+        run: |
+          docker buildx create --name handoff --driver docker-container --use
+          docker buildx inspect --bootstrap
+          docker buildx build --load \
+            --cache-from type=gha,scope=handoff-image \
+            --target runtime -t handoff-runner:ci .
+      - name: Boot the container and wait for /healthz
+        run: |
+          docker run -d --name handoff-smoke -p 127.0.0.1:18765:8765 handoff-runner:ci
+          trap 'docker logs handoff-smoke || true; docker rm -f handoff-smoke' EXIT
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:18765/healthz; then
+              echo
+              echo "container healthy after ${i}s"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "container did not answer /healthz within 90s" >&2
+          exit 1
+      - name: Build the vulkan target
+        run: |
+          docker buildx build \
+            --cache-from type=gha,scope=handoff-image \
+            --target vulkan -t handoff-runner:vulkan .
