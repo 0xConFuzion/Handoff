@@ -20,7 +20,7 @@ done
 # cache write would fail (for example the Mesa "Permission denied" lines in
 # the llama-server output). Hand the home dir and its caches over too.
 HOME_DIR="${HOME:-/home/runner}"
-mkdir -p "$HOME_DIR/.cache" 2>/dev/null || true
+mkdir -p "$HOME_DIR/.cache" "$HOME_DIR/.npm" 2>/dev/null || true
 chown "$PUID:$PGID" "$HOME_DIR" 2>/dev/null || true
 for dir in "$HOME_DIR/.cache" "$HOME_DIR/.npm"; do
     [ -d "$dir" ] || continue
