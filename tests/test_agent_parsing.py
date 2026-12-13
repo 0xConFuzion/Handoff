@@ -62,58 +62,6 @@ def test_qwen_xml_value_preserves_indentation() -> None:
     assert _args(calls[0])["content"] == "    indented\nline"
 
 
-def test_bare_qwen_xml_is_normalized() -> None:
-    text = (
-        "<function=read_file>\n"
-        "<parameter=path>src/app.py</parameter>\n"
-        "</function>"
-    )
-    calls = parse_tool_calls(text)
-    assert len(calls) == 1
-    assert calls[0].name == "read_file"
-    assert _args(calls[0]) == {"path": "src/app.py"}
-    assert has_tool_markup("<function=read_file></function>")
-
-
-def test_bare_qwen_xml_multiple_calls() -> None:
-    text = (
-        "<function=list_dir><parameter=path>.</parameter></function>\n"
-        "<function=read_file><parameter=path>README.md</parameter></function>"
-    )
-    calls = parse_tool_calls(text)
-    assert [call.name for call in calls] == ["list_dir", "read_file"]
-    assert _args(calls[1]) == {"path": "README.md"}
-
-
-def test_orphaned_tool_call_close_is_dropped() -> None:
-    text = (
-        "<function=read_file><parameter=path>x.py</parameter></function>\n"
-        "</tool_call>"
-    )
-    calls = parse_tool_calls(text)
-    assert [call.name for call in calls] == ["read_file"]
-    assert _args(calls[0]) == {"path": "x.py"}
-
-
-def test_zero_argument_function_block_parses() -> None:
-    text = "<function=list_dir>\n</function>"
-    calls = parse_tool_calls(text, validate=False)
-    assert len(calls) == 1
-    assert calls[0].name == "list_dir"
-    assert _args(calls[0]) == {}
-
-
-def test_bare_incomplete_function_is_reported() -> None:
-    text = "<function=read_file><parameter=path>x.py</parameter>"
-    with pytest.raises(ToolParseError):
-        parse_tool_calls(text)
-
-
-def test_bare_function_with_prose_is_not_executed() -> None:
-    text = "Here is an example:\n<function=list_dir></function>"
-    assert parse_tool_calls(text) == []
-
-
 def test_qwen_xml_malformed_missing_parameter_close() -> None:
     text = "<tool_call><function=read_file><parameter=path>x.py</function></tool_call>"
     with pytest.raises(ToolParseError):
@@ -197,49 +145,6 @@ def test_llama_multiple_objects_and_special_tokens() -> None:
 )
 def test_prose_guard_never_returns_calls(text: str) -> None:
     assert parse_tool_calls(text) == []
-
-
-def test_leading_prose_is_allowed_when_opted_in() -> None:
-    text = (
-        "I will inspect the workspace first.\n"
-        "<tool_call><function=list_dir><parameter=path>.</parameter>"
-        "</function></tool_call>"
-    )
-    assert parse_tool_calls(text) == []
-
-    calls = parse_tool_calls(text, allow_leading_prose=True)
-    assert [call.name for call in calls] == ["list_dir"]
-    assert _args(calls[0]) == {"path": "."}
-
-
-def test_bare_function_with_leading_prose_is_normalized_when_opted_in() -> None:
-    text = (
-        "Let me list the workspace.\n"
-        "<function=list_dir><parameter=path>.</parameter></function>"
-    )
-    assert parse_tool_calls(text) == []
-
-    calls = parse_tool_calls(text, allow_leading_prose=True)
-    assert [call.name for call in calls] == ["list_dir"]
-    assert _args(calls[0]) == {"path": "."}
-
-
-def test_prose_after_or_between_blocks_is_still_rejected() -> None:
-    trailing = (
-        "<tool_call><function=list_dir><parameter=path>.</parameter>"
-        "</function></tool_call>\nThat was an example."
-    )
-    assert parse_tool_calls(trailing, allow_leading_prose=True) == []
-
-    between = (
-        "First:\n"
-        "<tool_call><function=list_dir><parameter=path>.</parameter>"
-        "</function></tool_call>\n"
-        "Then:\n"
-        "<tool_call><function=list_dir><parameter=path>.</parameter>"
-        "</function></tool_call>"
-    )
-    assert parse_tool_calls(between, allow_leading_prose=True) == []
 
 
 def test_plain_text_has_no_calls() -> None:

@@ -459,26 +459,11 @@ def test_incident_regression_markup_never_succeeds_without_execution(
     assert result.tool_calls == 0
 
 
-def test_leading_prose_before_tool_block_is_executed(workdir: Path) -> None:
-    preface = (
-        "I will write the file first.\n"
-        "<tool_call><function=write_file><parameter=path>x</parameter>"
-        "<parameter=content>x</parameter></function></tool_call>"
-    )
-    client = ScriptedClient([text_turn(preface), text_turn("done")])
-    result = AgentLoop(client, make_executor(workdir)).run(messages())
-    assert result.status == "success"
-    assert result.tool_calls == 1
-    assert (workdir / "x").exists()
-
-
-def test_trailing_prose_after_tool_block_is_not_executed_and_fails(
-    workdir: Path,
-) -> None:
+def test_prose_mixed_tool_block_is_not_executed_and_fails(workdir: Path) -> None:
     prose = (
-        "<tool_call><function=write_file><parameter=path>x</parameter>"
-        "<parameter=content>x</parameter></function></tool_call>\n"
-        "That is how the example works."
+        "Here is an example:\n"
+        '<tool_call>{"name": "write_file", "arguments": '
+        '{"path": "x", "content": "x"}}</tool_call>'
     )
     client = ScriptedClient([text_turn(prose)])
     result = AgentLoop(client, make_executor(workdir)).run(messages())

@@ -200,14 +200,7 @@ class AgentLoop:
             textual = False
             if not calls:
                 try:
-                    # Qwen and similar models often explain the next action
-                    # before emitting the block.  Keep the guard for prose
-                    # after/between blocks, but let a leading preface through.
-                    calls = parse_tool_calls(
-                        result.content,
-                        validate=False,
-                        allow_leading_prose=True,
-                    )
+                    calls = parse_tool_calls(result.content, validate=False)
                 except ToolCallError as exc:
                     return self._finish(
                         "failed", messages, steps, tool_call_count, denied_count,

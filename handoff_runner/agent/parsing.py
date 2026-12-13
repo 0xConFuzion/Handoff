@@ -7,15 +7,9 @@ Supported formats:
 * Mistral — ``[TOOL_CALLS] [{"name": …, "arguments": {…}}]``
 * Llama — ``<|python_tag|>{"name": …, "parameters": {…}}``
 
-Bare Qwen XML blocks (a ``<function=…>`` without the surrounding
-``<tool_call>`` wrapper) are normalized before parsing, and orphaned closing
-tags are dropped.
-
-Parsing is all-or-nothing.  A malformed block raises :class:`ToolParseError`.
-By default a message that mixes prose with a block is treated as plain text
-(the prose guard) so an illustrative example is never executed.  Agent-loop
-callers can set ``allow_leading_prose`` to accept an explanation before the
-first block; prose after or between blocks still disables execution.
+Parsing is all-or-nothing.  A malformed block raises :class:`ToolParseError`;
+a message that mixes prose with a block is treated as plain text (the prose
+guard) so an illustrative example is never executed.
 """
 from __future__ import annotations
 
@@ -32,15 +26,12 @@ from handoff_runner.agent.tools import (
 
 TOOL_CALL_OPEN = "<tool_call>"
 TOOL_CALL_CLOSE = "</tool_call>"
-FUNCTION_OPEN = "<function="
 MISTRAL_MARKER = "[TOOL_CALLS]"
 LLAMA_MARKER = "<|python_tag|>"
 
 _SPECIAL_RE = re.compile(r"<\|[^|>]*\|>|</s>|<s>")
 _FUNCTION_RE = re.compile(r"<function=([^>\s]+)>(.*)</function>", re.S)
-_FUNCTION_BLOCK_RE = re.compile(r"<function=([^>\s]+)>.*?</function>", re.S)
 _PARAMETER_RE = re.compile(r"<parameter=([^>\s]+)>(.*?)</parameter>", re.S)
-_TOOL_TAG_RE = re.compile(r"<tool_call>|</tool_call>")
 _JSON_DECODER = json.JSONDecoder()
 
 
@@ -67,78 +58,13 @@ def _is_blank(text: str) -> bool:
     return not _strip_special(text).strip()
 
 
-def _wrap_bare_functions(text: str) -> str:
-    """Wrap Qwen ``<function=…>`` blocks that sit outside a ``<tool_call>``.
-
-    Some local models emit the inner block but omit the surrounding
-    ``<tool_call>`` tags.  Wrapping each complete block keeps the existing
-    prose guard intact while making the call parseable.  A trailing incomplete
-    block is also wrapped so the parser reports it as malformed instead of
-    silently treating it as prose.
-    """
-    if FUNCTION_OPEN not in text:
-        return text
-
-    parts: list[str] = []
-    position = 0
-    for match in _FUNCTION_BLOCK_RE.finditer(text):
-        parts.append(text[position : match.start()])
-        parts.append(f"{TOOL_CALL_OPEN}\n{match.group(0)}\n{TOOL_CALL_CLOSE}")
-        position = match.end()
-
-    tail = text[position:]
-    start = tail.find(FUNCTION_OPEN)
-    if start == -1:
-        parts.append(tail)
-    else:
-        parts.append(tail[:start])
-        parts.append(f"{TOOL_CALL_OPEN}\n{tail[start:]}\n{TOOL_CALL_CLOSE}")
-    return "".join(parts)
-
-
-def normalize_tool_call_text(text: str) -> str:
-    """Repair common Qwen XML wrapper damage before parsing.
-
-    A ``<function=…>…</function>`` block outside ``<tool_call>`` is wrapped in
-    one.  Stray ``</tool_call>`` tags with no matching opener are removed, so a
-    model that drops the opener (or the closer) still yields a balanced block.
-    """
-    if not text or FUNCTION_OPEN not in text:
-        return text
-
-    parts: list[str] = []
-    position = 0
-    depth = 0
-    for match in _TOOL_TAG_RE.finditer(text):
-        segment = text[position : match.start()]
-        parts.append(segment if depth else _wrap_bare_functions(segment))
-        if match.group(0) == TOOL_CALL_OPEN:
-            depth += 1
-            parts.append(TOOL_CALL_OPEN)
-        elif depth:
-            depth -= 1
-            parts.append(TOOL_CALL_CLOSE)
-        # An orphaned closing tag at depth 0 is dropped.
-        position = match.end()
-
-    segment = text[position:]
-    parts.append(segment if depth else _wrap_bare_functions(segment))
-    return "".join(parts)
-
-
 def has_tool_markup(text: str) -> bool:
     """Return True when *text* contains any supported tool-call marker."""
     if not text:
         return False
     return any(
         marker in text
-        for marker in (
-            TOOL_CALL_OPEN,
-            TOOL_CALL_CLOSE,
-            FUNCTION_OPEN,
-            MISTRAL_MARKER,
-            LLAMA_MARKER,
-        )
+        for marker in (TOOL_CALL_OPEN, TOOL_CALL_CLOSE, MISTRAL_MARKER, LLAMA_MARKER)
     )
 
 
@@ -150,27 +76,17 @@ def detect_tool_calls(text: str) -> bool:
 contains_tool_call = has_tool_markup
 
 
-def parse_tool_calls(
-    text: str,
-    *,
-    validate: bool = True,
-    allow_leading_prose: bool = False,
-) -> list[ToolCall]:
+def parse_tool_calls(text: str, *, validate: bool = True) -> list[ToolCall]:
     """Parse *text* into tool calls.
 
     Returns an empty list when the message has no tool markup, or when prose is
-    mixed with a tool block (prose guard).  ``allow_leading_prose=True`` keeps
-    that guard for prose between or after blocks but ignores an explanation
-    before the first block, which is how Qwen models often introduce a call.
-    Raises :class:`ToolParseError` for a malformed tool-call block.
+    mixed with a tool block (prose guard).  Raises :class:`ToolParseError` for a
+    malformed tool-call block.
     """
     if not text:
         return []
-    text = normalize_tool_call_text(text)
     if TOOL_CALL_OPEN in text or TOOL_CALL_CLOSE in text:
-        calls = _parse_tool_call_blocks(
-            text, allow_leading_prose=allow_leading_prose
-        )
+        calls = _parse_tool_call_blocks(text)
     elif MISTRAL_MARKER in text:
         calls = _parse_mistral(text)
     elif LLAMA_MARKER in text:
@@ -204,9 +120,7 @@ def parse_tool_calls(
 # -- <tool_call> blocks (Qwen XML and Hermes JSON) -------------------------
 
 
-def _parse_tool_call_blocks(
-    text: str, *, allow_leading_prose: bool = False
-) -> list[ToolCall]:
+def _parse_tool_call_blocks(text: str) -> list[ToolCall]:
     opens = [match.start() for match in re.finditer(re.escape(TOOL_CALL_OPEN), text)]
     closes = [match.end() for match in re.finditer(re.escape(TOOL_CALL_CLOSE), text)]
     if len(opens) != len(closes):
@@ -217,21 +131,14 @@ def _parse_tool_call_blocks(
         return []
 
     blocks: list[str] = []
-    segments: list[str] = []
-    position = 0
     for start, end in zip(opens, closes):
         blocks.append(text[start + len(TOOL_CALL_OPEN) : end - len(TOOL_CALL_CLOSE)])
-        segments.append(text[position:start])
-        position = end
-    segments.append(text[position:])
 
-    # The first segment is any text before the first block.  Callers that opt
-    # in may ignore an explanation there, but prose between blocks or after the
-    # last block still means the message is an example, not an action.
-    if not allow_leading_prose and not _is_blank(segments[0]):
+    remainder = text
+    for start, end in reversed(list(zip(opens, closes))):
+        remainder = remainder[:start] + remainder[end:]
+    if not _is_blank(remainder):
         # Prose mixed with an example block: treat the whole message as text.
-        return []
-    if any(not _is_blank(segment) for segment in segments[1:]):
         return []
 
     calls: list[ToolCall] = []
