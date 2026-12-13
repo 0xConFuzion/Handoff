@@ -314,3 +314,123 @@ class TestHandoffPublishConfinement:
 
         path = write_text_unique(tmp_path, "secret-note.md", "sk-live-abc123")
         assert stat_module.S_IMODE(path.stat().st_mode) == 0o600
+
+
+class TestDnsPinning:
+    """Alert #1 follow-up: one resolution per request, Host header intact."""
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _server(handler):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+    def test_host_header_survives_pinning(self):
+        import contextlib
+
+        seen = {}
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                return
+
+            def do_GET(self):  # noqa: N802 - http.server API
+                seen["host"] = self.headers.get("Host")
+                body = b'{"data": []}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        with contextlib.ExitStack() as stack:
+            server = stack.enter_context(self._server(Handler))
+            port = server.server_address[1]
+            assert list_models(f"http://localhost:{port}", timeout=10) == []
+            assert seen["host"] == f"localhost:{port}"
+
+    def test_hostname_resolved_exactly_once(self):
+        import contextlib
+        import socket as stdlib_socket
+
+        calls: list[str] = []
+        real_getaddrinfo = stdlib_socket.getaddrinfo
+
+        def counting(host, port, *args, **kwargs):
+            calls.append(host)
+            return real_getaddrinfo(host, port, *args, **kwargs)
+
+        seen = {}
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                return
+
+            def do_GET(self):  # noqa: N802 - http.server API
+                seen["host"] = self.headers.get("Host")
+                body = b'{"data": []}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        with contextlib.ExitStack() as stack:
+            server = stack.enter_context(self._server(Handler))
+            port = server.server_address[1]
+            with patch(
+                "socket.getaddrinfo", side_effect=counting
+            ):
+                assert list_models(f"http://localhost:{port}", timeout=10) == []
+            assert calls.count("localhost") == 1
+            assert seen["host"] == f"localhost:{port}"
+
+    def test_falls_through_snapshot_addresses(self):
+        import contextlib
+
+        hits: list[str] = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                return
+
+            def do_GET(self):  # noqa: N802 - http.server API
+                hits.append(self.path)
+                body = b'{"data": []}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        import socket as stdlib_socket
+
+        real_getaddrinfo = stdlib_socket.getaddrinfo
+
+        def fake_getaddrinfo(host, port, *args, **kwargs):
+            if host != "localhost":
+                return real_getaddrinfo(host, port, *args, **kwargs)
+            return [
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.2", port)),
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port)),
+            ]
+
+        with contextlib.ExitStack() as stack:
+            server = stack.enter_context(self._server(Handler))
+            port = server.server_address[1]
+            with patch(
+                "socket.getaddrinfo", side_effect=fake_getaddrinfo
+            ):
+                assert list_models(f"http://localhost:{port}", timeout=10) == []
+            assert hits == ["/v1/models"]
+
+    def test_unresolvable_host_fails_closed(self):
+        with pytest.raises(LlamaError, match="Could not resolve"):
+            list_models("http://nonexistent.invalid", timeout=5)

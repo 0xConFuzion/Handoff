@@ -5,7 +5,9 @@ endpoint. No third-party HTTP library is required.
 """
 from __future__ import annotations
 
+import http.client
 import json
+import socket
 import urllib.error
 import urllib.request
 from typing import Any, Callable
@@ -62,11 +64,127 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         )
 
 
-_opener = urllib.request.build_opener(_NoRedirectHandler)
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    """Dial pre-resolved IPs while keeping the original Host header."""
+
+    def __init__(self, *args: Any, pinned_ips: list | None = None, **kwargs: Any) -> None:
+        self._pinned_ips = [ip for ip in (pinned_ips or []) if ip]
+        super().__init__(*args, **kwargs)
+
+    def connect(self) -> None:
+        # putrequest() already wrote the Host header from self.host, so
+        # swapping the dial target here cannot leak into headers. Every
+        # address comes from the single snapshot taken before dialing —
+        # nothing is re-resolved mid-connection.
+        last: OSError | None = None
+        for target in self._pinned_ips or [self.host]:
+            try:
+                self.sock = socket.create_connection(
+                    (target, self.port), self.timeout, self.source_address
+                )
+                return
+            except OSError as exc:
+                last = exc
+                continue
+        raise last if last is not None else OSError("no route to host")
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """Like :class:`_PinnedHTTPConnection`, keeping SNI/certs on the name."""
+
+    def __init__(self, *args: Any, pinned_ips: list | None = None, **kwargs: Any) -> None:
+        self._pinned_ips = [ip for ip in (pinned_ips or []) if ip]
+        super().__init__(*args, **kwargs)
+
+    def connect(self) -> None:
+        last: OSError | None = None
+        for target in self._pinned_ips or [self.host]:
+            try:
+                sock = socket.create_connection(
+                    (target, self.port), self.timeout, self.source_address
+                )
+            except OSError as exc:
+                last = exc
+                continue
+            if self._tunnel_host:
+                self.sock = sock
+                self._tunnel()
+                return
+            # self.host stays the original name: SNI and certificate checks
+            # run against it exactly as stock HTTPSConnection would, only the
+            # TCP dial uses the pinned addresses.
+            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+            return
+        raise last if last is not None else OSError("no route to host")
+
+
+class _PinnedHTTPHandler(urllib.request.HTTPHandler):
+    """Direct connections dial the IPs pinned on the request, if any."""
+
+    def http_open(self, req):  # noqa: N802 - urllib handler API
+        pinned = list(getattr(req, "pinned_ips", []) or [])
+        return self.do_open(
+            lambda host, port=None, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, **kwargs: (
+                _PinnedHTTPConnection(
+                    host, port, timeout=timeout, pinned_ips=pinned, **kwargs
+                )
+            ),
+            req,
+        )
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    """Direct connections dial the IPs pinned on the request, if any."""
+
+    def https_open(self, req):  # noqa: N802 - urllib handler API
+        pinned = list(getattr(req, "pinned_ips", []) or [])
+        return self.do_open(
+            lambda host, port=None, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, **kwargs: (
+                _PinnedHTTPSConnection(
+                    host, port, timeout=timeout, pinned_ips=pinned, **kwargs
+                )
+            ),
+            req,
+        )
+
+
+_opener = urllib.request.build_opener(
+    _NoRedirectHandler, _PinnedHTTPHandler, _PinnedHTTPSHandler
+)
+
+
+def _pin_hosts(parsed) -> list[str]:
+    """Resolve *parsed* hostname once; fail closed when it does not resolve.
+
+    Local and LAN names are legitimate here, so nothing is allow- or
+    deny-listed: pinning only removes the check-then-connect race where DNS
+    rebinding could swap the destination between validation and dialing.
+    All resolved addresses are kept in order so dual-stack hosts behave
+    exactly like an unpinned connection.
+    """
+    host = parsed.hostname or ""
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise LlamaError(f"Could not resolve the local API host {host!r}.") from exc
+    pinned = []
+    for _family, _socktype, _proto, _canonname, sockaddr in infos:
+        if sockaddr and sockaddr[0] and sockaddr[0] not in pinned:
+            pinned.append(str(sockaddr[0]))
+    if not pinned:
+        raise LlamaError(f"Could not resolve the local API host {host!r}.")
+    return pinned
 
 
 def _urlopen(request: urllib.request.Request, timeout: float) -> Any:
-    """Open *request* without following redirects, like ``urlopen``."""
+    """Open *request* without following redirects, like ``urlopen``.
+
+    The hostname is resolved exactly once and the connection dials those
+    addresses in order (``Host``/SNI still carry the original name); proxied
+    requests keep resolving proxy-side by design.
+    """
+    request.pinned_ips = _pin_hosts(urlparse(request.full_url))
     return _opener.open(request, timeout=timeout)
 
 
