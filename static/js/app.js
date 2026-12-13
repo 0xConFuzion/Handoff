@@ -5278,100 +5278,46 @@ function pluginRow(descriptor) {
   '</div>';
 }
 
+const PLUGIN_KINDS = [
+  { kind: 'provider', root: 'pluginProviders', label: 'providers', singular: 'provider', icon: 'server', empty: 'No providers installed.' },
+  { kind: 'model_source', root: 'pluginModelSources', label: 'model sources', singular: 'model source', icon: 'download', empty: 'No model sources installed.' },
+  { kind: 'importer', root: 'pluginImporters', label: 'importers', singular: 'importer', icon: 'file', empty: 'No importers installed.' },
+  { kind: 'workflow', root: 'pluginWorkflows', label: 'workflows', singular: 'workflow', icon: 'refresh', empty: 'No workflows installed.' },
+  { kind: 'tool_source', root: 'pluginToolSources', label: 'tool sources', singular: 'tool source', icon: 'terminal', empty: 'No tool sources installed.' },
+  { kind: 'service', root: 'pluginServices', label: 'services', singular: 'service', icon: 'monitor', empty: 'No services installed.' },
+];
+
 function renderPlugins() {
-  const providers = (S.plugins || []).filter((plugin) => plugin.kind === 'provider');
-  const importers = (S.plugins || []).filter((plugin) => plugin.kind === 'importer');
-  const workflows = (S.plugins || []).filter((plugin) => plugin.kind === 'workflow');
-  const services = (S.plugins || []).filter((plugin) => plugin.kind === 'service');
-  const modelSources = (S.plugins || []).filter((plugin) => plugin.kind === 'model_source');
-  const toolSources = (S.plugins || []).filter((plugin) => plugin.kind === 'tool_source');
-  const providerRoot = $('#pluginProviders');
-  const importerRoot = $('#pluginImporters');
-  const workflowRoot = $('#pluginWorkflows');
-  const serviceRoot = $('#pluginServices');
-  const modelSourceRoot = $('#pluginModelSources');
-  const toolSourceRoot = $('#pluginToolSources');
-  if (providerRoot) {
-    providerRoot.innerHTML = providers.map(pluginRow).join('') ||
-      '<div class="empty compact"><p>No providers installed.</p></div>';
-    applyIcons(providerRoot);
-    providerRoot.querySelectorAll('[data-plugin-config]').forEach((button) => {
+  const counts = {};
+  for (const spec of PLUGIN_KINDS) {
+    const items = (S.plugins || []).filter((plugin) => plugin.kind === spec.kind);
+    counts[spec.kind] = items.length;
+    const root = document.getElementById(spec.root);
+    if (!root) continue;
+    root.innerHTML = items.map(pluginRow).join('') ||
+      '<div class="empty compact"><p>' + esc(spec.empty) + '</p></div>';
+    applyIcons(root);
+    root.querySelectorAll('[data-plugin-config]').forEach((button) => {
       button.addEventListener('click', () => openPluginConfig(button.dataset.pluginConfig));
     });
-    providerRoot.querySelectorAll('[data-plugin-toggle]').forEach((input) => {
+    root.querySelectorAll('[data-plugin-toggle]').forEach((input) => {
       input.addEventListener('change', () => togglePlugin(input.dataset.pluginToggle, input.checked));
     });
-    providerRoot.querySelectorAll('[data-plugin-settings]').forEach((button) => {
+    root.querySelectorAll('[data-plugin-settings]').forEach((button) => {
       button.addEventListener('click', () => setTab('settings'));
     });
-  }
-  if (importerRoot) {
-    importerRoot.innerHTML = importers.map(pluginRow).join('') ||
-      '<div class="empty compact"><p>No importers installed.</p></div>';
-    applyIcons(importerRoot);
-    importerRoot.querySelectorAll('[data-plugin-config]').forEach((button) => {
-      button.addEventListener('click', () => openPluginConfig(button.dataset.pluginConfig));
-    });
-    importerRoot.querySelectorAll('[data-plugin-toggle]').forEach((input) => {
-      input.addEventListener('change', () => togglePlugin(input.dataset.pluginToggle, input.checked));
-    });
-  }
-  if (workflowRoot) {
-    workflowRoot.innerHTML = workflows.map(pluginRow).join('') ||
-      '<div class="empty compact"><p>No workflows installed.</p></div>';
-    applyIcons(workflowRoot);
-    workflowRoot.querySelectorAll('[data-plugin-config]').forEach((button) => {
-      button.addEventListener('click', () => openPluginConfig(button.dataset.pluginConfig));
-    });
-    workflowRoot.querySelectorAll('[data-plugin-toggle]').forEach((input) => {
-      input.addEventListener('change', () => togglePlugin(input.dataset.pluginToggle, input.checked));
-    });
-  }
-  if (serviceRoot) {
-    serviceRoot.innerHTML = services.map(pluginRow).join('') ||
-      '<div class="empty compact"><p>No services installed.</p></div>';
-    applyIcons(serviceRoot);
-    serviceRoot.querySelectorAll('[data-plugin-config]').forEach((button) => {
-      button.addEventListener('click', () => openPluginConfig(button.dataset.pluginConfig));
-    });
-    serviceRoot.querySelectorAll('[data-plugin-toggle]').forEach((input) => {
-      input.addEventListener('change', () => togglePlugin(input.dataset.pluginToggle, input.checked));
-    });
-  }
-  if (modelSourceRoot) {
-    modelSourceRoot.innerHTML = modelSources.map(pluginRow).join('') ||
-      '<div class="empty compact"><p>No model sources installed.</p></div>';
-    applyIcons(modelSourceRoot);
-    modelSourceRoot.querySelectorAll('[data-plugin-config]').forEach((button) => {
-      button.addEventListener('click', () => openPluginConfig(button.dataset.pluginConfig));
-    });
-    modelSourceRoot.querySelectorAll('[data-plugin-toggle]').forEach((input) => {
-      input.addEventListener('change', () => togglePlugin(input.dataset.pluginToggle, input.checked));
-    });
-    modelSourceRoot.querySelectorAll('[data-model-browse]').forEach((button) => {
+    root.querySelectorAll('[data-model-browse]').forEach((button) => {
       button.addEventListener('click', () => setTab('models'));
-    });
-  }
-  if (toolSourceRoot) {
-    toolSourceRoot.innerHTML = toolSources.map(pluginRow).join('') ||
-      '<div class="empty compact"><p>No tool sources installed.</p></div>';
-    applyIcons(toolSourceRoot);
-    toolSourceRoot.querySelectorAll('[data-plugin-config]').forEach((button) => {
-      button.addEventListener('click', () => openPluginConfig(button.dataset.pluginConfig));
-    });
-    toolSourceRoot.querySelectorAll('[data-plugin-toggle]').forEach((input) => {
-      input.addEventListener('change', () => togglePlugin(input.dataset.pluginToggle, input.checked));
     });
   }
   const summary = $('#pluginsSummary');
   if (summary) {
     const errors = (S.plugins || []).filter((plugin) => !plugin.healthy).length;
-    summary.textContent = providers.length + ' provider' + (providers.length === 1 ? '' : 's') +
-      ' · ' + modelSources.length + ' model source' + (modelSources.length === 1 ? '' : 's') +
-      ' · ' + importers.length + ' importer' + (importers.length === 1 ? '' : 's') +
-      ' · ' + workflows.length + ' workflow' + (workflows.length === 1 ? '' : 's') +
-      ' · ' + toolSources.length + ' tool source' + (toolSources.length === 1 ? '' : 's') +
-      ' · ' + services.length + ' service' + (services.length === 1 ? '' : 's') +
+    const part = (kind, singular) => {
+      const n = counts[kind] || 0;
+      return n + ' ' + singular + (n === 1 ? '' : 's');
+    };
+    summary.textContent = PLUGIN_KINDS.map((spec) => part(spec.kind, spec.singular)).join(' · ') +
       (errors ? ' · ' + errors + ' error' + (errors === 1 ? '' : 's') : '');
   }
   updateImportButtons();
