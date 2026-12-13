@@ -46,11 +46,35 @@ def _headers(api_key: str, accept: str = "application/json") -> dict[str, str]:
     return headers
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect instead of following it.
+
+    Every http_error_3xx variant funnels through ``redirect_request``, so
+    overriding that one method covers all status codes on every Python
+    version (a code with no handler at all simply surfaces as an HTTPError,
+    which is also a refusal). Following a redirect would fetch a URL that
+    ``normalize_base_url`` never vetted — the classic SSRF-via-redirect.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise LlamaError(
+            "The local API redirected the request; redirects are not followed."
+        )
+
+
+_opener = urllib.request.build_opener(_NoRedirectHandler)
+
+
+def _urlopen(request: urllib.request.Request, timeout: float) -> Any:
+    """Open *request* without following redirects, like ``urlopen``."""
+    return _opener.open(request, timeout=timeout)
+
+
 def list_models(base_url: str, api_key: str = "", timeout: int = 15) -> list[dict[str, Any]]:
     base = normalize_base_url(base_url)
     request = urllib.request.Request(base + "/models", headers=_headers(api_key))
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _urlopen(request, timeout=timeout) as response:
             data = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", "replace")[:400]
@@ -142,7 +166,7 @@ def chat_stream(
             },
             method="POST",
         )
-        return urllib.request.urlopen(request, timeout=timeout)
+        return _urlopen(request, timeout=timeout)
 
     timer = TurnTimer()
     tools_unsupported = False
