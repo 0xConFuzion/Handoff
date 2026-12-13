@@ -375,7 +375,12 @@ class WatchdogService(BaseService):
         if self._ctx is None:
             return
         try:
-            self._ctx.store.get_settings()
+            # Fresh read on purpose: the cached table would mask a broken DB.
+            # Duck-typed stores in tests may not accept the kwarg.
+            try:
+                self._ctx.store.get_settings(refresh=True)
+            except TypeError:
+                self._ctx.store.get_settings()
         except Exception as exc:  # noqa: BLE001
             self._maybe_alert(
                 config,

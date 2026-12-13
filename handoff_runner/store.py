@@ -6,6 +6,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -13,6 +14,13 @@ from typing import Any, Callable, Iterable, Iterator
 
 # A step key is a 16-character lowercase hex string (the task fingerprint).
 STEP_KEY_RE = re.compile(r"^[0-9a-f]{16}$")
+
+# Background loops (command-review every 0.5s, watchdog/notifications every
+# 1s, perf-exporter every 15s) and every web request read the settings table.
+# One shared short-TTL cache turns those into memory hits: every in-process
+# write funnels through set_settings(), which invalidates, so readers never
+# see stale data except for out-of-band file replacement (bounded by the TTL).
+SETTINGS_CACHE_TTL = 5.0
 
 
 # Fields safe to expose for a background task. Process ids, owning paths, and
@@ -186,6 +194,11 @@ class Store:
         # re-entrant lock lets an importer hold it across file publication and
         # a nested sync_queue() call.
         self._queue_lock = threading.RLock()
+        # Guards _settings_cache; get_settings is called from the sampler,
+        # every service loop, and web request threads.
+        self._settings_lock = threading.Lock()
+        self._settings_cache: dict[str, str] | None = None
+        self._settings_cache_ts: float = 0.0
         self._init_schema()
 
     # -- plumbing ---------------------------------------------------------
@@ -286,13 +299,36 @@ class Store:
             conn.close()
 
     # -- settings ---------------------------------------------------------
-    def get_settings(self) -> dict[str, str]:
+    def get_settings(self, *, refresh: bool = False) -> dict[str, str]:
+        """Return the whole settings table, served from a short-TTL cache.
+
+        Pass ``refresh=True`` for an honest health signal (e.g. the watchdog
+        DB probe): it bypasses the cache so a broken database is detected
+        instead of masked. Always returns a copy, so callers can mutate it.
+        """
+        if not refresh:
+            with self._settings_lock:
+                cached = self._settings_cache
+                if (
+                    cached is not None
+                    and time.monotonic() - self._settings_cache_ts < SETTINGS_CACHE_TTL
+                ):
+                    return dict(cached)
         conn = self.connect()
         try:
             rows = conn.execute("SELECT key, value FROM settings").fetchall()
         finally:
             conn.close()
-        return {row["key"]: row["value"] for row in rows}
+        fresh = {row["key"]: row["value"] for row in rows}
+        with self._settings_lock:
+            self._settings_cache = fresh
+            self._settings_cache_ts = time.monotonic()
+        return dict(fresh)
+
+    def invalidate_settings_cache(self) -> None:
+        """Drop the cached settings table (e.g. after an out-of-band restore)."""
+        with self._settings_lock:
+            self._settings_cache = None
 
     def set_settings(self, values: dict[str, Any]) -> None:
         conn = self.connect()
@@ -305,6 +341,9 @@ class Store:
             conn.commit()
         finally:
             conn.close()
+        # Every in-process settings write funnels through here: readers on the
+        # cache never observe stale data.
+        self.invalidate_settings_cache()
 
     def ensure_settings(self, defaults: dict[str, str]) -> None:
         existing = self.get_settings()
