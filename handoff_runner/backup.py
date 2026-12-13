@@ -23,7 +23,7 @@ from typing import Callable, Iterable
 
 from handoff_runner.permissions import clamp_archive_mode
 
-# Reproducible folders that are rarely worth backing up.
+# Reproducible folders (and live server state) that are rarely worth backing up.
 SKIP_NAMES = {
     ".venv",
     "venv",
@@ -35,6 +35,7 @@ SKIP_NAMES = {
     ".ruff_cache",
     ".cache",
     ".tox",
+    ".taskmanager",
 }
 
 MANIFEST_NAME = ".handoff-backup.json"

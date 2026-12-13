@@ -351,6 +351,10 @@ class PluginRegistry:
             if value is None:
                 value = field.get("default")
             config[key] = value if value is not None else ""
+        # Plugin defaults may reference the run workdir ({workdir}).
+        workdir = settings.get("workdir")
+        if workdir:
+            config["workdir"] = workdir
         return config
 
     def config_map(self, settings: dict[str, Any]) -> dict[str, dict[str, Any]]:

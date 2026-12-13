@@ -607,6 +607,13 @@ class McpToolSource(BaseToolSource):
     def _options(self, options: dict[str, Any]) -> dict[str, Any]:
         merged = dict(self.defaults)
         merged.update({key: value for key, value in (options or {}).items() if value not in (None, "")})
+        workdir = str(merged.get("workdir") or options.get("workdir") or "").strip()
+        if workdir:
+            # Plugin defaults may anchor server state to the run workdir so it
+            # stays with the project (for example DATA_DIR={workdir}/.taskmanager).
+            for key, value in list(merged.items()):
+                if isinstance(value, str) and "{workdir}" in value:
+                    merged[key] = value.replace("{workdir}", workdir)
         return merged
 
     def http_headers(self, options: dict[str, Any]) -> dict[str, str]:

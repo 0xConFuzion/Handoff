@@ -391,7 +391,7 @@ stays on the card as `Last test: …`.
 | Tavily | API key | Without one the endpoint returns 401 |
 | GitHub | Personal access token (`token` field) | Shows `Configured` from its default URL even without a token — test it |
 | Playwright | `playwright-mcp` server binary on PATH, plus a browser | stdio transport; headless by default |
-| Taskmanager | `mcp-shrimp-task-manager` binary on PATH, plus a writable `DATA_DIR` (defaults to `/app/data/taskmanager`; override via the plugin's env field) | Default command `mcp-shrimp-task-manager` must exist, or set your own |
+| Taskmanager | `mcp-shrimp-task-manager` binary on PATH; task data defaults to `{workdir}/.taskmanager` so it stays with the project (and out of backups), override via the plugin's env field | Default command `mcp-shrimp-task-manager` must exist, or set your own |
 
 ## Discovery and validation
 
