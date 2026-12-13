@@ -45,7 +45,7 @@ sent. The service row shows the resolved model name next to its availability.
 | --- | --- |
 | `off` | Nothing is reviewed |
 | `advise` (default) | A verdict is published; you decide |
-| `auto` | The deterministic judge may allow proven-safe commands or deny proven-dangerous ones, up to `auto_max_per_run`. Trusted read-only MCP tools are auto-allowed. Anything uncertain still asks you — but no approval waits longer than `auto_timeout_seconds` (default 10): an undecided approval is then allowed and logged as `auto-allowed after Ns`. |
+| `auto` | The deterministic judge may allow proven-safe commands or deny proven-dangerous ones, up to `auto_max_per_run`. Trusted read-only MCP tools are auto-allowed. Anything uncertain still asks you — but no approval waits longer than `auto_timeout_seconds` (default 30): an undecided approval is then allowed and logged as `auto-allowed after Ns`. |
 
 `allow_workdir_writes` extends the allow rule to writes and build/test steps
 whose targets stay inside the working directory. It is off by default.

@@ -492,7 +492,7 @@ class CommandReviewService(BaseService):
         {"key": "triage_failures", "label": "Explain failed commands", "type": "switch", "default": "1"},
         {"key": "timeout_seconds", "label": "Model timeout (seconds)", "type": "number", "default": "5"},
         {"key": "auto_max_per_run", "label": "Maximum auto decisions per run", "type": "number", "default": "10"},
-        {"key": "auto_timeout_seconds", "label": "Auto-approve after N seconds (auto mode)", "type": "number", "default": "10",
+        {"key": "auto_timeout_seconds", "label": "Auto-approve after N seconds (auto mode)", "type": "number", "default": "30",
          "description": "Undecided approvals in auto mode are allowed after this long. Denials always carry their reason."},
         {"key": "audit_verdicts", "label": "Audit verdicts to data/command-review-audit.jsonl", "type": "switch", "default": "1"},
         {"key": "log_auto_decisions", "label": "Log auto-decisions to the run log", "type": "switch", "default": "1"},
@@ -625,7 +625,7 @@ class CommandReviewService(BaseService):
         if self._ctx is None or str(config.get("review_mode") or "advise") != "auto":
             return
         try:
-            timeout = float(config.get("auto_timeout_seconds") or 10)
+            timeout = float(config.get("auto_timeout_seconds") or 30)
         except (TypeError, ValueError):
             timeout = 10.0
         if timeout <= 0 or not self._seen_approval:
