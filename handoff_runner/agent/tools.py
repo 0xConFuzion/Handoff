@@ -731,6 +731,17 @@ class ToolExecutor:
                         "description": str(tool.get("description") or ""),
                         "read_only": read_only,
                     }
+            if index:
+                by_source: dict[str, int] = {}
+                for entry in index.values():
+                    key = str(entry.get("source_id") or "?")
+                    by_source[key] = by_source.get(key, 0) + 1
+                summary = ", ".join(
+                    f"{source_id} ({count})" for source_id, count in sorted(by_source.items())
+                )
+                self._log(f"MCP tools listed: {summary}", "system")
+            else:
+                self._log("MCP tools listed: none", "system")
             self._mcp_index = index
             return index
 
