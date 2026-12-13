@@ -38,13 +38,7 @@ def api_client(tmp_path, monkeypatch):
 
 def test_csp_nonce_present(api_client):
     client, app_module, _tmp = api_client
-    # Mint an operator session via the bootstrap token.
-    token = app_module.deps.control.bootstrap_token
-    resp = client.get(f"/first-run?bootstrap={token}", follow_redirects=False)
-    assert resp.status_code == 302
-    cookie = resp.headers.get("Set-Cookie", "")
-    session = cookie.split(";")[0].split("=", 1)[1]
-    client.set_cookie("hr_session", session)
+    # The fixture already holds an operator session via authenticate().
     page = client.get("/")
     csp = page.headers.get("Content-Security-Policy", "")
     assert "frame-ancestors 'none'" in csp
@@ -75,10 +69,12 @@ def test_opencode_never_inlines_content():
     assert "--file" in cmd
 
 
-def test_sandbox_read_only_mounts_tool_config_ro(tmp_path):
+def test_sandbox_read_only_mounts_tool_config_ro(tmp_path, monkeypatch):
     from handoff_runner import sandbox
 
-    sandbox._BWRAP.update({"checked": True, "usable": True, "binary": "/bin/true"})
+    monkeypatch.setattr(
+        sandbox, "_BWRAP", {"checked": True, "usable": True, "binary": "/bin/true"}
+    )
     work = tmp_path / "work"
     work.mkdir()
     argv = sandbox.wrap_command(

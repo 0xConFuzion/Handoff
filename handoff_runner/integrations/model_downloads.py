@@ -478,37 +478,51 @@ def delete_download(path: str | Path, models_dir: Path) -> bool:
     """Delete a manifest + its ``.part`` siblings, or a single orphan ``.part``.
 
     Confined to *models_dir*; returns True when something was removed.
+    The request value is normalized with ``os.path.realpath`` (resolving
+    ``..`` and symlinks) and gated on the controlled prefix before it is
+    ever used — the same realpath+prefix barrier the model-path route uses,
+    which CodeQL models as a containment check.
     """
-    root = Path(models_dir).expanduser().resolve()
-    target = Path(str(path)).expanduser()
-    try:
-        resolved = target.resolve() if target.exists() else Path(
-            os.path.join(str(root), str(path))
-        ).resolve()
-    except OSError:
-        return False
-    try:
-        resolved.relative_to(root)
-    except ValueError:
+    raw = str(path or "")
+    if any(part == ".." for part in Path(raw).parts):
         raise ModelSourceError("Download path is outside the models folder.")
+    base = os.path.realpath(os.path.expanduser(str(models_dir)))
+    expanded = os.path.expanduser(raw)
+    text = (
+        os.path.realpath(expanded)
+        if os.path.isabs(expanded)
+        else os.path.realpath(os.path.join(base, expanded))
+    )
+    if not text.startswith(base + os.sep):
+        raise ModelSourceError("Download path is outside the models folder.")
+    name = os.path.basename(text)
     removed = False
-    if resolved.name == ".handoff-download.json":
-        parent = resolved.parent
-        for part in parent.glob("*.part"):
+    if name == ".handoff-download.json":
+        parent = os.path.dirname(text)
+        try:
+            entries = os.listdir(parent)
+        except OSError:
+            entries = []
+        for entry in entries:
+            if not entry.endswith(".part"):
+                continue
+            full = os.path.realpath(os.path.join(parent, entry))
+            if not full.startswith(base + os.sep):
+                continue
             try:
-                part.unlink()
+                os.unlink(full)
                 removed = True
             except OSError:
                 pass
         try:
-            resolved.unlink()
+            os.unlink(text)
             removed = True
         except OSError:
             pass
         return removed
-    if resolved.suffix == ".part" or resolved.name.endswith(".part"):
+    if name.endswith(".part"):
         try:
-            resolved.unlink()
+            os.unlink(text)
             return True
         except OSError:
             return False
