@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from pathlib import Path
 from typing import Any
@@ -120,13 +121,19 @@ def resolve_confined_model_path(model_path: str, models_dir: str) -> Path:
     """Resolve a configured model path, refusing anything outside *models_dir*.
 
     The request may override the saved path per load, so the value is
-    re-resolved and re-checked on every call: symlinks, ``..`` segments, and
-    absolute outsiders all land outside the resolved models folder and are
-    rejected before the path ever reaches the llama-server command line.
+    re-resolved and re-checked on every call. Three independent barriers:
+    ``..`` segments are rejected lexically, then the fully resolved path
+    (symlinks included) must equal the models folder or live under it —
+    checked as a string-prefix comparison on the resolved absolute paths,
+    so ``/models-other/evil.gguf`` can never prefix-match ``/models``.
     """
-    candidate = Path(model_path).expanduser().resolve()
+    raw = str(model_path or "")
+    if any(part == ".." for part in Path(raw).parts):
+        raise ValueError("Model path must be within the configured models directory.")
+    candidate = Path(raw).expanduser().resolve()
     root = Path(models_dir).expanduser().resolve()
-    if candidate != root and not candidate.is_relative_to(root):
+    text, base = os.fspath(candidate), os.fspath(root)
+    if text != base and not text.startswith(base + os.sep):
         raise ValueError("Model path must be within the configured models directory.")
     return candidate
 
