@@ -11,12 +11,10 @@ from __future__ import annotations
 import copy
 import errno
 import os
-import pty
 import queue
 import re
 import shlex
 import shutil
-import signal
 import subprocess
 import threading
 import time
@@ -33,7 +31,9 @@ from handoff_runner.tasks import (
     TaskError,
     TaskSupervisor,
     find_descendants,
+    kill_process_group,
     new_task_token,
+    process_group_id,
     process_start_ticks,
     terminate_pids,
 )
@@ -42,6 +42,11 @@ from handoff_runner.backup import (
     prune_backups_from_settings,
     timestamp_slug,
 )
+
+try:
+    import pty
+except ImportError:  # Windows has no pty/termios; PTY output stays off
+    pty = None  # type: ignore[assignment]
 from handoff_runner.engines.llamacpp import LlamaServer
 from handoff_runner.plugin_api import ProviderContext, ProviderResult, WorkflowContext
 from handoff_runner.store import Store, now_iso
@@ -2337,11 +2342,12 @@ class RunManager:
         use_pty = (
             engine == "opencode"
             and bool(options.get("opencode_live_output"))
+            and pty is not None
             and hasattr(pty, "openpty")
         )
         master_fd: int | None = None
         try:
-            if use_pty:
+            if use_pty and pty is not None:
                 master_fd, slave_fd = pty.openpty()
                 try:
                     proc = subprocess.Popen(
@@ -2651,9 +2657,8 @@ class RunManager:
     def _terminate(proc: Any) -> None:
         if proc is None:
             return
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-        except (ProcessLookupError, PermissionError, OSError):
+        pgid = process_group_id(proc.pid) if proc.pid else None
+        if pgid is None or not kill_process_group(pgid):
             try:
                 proc.terminate()
             except Exception:
@@ -2663,9 +2668,8 @@ class RunManager:
             return
         except Exception:
             pass
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except (ProcessLookupError, PermissionError, OSError):
+        pgid = process_group_id(proc.pid) if proc.pid else None
+        if pgid is None or not kill_process_group(pgid, kill=True):
             try:
                 proc.kill()
             except Exception:

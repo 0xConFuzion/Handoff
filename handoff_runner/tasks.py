@@ -36,6 +36,38 @@ MAX_OUTPUT_BYTES = 2 * 1024 * 1024
 OUTPUT_READ_LIMIT = 200 * 1024
 TERMINATE_GRACE = 2.0
 
+# Windows has no pty/termios, no process groups, and no SIGKILL.  Resolve
+# the platform pieces once so termination degrades instead of crashing:
+# group signals become no-ops and SIGKILL falls back to SIGTERM.
+_KILLPG = getattr(os, "killpg", None)
+_GETPGID = getattr(os, "getpgid", None)
+_SIGKILL = getattr(signal, "SIGKILL", signal.SIGTERM)
+
+
+def process_group_id(pid: int) -> int | None:
+    """Return the process group of *pid*, or None where unsupported."""
+    if _GETPGID is None or pid <= 0:
+        return None
+    try:
+        return _GETPGID(pid)
+    except OSError:
+        return None
+
+
+def kill_process_group(pgid: int, *, kill: bool = False) -> bool:
+    """Best-effort process-group signal; no-op where unsupported.
+
+    Returns True when the signal was sent.  Callers fall back to the
+    :meth:`subprocess.Popen` handle (terminate/kill) on False.
+    """
+    if _KILLPG is None or pgid <= 0 or pgid == os.getpid():
+        return False
+    try:
+        _KILLPG(pgid, _SIGKILL if kill else signal.SIGTERM)
+        return True
+    except (OSError, ProcessLookupError):
+        return False
+
 
 class TaskError(RuntimeError):
     """A background-task request was rejected."""
@@ -165,10 +197,7 @@ def terminate_pids(
     groups = [pgid for pgid in pgids if pgid > 0 and pgid != own_pid]
     targets = [pid for pid in pids if pid > 0 and pid != own_pid]
     for pgid in groups:
-        try:
-            os.killpg(pgid, signal.SIGTERM)
-        except (OSError, ProcessLookupError):
-            pass
+        kill_process_group(pgid)
     for pid in targets:
         try:
             os.kill(pid, signal.SIGTERM)
@@ -180,14 +209,11 @@ def terminate_pids(
             break
         time.sleep(0.05)
     for pgid in groups:
-        try:
-            os.killpg(pgid, signal.SIGKILL)
-        except (OSError, ProcessLookupError):
-            pass
+        kill_process_group(pgid, kill=True)
     for pid in targets:
         if pid_alive(pid):
             try:
-                os.kill(pid, signal.SIGKILL)
+                os.kill(pid, _SIGKILL)
             except (OSError, ProcessLookupError):
                 pass
 

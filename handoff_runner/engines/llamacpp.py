@@ -5,7 +5,6 @@ import json
 import os
 import re
 import shlex
-import signal
 import subprocess
 import sys
 import threading
@@ -20,6 +19,7 @@ from handoff_runner.agent.chat import ChatResult, StreamAssembler
 from handoff_runner.agent.timing import TurnTimer
 from handoff_runner.envpolicy import allowlisted_environ
 from handoff_runner.store import now_iso
+from handoff_runner.tasks import kill_process_group, process_group_id
 
 ANSI_RE = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[@-Z\\-_])"
@@ -752,9 +752,8 @@ class LlamaServer:
             self._message = "Stopping local model…"
         self._publish_status()
 
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-        except (ProcessLookupError, PermissionError, OSError):
+        pgid = process_group_id(proc.pid)
+        if pgid is None or not kill_process_group(pgid):
             try:
                 proc.terminate()
             except Exception:
@@ -762,9 +761,8 @@ class LlamaServer:
         try:
             proc.wait(timeout=10)
         except Exception:
-            try:
-                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-            except (ProcessLookupError, PermissionError, OSError):
+            pgid = process_group_id(proc.pid)
+            if pgid is None or not kill_process_group(pgid, kill=True):
                 try:
                     proc.kill()
                 except Exception:

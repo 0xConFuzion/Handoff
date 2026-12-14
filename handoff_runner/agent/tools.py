@@ -12,7 +12,6 @@ import os
 import queue
 import re
 import shutil
-import signal
 import subprocess
 import tempfile
 import threading
@@ -24,6 +23,7 @@ from typing import Any, Callable, Iterable
 from handoff_runner import sandbox
 from handoff_runner.agent.chat import ToolCall
 from handoff_runner.agent.mcp import classify_mcp_error
+from handoff_runner.tasks import kill_process_group, process_group_id
 from handoff_runner.visibility import detail_level
 
 MAX_READ_BYTES = 200 * 1024
@@ -589,9 +589,8 @@ def shlex_split(command: str) -> list[str]:
 
 
 def _terminate_process(proc: subprocess.Popen) -> None:
-    try:
-        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-    except (ProcessLookupError, PermissionError, OSError):
+    pgid = process_group_id(proc.pid)
+    if pgid is None or not kill_process_group(pgid):
         try:
             proc.terminate()
         except Exception:  # noqa: BLE001
@@ -601,9 +600,8 @@ def _terminate_process(proc: subprocess.Popen) -> None:
         return
     except Exception:  # noqa: BLE001
         pass
-    try:
-        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-    except (ProcessLookupError, PermissionError, OSError):
+    pgid = process_group_id(proc.pid)
+    if pgid is None or not kill_process_group(pgid, kill=True):
         try:
             proc.kill()
         except Exception:  # noqa: BLE001
