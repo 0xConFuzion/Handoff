@@ -220,13 +220,18 @@ def test_model_source_token_config(e2e_page_temp):
     page.goto(e2e_page_temp.base)
     page.click("#tabSettings")
 
-    page.wait_for_selector('#pluginModelSources [data-plugin-config="huggingface"]')
-    page.click('#pluginModelSources [data-plugin-config="huggingface"]')
-    page.wait_for_selector("#pluginConfigSave")
-    assert page.locator("#modalTitle").inner_text() == "Configure Hugging Face"
+    page.wait_for_selector('#pluginModelSources [data-plugin-expand="huggingface"]')
+    page.click('#pluginModelSources [data-plugin-expand="huggingface"]')
+    panel = page.locator(
+        '#pluginModelSources [data-plugin-config-panel="huggingface"]'
+    )
+    panel.wait_for(state="visible")
+    assert "Hugging Face" in page.locator(
+        '#pluginModelSources .plugin-row', has_text="Hugging Face"
+    ).inner_text()
 
     page.fill('[data-plugin-field="token"]', "hf_e2e_token")
-    page.click("#pluginConfigSave")
+    panel.locator("[data-plugin-save]").click()
     page.get_by_text("Plugin settings saved.", exact=True).wait_for(timeout=30_000)
 
     assert app.store.get_settings()["plugin.huggingface.token"] == "hf_e2e_token"
