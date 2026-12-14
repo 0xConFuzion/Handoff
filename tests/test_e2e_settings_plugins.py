@@ -455,8 +455,12 @@ def test_model_profile_save_update_reload_delete(e2e_page):
     saved = json.loads((data_dir / "model-profiles.json").read_text(encoding="utf-8"))
     assert "profile-one" in saved["profiles"]
 
-    # Update the stored profile from the form.
+    # Update the stored profile from the form. ``llama_ctx`` lives under the
+    # collapsed "Server tuning" advanced block, so open it first.
     page.select_option("#modelProfileSelect", "profile-one")
+    page.locator("details.advanced", has_text="Server tuning").locator(
+        "summary"
+    ).click()
     page.locator('[name="llama_ctx"]').fill("8192")
     page.click("#modelProfileUpdate")
     page.wait_for_function(

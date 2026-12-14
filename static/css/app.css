@@ -262,6 +262,10 @@ code {
     top: 12px;
     left: 12px;
     right: 12px;
+    /* ``width: max-content`` from the desktop rule would win over
+       left+right and size the tooltip to the full hint text (hundreds of
+       px), forcing horizontal overflow on every phone. */
+    width: auto;
     transform: none;
     max-width: none;
   }
