@@ -26,7 +26,7 @@ Handoff Runner keeps that workflow in one local window - a queue you control, en
 - **Five engines, one workflow.** Safe preview, OpenCode Go, any custom CLI, managed local llama.cpp, or an existing OpenAI-compatible server. Swap engines without changing your handoffs, give plan-then-code runs a separate, faster planning model on any engine, and keep per-machine model paths in a gitignored profile file.
 - **A live runner.** Streamed terminal output, step and file progress, tool activity, stop/retry controls, per-step token and timing lines (wall time, prefill/decode, tok/s), and per-step retry when something fails.
 - **History you can use.** Every run with its full log, per-file notes, lazy-loaded detail, export, re-run, and deletion.
-- **Safety that's explicit.** Path confinement, optional bubblewrap isolation, per-step backups, and three tool-approval modes.
+- **Safety that's explicit.** Path confinement, optional bubblewrap isolation, per-step backups, and four tool-approval modes.
 - **Pluggable by design.** Providers, importers, workflows, background services, and MCP tool sources live in `plugins/` behind a simple manifest - including the bundled Watchdog that can notify you when a run needs attention.
 
 ## Quick start
@@ -87,7 +87,7 @@ Full setup for each engine: [docs/engines.md](docs/engines.md).
 This app executes commands on your machine. Treat handoffs as code.
 
 - **Operator-only control API.** The app signs in through a single-use first-run URL printed at startup; every API and SSE endpoint requires that browser session, so the agents it runs can neither read nor steer the app. Keep it on `127.0.0.1`; LAN exposure is a deliberate `--allow-host` opt-in on top of that session.
-- **Approval modes.** `auto_safe` (default) asks before writes and commands; `always` asks for every tool; `never` runs unattended.
+- **Approval modes.** `auto_safe` (default) asks before writes and commands; `always` asks for every tool; `never` runs unattended; `command_review` lets the Command Review service auto-decide safe commands and prompts for the rest.
 - **Confinement.** With bubblewrap installed, commands can only write inside the working directory; the app's own code and plugins are mounted read-only there too.
 - **Backups.** Every handoff - and every sub-step by default - is snapshotted before it runs.
 - **Preview engine.** Validate queue order, streaming, and history without invoking a model.
