@@ -682,6 +682,13 @@ class RunManager:
                     f"Step importer “{importer_id}” is not available."
                 )
                 continue
+            # SEC-24: never dispatch a disabled importer's code, even when a
+            # queue row still names it.
+            if self.registry is not None and not self.registry.is_enabled(importer_id, options):
+                expansion_errors[filename] = (
+                    f"Step importer “{importer_id}” is disabled. Enable it in Plugins."
+                )
+                continue
             path = handoff_dir / filename
             try:
                 source = task_import.source_from_text(

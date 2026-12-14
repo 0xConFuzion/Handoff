@@ -316,12 +316,17 @@ def _plugin_descriptors() -> list[dict[str, Any]]:
                     plugin_config[key + "__set"] = True
         descriptor["config"] = plugin_config
         if descriptor.get("kind") == "service":
-            service = deps.registry.service(descriptor["id"])
-            if service is not None:
-                try:
-                    descriptor["status"] = service.status(plugin_config)
-                except Exception:  # noqa: BLE001 - status is diagnostics only
-                    descriptor["status"] = None
+            # SEC-24: never execute a disabled service's code to render the
+            # Plugins page; its status is only meaningful when enabled.
+            if not deps.registry.is_enabled(descriptor["id"], settings):
+                descriptor["status"] = None
+            else:
+                service = deps.registry.service(descriptor["id"])
+                if service is not None:
+                    try:
+                        descriptor["status"] = service.status(plugin_config)
+                    except Exception:  # noqa: BLE001 - status is diagnostics only
+                        descriptor["status"] = None
         elif descriptor.get("kind") == "tool_source":
             # Purely local diagnostics: never start an MCP server just to
             # render the Plugins page.
