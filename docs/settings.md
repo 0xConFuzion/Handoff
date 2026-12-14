@@ -157,20 +157,64 @@ and existing llama.cpp servers.
 | Handoff folder | Where `.md` files are discovered |
 | Working directory | Where commands and agents execute |
 | Workspace root | Folder repository imports are placed under; blank uses the working directory |
-| Per-file timeout | Seconds before a stuck process is killed; `0` disables |
 | Stop on failure | Stop the queue after a failed item |
 | Plan first, then code | Run a read-only planning pass first |
 | Max tool steps | Local engines: tool-call steps per handoff (0 = unlimited, default 25) |
 | Tool approval | Local engines: `auto_safe` (default), `always`, or `never` |
-| Back up before each handoff | Snapshot the workdir before every item |
+| Back up before each handoff | Snapshots the workdir before every item |
 | Back up before each sub-step | `backup_per_substep` (default on): also snapshot before every task in a steps handoff |
 | Per-step model overrides | `enable_step_models` (default off): let a handoff and its sub-steps choose a different model |
 | Suggest models from every engine | `step_models_all_engines` (default off): include all engine model lists in the suggestions |
 | Live output detail | `quiet`, `normal`, or `verbose`: how much agent activity is shown |
-| Confine agents to the working directory | Use bubblewrap |
 
 Absolute paths are recommended. Relative paths resolve against the project
 folder.
+
+## Sandbox & limits
+
+Confinement and resource limits are grouped in their own Settings category. All
+limits default to `0` (off), so an existing install behaves exactly as before
+until you opt in.
+
+| Setting | Meaning |
+| --- | --- |
+| Confine agents to the working directory | `sandbox_runs` (default on): run every command under bubblewrap |
+| Network isolation | `off` (default), `plan_only` (read-only planning and preview passes), or `all_runs` |
+| Per-file timeout | Wall-clock seconds one handoff command may run; `0` disables |
+| Isolate process IDs | `sandbox_unshare_pid`: give the sandbox its own PID namespace |
+| Memory limit | `sandbox_memory_limit_mb`: `RLIMIT_AS` per process, in MB |
+| Max file size | `sandbox_max_file_size_mb`: `RLIMIT_FSIZE` per file, in MB |
+| CPU time limit | `sandbox_cpu_seconds`: `RLIMIT_CPU` in CPU-seconds, not wall time |
+| Max processes | `sandbox_max_procs`: `RLIMIT_NPROC`, which also stops fork bombs |
+| Max open files | `sandbox_max_open_files`: `RLIMIT_NOFILE`; `0` keeps the server default |
+| Scratch space size | `sandbox_tmpfs_size_mb`: cap on the sandbox's private `/tmp` |
+
+The filesystem boundary is bubblewrap. Resource limits are applied with
+`prlimit` from util-linux, prefixed in front of bubblewrap, so they cover the
+whole process tree the agent starts. When any limit is active `RLIMIT_CORE` is
+set to `0`, so a crashing agent cannot drop a core file. Limits still apply
+when confinement is off.
+
+If a requested layer cannot be built the run is **refused** rather than run
+unconfined: with `sandbox_runs` on and no bubblewrap, or with any limit above
+`0` and no `prlimit`. Install the missing tool or set the relevant setting back
+to `0`/off.
+
+`RLIMIT_FSIZE` caps a single file, not the total size of the working directory;
+there is no total-disk quota in this version.
+
+### Sandbox status
+
+The status note under the confinement switch reflects what was detected:
+
+- Green: **bubblewrap detected** (and **prlimit detected** when limits are on).
+  Runs are confined and limited.
+- Amber: a required tool is missing. Runs are refused until it is installed or
+  the switch/limits are turned off.
+
+The switch and status apply inside Docker as well: the image includes
+bubblewrap and `compose.yaml` lifts the seccomp and AppArmor profiles it
+needs (see [docker](docker.md)).
 
 ### Importing a repository
 
@@ -286,20 +330,6 @@ planning model past the boundary.
 
 `never` is the highest-risk setting. It gets the same amber warning treatment as
 OpenCode auto-approve, and should only be used on handoffs you trust.
-
-### Sandbox status
-
-The bubblewrap status is shown immediately below the confinement switch:
-
-- Green: **bubblewrap detected**. If the switch is on, commands run confined.
-- Amber: **bubblewrap was not found**. Runs continue unconfined even if the
-  switch is on.
-
-The switch and status apply inside Docker as well: the image includes
-bubblewrap and `compose.yaml` lifts the seccomp and AppArmor profiles it
-needs (see [docker](docker.md)).
-
-The System card also shows sandbox availability.
 
 ### Plan-then-code
 

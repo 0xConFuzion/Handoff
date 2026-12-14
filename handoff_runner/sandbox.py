@@ -16,7 +16,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable, Mapping
 
 from handoff_runner import config
 
@@ -48,6 +48,7 @@ TOOL_WRITABLE_DIRS: dict[str, tuple[str, ...]] = {
 
 _BWRAP: dict[str, object] = {"checked": False, "binary": "", "usable": False}
 _CONTAINER: dict[str, object] = {"checked": False, "inside": False}
+_PRLIMIT: dict[str, object] = {"checked": False, "binary": "", "usable": False}
 
 
 def _detect_container() -> bool:
@@ -162,6 +163,142 @@ def bwrap_available() -> bool:
     return usable
 
 
+def prlimit_available() -> bool:
+    """Return True when ``prlimit`` from util-linux is on PATH (cached)."""
+    if _PRLIMIT["checked"]:
+        return bool(_PRLIMIT["usable"])
+    _PRLIMIT["checked"] = True
+    binary = shutil.which("prlimit")
+    _PRLIMIT["binary"] = binary or ""
+    _PRLIMIT["usable"] = bool(binary)
+    return bool(binary)
+
+
+class SandboxUnavailable(RuntimeError):
+    """A requested confinement layer cannot be built on this host."""
+
+
+#: Setting key → ``prlimit`` limit name.  Every value is an integer; 0 or an
+#: empty value means "leave the current limit alone".
+LIMIT_KEYS: dict[str, str] = {
+    "sandbox_memory_limit_mb": "as_mb",
+    "sandbox_max_file_size_mb": "fsize_mb",
+    "sandbox_cpu_seconds": "cpu_s",
+    "sandbox_max_procs": "nproc",
+    "sandbox_max_open_files": "nofile",
+}
+
+
+def _coerce_limit(value: Any) -> int:
+    """Floor a stored limit to a non-negative int; garbage becomes 0 (off).
+
+    Float strings ("512.5") are floored instead of dropped so a sloppy value
+    fails toward enforcement, never toward silently unlimited.
+    """
+    try:
+        return max(0, int(float(str(value).strip() or "0")))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def limits_from_options(options: Mapping[str, Any]) -> dict[str, int]:
+    """Collect the configured resource limits from run options.
+
+    Unset, blank, non-numeric and non-positive values are dropped, so a bad
+    stored value can never silently tighten a run to something unusable.
+    """
+    limits: dict[str, int] = {}
+    for key, name in LIMIT_KEYS.items():
+        value = _coerce_limit(options.get(key) or "0")
+        if value > 0:
+            limits[name] = value
+    return limits
+
+
+def build_prlimit_prefix(limits: Mapping[str, int] | None) -> list[str]:
+    """Return a ``prlimit`` argv prefix for *limits* (empty when all off).
+
+    ``prlimit`` applies each ``RLIMIT_*`` to the process it execs, so the
+    limits are inherited by everything the agent starts.  ``RLIMIT_CORE`` is
+    always zeroed once any limit is active: a crashed agent should not drop
+    a core file into (or outside) the working directory.
+
+    Raises :class:`SandboxUnavailable` when limits are requested but the
+    ``prlimit`` binary is missing, instead of silently running unconfined.
+    """
+    values = dict(limits or {})
+    args: list[str] = []
+    as_mb = _coerce_limit(values.get("as_mb"))
+    fsize_mb = _coerce_limit(values.get("fsize_mb"))
+    cpu_s = _coerce_limit(values.get("cpu_s"))
+    nproc = _coerce_limit(values.get("nproc"))
+    nofile = _coerce_limit(values.get("nofile"))
+    if as_mb:
+        args.append(f"--as={as_mb * 1024 * 1024}")
+    if fsize_mb:
+        args.append(f"--fsize={fsize_mb * 1024 * 1024}")
+    if cpu_s:
+        args.append(f"--cpu={cpu_s}")
+    if nproc:
+        args.append(f"--nproc={nproc}")
+    if nofile:
+        args.append(f"--nofile={nofile}")
+    if not args:
+        return []
+    if not prlimit_available():
+        raise SandboxUnavailable(
+            "Resource limits need the prlimit tool (util-linux); install it "
+            "or set the limits back to 0."
+        )
+    return ["prlimit", *args, "--core=0", "--"]
+
+
+def describe_limits(limits: Mapping[str, int] | None) -> str:
+    """Human-readable one-line summary of active limits for the run log."""
+    values = dict(limits or {})
+    parts: list[str] = []
+    if _coerce_limit(values.get("as_mb")):
+        parts.append(f"memory {_coerce_limit(values['as_mb'])} MB")
+    if _coerce_limit(values.get("fsize_mb")):
+        parts.append(f"file size {_coerce_limit(values['fsize_mb'])} MB")
+    if _coerce_limit(values.get("cpu_s")):
+        parts.append(f"CPU {_coerce_limit(values['cpu_s'])} s")
+    if _coerce_limit(values.get("nproc")):
+        parts.append(f"{_coerce_limit(values['nproc'])} processes")
+    if _coerce_limit(values.get("nofile")):
+        parts.append(f"{_coerce_limit(values['nofile'])} open files")
+    return ", ".join(parts)
+
+
+def limit_argv(argv: list[str], options: Mapping[str, Any]) -> list[str]:
+    """Prefix *argv* with the configured ``prlimit`` limits, if any."""
+    prefix = build_prlimit_prefix(limits_from_options(options))
+    return [*prefix, *argv] if prefix else list(argv)
+
+
+def resolve_unshare_net(
+    options: Mapping[str, Any], *, read_only: bool = False, engine: str = ""
+) -> bool:
+    """Resolve the network-isolation mode for one command.
+
+    ``off`` (the default) keeps the host network, ``plan_only`` isolates
+    read-only planning and preview passes, and ``all_runs`` isolates every
+    command.  The legacy ``HANDOFF_UNSHARE_NET=1`` environment flag still
+    works for read-only passes so existing deployments keep their behaviour.
+    """
+    mode = str(options.get("sandbox_unshare_net") or "off").strip().lower()
+    if mode in {"all_runs", "always", "on", "1", "true"}:
+        return True
+    if mode in {"plan_only", "plan"}:
+        return bool(read_only) or engine == "preview"
+    if mode in {"off", "none", "no", "0", "false", ""}:
+        return (
+            os.environ.get("HANDOFF_UNSHARE_NET", "0").strip() == "1"
+            and (read_only or engine == "preview")
+        )
+    return False
+
+
 def wrap_command(
     argv: list[str],
     *,
@@ -171,6 +308,8 @@ def wrap_command(
     read_only: bool = False,
     protected_paths: Iterable[str | Path] = (),
     unshare_net: bool = False,
+    unshare_pid: bool = False,
+    tmpfs_size_mb: int = 0,
 ) -> list[str] | None:
     """Wrap *argv* in a bubblewrap sandbox with a controlled workdir.
 
@@ -203,9 +342,16 @@ def wrap_command(
         "--proc",
         "/proc",
         # Scratch space stays writable but is thrown away with the process.
-        "--tmpfs",
-        "/tmp",
+        # ``--size`` only applies to the next ``--tmpfs`` argument and is
+        # present in bubblewrap 0.5+.
     ]
+    try:
+        tmpfs_mb = max(0, int(float(tmpfs_size_mb or 0)))
+    except (TypeError, ValueError, OverflowError):
+        tmpfs_mb = 0
+    if tmpfs_mb > 0:
+        args += ["--size", str(tmpfs_mb * 1024 * 1024)]
+    args += ["--tmpfs", "/tmp"]
 
     # Planning sessions get the working directory read-only; code sessions get
     # it writable.  The explicit bind also keeps it visible when it lives under
@@ -280,6 +426,10 @@ def wrap_command(
     # planning pass cannot reach the network from inside the sandbox.
     if unshare_net:
         args += ["--unshare-net"]
+
+    # SEC: optional PID namespace so an agent only sees its own processes.
+    if unshare_pid:
+        args += ["--unshare-pid"]
 
     args += ["--chdir", str(workdir_path), "--", *argv]
     return args

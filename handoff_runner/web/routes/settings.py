@@ -27,7 +27,10 @@ def api_settings_get():
             "settings": helpers.public_settings(),
             "detected": config.detect_clis(),
             "llama": deps.manager.llama.status(),
-            "sandbox": {"available": sandbox.bwrap_available()},
+            "sandbox": {
+                "available": sandbox.bwrap_available(),
+                "prlimit": sandbox.prlimit_available(),
+            },
         }
     )
 
@@ -90,7 +93,16 @@ def api_settings_save():
             # An empty field in the UI means "keep the stored key".
             continue
         if key in BOOLEAN_SETTINGS:
-            updated[key] = "1" if bool(value) else "0"
+            if isinstance(value, str):
+                # bool("false") is True, so plain truthiness would store "1"
+                # for an explicit "false". Only recognised truthy words set.
+                updated[key] = (
+                    "1"
+                    if value.strip().lower() in {"1", "true", "on", "yes"}
+                    else "0"
+                )
+            else:
+                updated[key] = "1" if bool(value) else "0"
             continue
         if key in NUMERIC_SETTINGS:
             low, high = NUMERIC_SETTINGS[key]
@@ -128,6 +140,15 @@ def api_settings_save():
     }:
         return helpers.error(
             "live_output_detail must be one of: quiet, normal, verbose."
+        )
+
+    if "sandbox_unshare_net" in updated and updated["sandbox_unshare_net"] not in {
+        "off",
+        "plan_only",
+        "all_runs",
+    }:
+        return helpers.error(
+            "sandbox_unshare_net must be one of: off, plan_only, all_runs."
         )
 
     if "llama_flash_attn" in updated and updated["llama_flash_attn"] not in {
@@ -327,6 +348,9 @@ def api_settings_save():
             "files": helpers.queue_payload(),
             "detected": config.detect_clis(),
             "llama": deps.manager.llama.status(),
-            "sandbox": {"available": sandbox.bwrap_available()},
+            "sandbox": {
+                "available": sandbox.bwrap_available(),
+                "prlimit": sandbox.prlimit_available(),
+            },
         }
     )

@@ -105,6 +105,7 @@ def test_settings_sections_are_ordered_and_jumpable(e2e_page):
     assert order == [
         "settings-engine",
         "settings-workspace",
+        "settings-sandbox",
         "settings-data",
         "settings-performance",
         "settings-plugins",

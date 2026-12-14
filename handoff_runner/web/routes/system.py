@@ -29,6 +29,7 @@ def api_system():
             },
             "sandbox": {
                 "available": sandbox.bwrap_available(),
+                "prlimit": sandbox.prlimit_available(),
                 "container": sandbox.in_container(),
             },
             "gpu": llama_installer.detect_gpu(),

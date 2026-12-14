@@ -642,7 +642,7 @@ function renderEngineCard() {
 
   if (S.settings.plan_then_code) hint += ' Plan → code mode is on.';
   if (S.sandbox && S.sandbox.available === false && S.settings.sandbox_runs) {
-    hint += ' Bubblewrap is not installed, so confinement is not enforced.';
+    hint += ' Bubblewrap is not installed, so runs are refused while confinement is on.';
   }
   $('#engineName').textContent = name;
   $('#engineModel').textContent = model;
@@ -3670,13 +3670,37 @@ function renderSettingsSafety() {
   if (sandboxRow) sandboxRow.hidden = false;
   if (sandboxNote) {
     const available = S.sandbox ? S.sandbox.available !== false : true;
+    const prlimit = S.sandbox ? S.sandbox.prlimit !== false : true;
     const on = form.elements.sandbox_runs ? form.elements.sandbox_runs.checked : false;
-    sandboxNote.className = 'safety-note' + (available ? ' is-ok' : ' is-warning');
+    const limitKeys = [
+      'sandbox_memory_limit_mb',
+      'sandbox_max_file_size_mb',
+      'sandbox_cpu_seconds',
+      'sandbox_max_procs',
+      'sandbox_max_open_files',
+      'sandbox_tmpfs_size_mb',
+    ];
+    const limitsOn = limitKeys.some((key) => {
+      const element = form.elements[key];
+      return element && Number(element.value) > 0;
+    });
+    const warning = !available || (limitsOn && !prlimit);
+    sandboxNote.className = 'safety-note' + (warning ? ' is-warning' : ' is-ok');
     sandboxNote.hidden = false;
-    if (available) {
-      sandboxNote.textContent = on ? 'bubblewrap detected. Commands are confined to the working directory.' : 'bubblewrap detected. Turn this on to confine agents.';
+    if (!available) {
+      sandboxNote.textContent = on
+        ? 'bubblewrap was not found. Runs are refused while confinement is on; install bubblewrap or turn this off.'
+        : 'bubblewrap was not found. Confinement is off, so agents run unconfined.';
+    } else if (limitsOn && !prlimit) {
+      sandboxNote.textContent = 'prlimit (util-linux) was not found. Runs are refused while a resource limit is above 0; install it or set the limits back to 0.';
+    } else if (limitsOn) {
+      sandboxNote.textContent = on
+        ? 'bubblewrap and prlimit detected. Commands are confined and limited.'
+        : 'prlimit detected. Commands are limited but not confined to the working directory.';
     } else {
-      sandboxNote.textContent = 'bubblewrap was not found. Runs continue without confinement, even when this is on.';
+      sandboxNote.textContent = on
+        ? 'bubblewrap detected. Commands are confined to the working directory.'
+        : 'bubblewrap detected. Turn this on to confine agents.';
     }
   }
 }

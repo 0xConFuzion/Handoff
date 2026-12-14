@@ -37,7 +37,7 @@ def test_settings_schema_fields_present():
 
 def test_settings_schema_sections():
     """Only known sections are used."""
-    expected_sections = {"general", "model", "backup", "performance"}
+    expected_sections = {"general", "model", "backup", "performance", "sandbox"}
     schema_sections = {field["section"] for field in SETTINGS_SCHEMA}
     assert schema_sections.issubset(expected_sections), (
         f"Invalid sections found: {schema_sections - expected_sections}"
@@ -83,6 +83,12 @@ LEGACY_NUMERIC = {
     "local_top_k",
     "local_top_p",
     "local_repeat_penalty",
+    "sandbox_memory_limit_mb",
+    "sandbox_max_file_size_mb",
+    "sandbox_cpu_seconds",
+    "sandbox_max_procs",
+    "sandbox_max_open_files",
+    "sandbox_tmpfs_size_mb",
 }
 
 LEGACY_BOOLEAN = {
@@ -93,6 +99,7 @@ LEGACY_BOOLEAN = {
     "backup_before_run",
     "backup_per_substep",
     "sandbox_runs",
+    "sandbox_unshare_pid",
     "plan_then_code",
     "enable_step_models",
     "step_models_all_engines",

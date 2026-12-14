@@ -35,9 +35,15 @@ operators can decide what to enable.
   plugins, templates, and static assets are re-mounted read-only so an agent
   cannot patch its supervisor. During read-only planning passes the tool
   config dirs are mounted read-only (or omitted when missing).
-- **Optional network isolation**: set `HANDOFF_UNSHARE_NET=1` (or the
-  `sandbox_unshare_net` run option) to add `bwrap --unshare-net` to
-  read-only / preview passes. Best-effort: requires user namespaces.
+- **Optional network isolation**: `sandbox_unshare_net` adds
+  `bwrap --unshare-net` to read-only / preview passes (`plan_only`) or every
+  run (`all_runs`). The legacy `HANDOFF_UNSHARE_NET=1` environment flag still
+  isolates read-only passes. Best-effort: requires user namespaces.
+- **Resource limits** (`handoff_runner/sandbox.py`): optional `prlimit` limits
+  (`RLIMIT_AS`, `RLIMIT_FSIZE`, `RLIMIT_CPU`, `RLIMIT_NPROC`, `RLIMIT_NOFILE`,
+  plus a capped private `/tmp`) applied to every agent process tree. `0`/off
+  is the default. A requested limit without `prlimit`, like a requested
+  sandbox without `bwrap`, refuses the run instead of running unconfined.
 - **Binary policy** (`handoff_runner/binary_policy.py`): helper binaries must
   not live under app-controlled folders (workdir, handoff dir, data, models),
   except the managed llama.cpp builds the installer verifies.
@@ -51,7 +57,8 @@ operators can decide what to enable.
 
 ## Operator guidance
 
-- Keep confinement on; install `bwrap` where missing.
+- Keep confinement on; install `bwrap` (and `prlimit` when using limits) where
+  missing.
 - Review plugin permissions before enabling; disable what you do not use.
 - Prefer `--file` attachments over inline content (the app now always uses
   `--file` for OpenCode runs); treat process lists as observable.

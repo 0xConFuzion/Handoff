@@ -468,6 +468,26 @@ def _truthy_setting(value: Any) -> bool:
     return str(value).strip().lower() in {"1", "true", "on", "yes"}
 
 
+def _sandbox_setting_enabled(value: Any) -> bool:
+    """Confinement switch with fail-closed parsing (see runner._sandbox_enabled)."""
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return True
+    text = str(value).strip().lower()
+    if text in {"0", "false", "no", "off", "none", ""}:
+        return False
+    return True
+
+
+def _int_setting(value: Any, default: int = 0) -> int:
+    """Lenient non-negative integer for run options; bad values use *default*."""
+    try:
+        return max(0, int(float(str(value).strip() or str(default))))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 def _check_string(value: Any, label: str, limit: int) -> str:
     if not isinstance(value, str):
         raise ToolValidationError(f"{label} must be a string.")
@@ -655,7 +675,7 @@ class ToolExecutor:
             else self.options.get("tool_command_timeout", 600)
         )
         if sandbox_enabled is None:
-            sandbox_enabled = bool(self.options.get("sandbox_runs", True))
+            sandbox_enabled = _sandbox_setting_enabled(self.options.get("sandbox_runs", True))
         self.sandbox_enabled = bool(sandbox_enabled)
         # MCP tool sources are (source, config) pairs contributed by plugins.
         # Their tool lists are fetched lazily, exactly once per executor.
@@ -1695,6 +1715,7 @@ class ToolExecutor:
             shutil.which("sh") or "/bin/sh"
         )
         wrapped: list[str] | None = None
+        limits = sandbox.limits_from_options(options)
         if self.sandbox_enabled:
             protected: list[Path] = [file_path.parent]
             for key in ("data_dir", "backups_dir", "models_dir"):
@@ -1709,20 +1730,41 @@ class ToolExecutor:
                     tool=_tool_name(command),
                     read_only=read_only,
                     protected_paths=protected,
+                    unshare_net=sandbox.resolve_unshare_net(
+                        options, read_only=read_only, engine=engine
+                    ),
+                    unshare_pid=_truthy_setting(options.get("sandbox_unshare_pid")),
+                    tmpfs_size_mb=_int_setting(options.get("sandbox_tmpfs_size_mb")),
                 )
-            except Exception:  # noqa: BLE001 - fall back to an unwrapped run
+            except Exception:  # noqa: BLE001 - normalized to a refusal below
                 wrapped = None
-            if wrapped is None and sandbox.bwrap_available():
+            if wrapped is None:
+                # Same rule as the queue runner: a requested sandbox that
+                # cannot be built is a refusal, never a silent unconfined run.
                 self._log(
-                    "Tool sandbox unavailable for this command; running unconfined.",
+                    "Sandbox was requested but could not be built; refusing to "
+                    "run the command unconfined.",
                     "error",
                 )
+                return "failed", None, "Sandbox unavailable; command refused"
+            try:
+                wrapped = sandbox.limit_argv(wrapped, options)
+            except sandbox.SandboxUnavailable as exc:
+                self._log(str(exc), "error")
+                return "failed", None, str(exc)
         if wrapped is not None:
             launch: Any = wrapped
             launch_options: dict[str, Any] = {"shell": False}
         else:
             launch = command
             launch_options = {"shell": True, "executable": shell}
+            if limits:
+                try:
+                    launch = sandbox.limit_argv([shell, "-c", command], options)
+                except sandbox.SandboxUnavailable as exc:
+                    self._log(str(exc), "error")
+                    return "failed", None, str(exc)
+                launch_options = {"shell": False}
 
         try:
             proc = subprocess.Popen(

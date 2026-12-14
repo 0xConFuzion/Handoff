@@ -307,6 +307,35 @@ def _tool_name(command: str) -> str:
     return ""
 
 
+def _truthy_option(value: Any) -> bool:
+    return str(value).strip().lower() in {"1", "true", "on", "yes"}
+
+
+def _sandbox_enabled(value: Any) -> bool:
+    """Is confinement on? Fail-closed: only explicit falsy values turn it off.
+
+    ``bool("0")`` is True, so a naive truthiness check would confine when the
+    setting holds the string "0" — safe but wrong — and worse, a naive
+    allowlist check would *unconfine* on any unknown string. Unknown values
+    keep confinement on; only 0/false/no/off/blank turn it off.
+    """
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return True
+    text = str(value).strip().lower()
+    if text in {"0", "false", "no", "off", "none", ""}:
+        return False
+    return True
+
+
+def _int_option(value: Any) -> int:
+    try:
+        return max(0, int(float(str(value).strip() or "0")))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 class RunManager:
     """Owns the background runner thread and fans events out to SSE clients."""
 
@@ -1702,6 +1731,22 @@ class RunManager:
                     "system",
                 )
 
+            limits = sandbox.limits_from_options(options)
+            if limits:
+                if sandbox.prlimit_available():
+                    self._log(
+                        None,
+                        f"Resource limits active · {sandbox.describe_limits(limits)}",
+                        "system",
+                    )
+                else:
+                    self._log(
+                        None,
+                        "Resource limits are configured but prlimit is missing; "
+                        "runs will be refused until it is installed.",
+                        "error",
+                    )
+
             backup_value = str(options.get("backups_dir") or "").strip()
             backups_root = Path(backup_value).expanduser() if backup_value else None
             backup_enabled = bool(options.get("backup_before_run", True)) and bool(
@@ -2199,20 +2244,14 @@ class RunManager:
         )
         wrapped: list[str] | None = None
         sandbox_error = ""
-        if bool(options.get("sandbox_runs", True)):
+        limits = sandbox.limits_from_options(options)
+        if _sandbox_enabled(options.get("sandbox_runs", True)):
             protected = [file_path.parent]
             for key in ("data_dir", "backups_dir", "models_dir"):
                 value = str(options.get(key) or "")
                 if value:
                     protected.append(Path(value))
             try:
-                # SEC-8: optional --unshare-net for plan/preview. Enabled via
-                # the sandbox_unshare_net run option or HANDOFF_UNSHARE_NET=1;
-                # read-only passes are the intended users.
-                unshare = bool(options.get("sandbox_unshare_net")) or (
-                    os.environ.get("HANDOFF_UNSHARE_NET", "0").strip() == "1"
-                    and (read_only or engine == "preview")
-                )
                 wrapped = sandbox.wrap_command(
                     [shell, "-c", command],
                     workdir=workdir,
@@ -2220,7 +2259,11 @@ class RunManager:
                     tool=_tool_name(command),
                     read_only=read_only,
                     protected_paths=protected,
-                    unshare_net=unshare,
+                    unshare_net=sandbox.resolve_unshare_net(
+                        options, read_only=read_only, engine=engine
+                    ),
+                    unshare_pid=_truthy_option(options.get("sandbox_unshare_pid")),
+                    tmpfs_size_mb=_int_option(options.get("sandbox_tmpfs_size_mb")),
                 )
             except Exception as exc:  # noqa: BLE001 - keep the reason for the log
                 wrapped = None
@@ -2233,9 +2276,22 @@ class RunManager:
                 if sandbox_error:
                     message += f" ({sandbox_error})"
                 raise RunnerError(message)
-
-        if wrapped is not None:
+            # Resource limits apply inside (and to) the sandbox's command.
+            try:
+                wrapped = sandbox.limit_argv(wrapped, options)
+            except sandbox.SandboxUnavailable as exc:
+                raise RunnerError(str(exc)) from exc
             return env, wrapped, {"shell": False}
+
+        # Limits are independent of the filesystem boundary: they still apply
+        # when confinement is off, so the settings never promise enforcement
+        # the run does not get.
+        if limits:
+            try:
+                launch = sandbox.limit_argv([shell, "-c", command], options)
+            except sandbox.SandboxUnavailable as exc:
+                raise RunnerError(str(exc)) from exc
+            return env, launch, {"shell": False}
         return env, command, {
             "shell": True,
             "executable": shell if Path(shell).exists() else None,
