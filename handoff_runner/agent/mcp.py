@@ -11,11 +11,9 @@ policy helper subprocesses get).
 from __future__ import annotations
 
 import json
-import os
 import queue
 import re
 import shlex
-import signal
 import subprocess
 import threading
 import time
@@ -27,6 +25,7 @@ from urllib.parse import urlparse
 
 from handoff_runner.envpolicy import allowlisted_environ
 from handoff_runner.plugin_api import BaseToolSource
+from handoff_runner.tasks import kill_process_group, process_group_id
 
 MCP_PROTOCOL_VERSION = "2025-06-18"
 MAX_LINE_BYTES = 4 * 1024 * 1024
@@ -422,9 +421,8 @@ class _StdioClient:
 
     @staticmethod
     def _stop_process(proc: subprocess.Popen) -> None:
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-        except (ProcessLookupError, PermissionError, OSError):
+        pgid = process_group_id(proc.pid)
+        if pgid is None or not kill_process_group(pgid):
             try:
                 proc.terminate()
             except Exception:  # noqa: BLE001
@@ -432,9 +430,8 @@ class _StdioClient:
         try:
             proc.wait(timeout=5)
         except Exception:  # noqa: BLE001
-            try:
-                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-            except (ProcessLookupError, PermissionError, OSError):
+            pgid = process_group_id(proc.pid)
+            if pgid is None or not kill_process_group(pgid, kill=True):
                 try:
                     proc.kill()
                 except Exception:  # noqa: BLE001
