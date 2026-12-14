@@ -99,25 +99,53 @@ def test_cannot_mint_session_without_the_bootstrap_token(anon_client, client):
     response = anon_client.get("/first-run?bootstrap=attacker-guess")
     assert response.status_code == 403
     assert "Set-Cookie" not in response.headers
+    response = anon_client.post("/first-run", data={"bootstrap": "attacker-guess"})
+    assert response.status_code == 403
+    assert "Set-Cookie" not in response.headers
     # Failed attempts leave the real token usable.
-    response = anon_client.get(f"/first-run?{app_module.control.bootstrap_query()}")
+    response = anon_client.post(
+        "/first-run", data={"bootstrap": app_module.control.bootstrap_token}
+    )
+    assert response.status_code == 302
+    assert auth.COOKIE_NAME in response.headers.get("Set-Cookie", "")
+
+
+def test_opening_the_url_does_not_consume_the_token(client):
+    # Prefetchers, antivirus scanners, and opening the URL in a second
+    # browser only GET. The sign-in form renders without burning the
+    # single use; the explicit POST below still mints the session.
+    test_client, app_module, _tmp = client
+    query = app_module.control.bootstrap_query()
+    first = test_client.get(f"/first-run?{query}")
+    assert first.status_code == 200
+    assert "Set-Cookie" not in first.headers
+    assert 'id="firstRunSignin"' in first.get_data(as_text=True)
+    second = test_client.get(f"/first-run?{query}")
+    assert second.status_code == 200
+    response = test_client.post(
+        "/first-run", data={"bootstrap": app_module.control.bootstrap_token}
+    )
     assert response.status_code == 302
     assert auth.COOKIE_NAME in response.headers.get("Set-Cookie", "")
 
 
 def test_bootstrap_token_is_single_use(client):
     test_client, app_module, _tmp = client
-    query = app_module.control.bootstrap_query()
-    assert test_client.get(f"/first-run?{query}").status_code == 302
+    token = app_module.control.bootstrap_token
+    assert test_client.post("/first-run", data={"bootstrap": token}).status_code == 302
     # The token rotated on success; a replay mints no session.
-    response = test_client.get(f"/first-run?{query}")
+    response = test_client.post("/first-run", data={"bootstrap": token})
     assert response.status_code == 403
     assert "Set-Cookie" not in response.headers
+    # The rotated token no longer renders the form either.
+    assert test_client.get(f"/first-run?bootstrap={token}").status_code == 403
 
 
 def test_bootstrap_cookie_is_broader_safe(client):
     test_client, app_module, _tmp = client
-    response = test_client.get(f"/first-run?{app_module.control.bootstrap_query()}")
+    response = test_client.post(
+        "/first-run", data={"bootstrap": app_module.control.bootstrap_token}
+    )
     cookie = response.headers["Set-Cookie"]
     assert "HttpOnly" in cookie
     assert "SameSite=Strict" in cookie

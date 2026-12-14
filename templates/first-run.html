@@ -35,15 +35,27 @@
     {% if error %}
     <p class="error">{{ error }}</p>
     {% endif %}
+    {% if token and not error %}
+    <p>
+      This link is valid. Press the button to sign <strong>this browser</strong> in.
+      The link stops working afterwards, so open it in the browser you will
+      actually use.
+    </p>
+    <form method="post" action="/first-run">
+      <input type="hidden" name="bootstrap" value="{{ token }}">
+      <button type="submit" id="firstRunSignin" style="font: inherit; padding: .6em 1.4em; border-radius: 8px; border: 1px solid currentColor; background: transparent; cursor: pointer;">Sign in this browser</button>
+    </form>
+    {% endif %}
     <p>
       This server is locked. Handoff Runner only accepts commands from an
       operator session, so it cannot be driven by the coding agents it runs.
     </p>
     <p>
       Open the <strong>first-run URL</strong> printed in the terminal where
-      <code>python -m app</code> (or <code>python app.py</code>) started. The
-      link is single-use: it signs this browser in and then stops working, and
-      it expires if not opened within a few minutes.
+      <code>python -m app</code> (or <code>python app.py</code>) started, then
+      press <strong>Sign in this browser</strong>. The link is single-use: it
+      signs this browser in and then stops working, and it expires if not
+      opened within a few minutes.
     </p>
     <p>
       If you missed it, restart the app to print a fresh first-run URL.

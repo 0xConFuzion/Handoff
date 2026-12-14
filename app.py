@@ -148,15 +148,39 @@ def _guard_request():
 
 @app.get("/first-run")
 def first_run():
-    """Exchange the one-time bootstrap token for an operator session.
+    """Show the operator check-in page, with a sign-in button for live tokens.
 
     The token arrives only as a query parameter of the URL the operator read
-    from the terminal; it is rotated the moment it is consumed, and the
+    from the terminal.  Rendering the button does NOT consume the token, so
+    prefetchers, antivirus scanners, and opening the URL in a second browser
+    cannot burn the single use — only the explicit POST below does.  The
     resulting session cookie is HttpOnly + SameSite=Strict so pages and
     agent processes can neither read nor replay it.
     """
+    from flask import render_template, request
+    token = request.args.get("bootstrap") or ""
+    if not token or not control.check_bootstrap(token):
+        return (
+            render_template(
+                "first-run.html",
+                version=config.VERSION,
+                error="That first-run link is invalid, expired, or was already used.",
+            ),
+            403,
+        )
+    return render_template(
+        "first-run.html", version=config.VERSION, error="", token=token
+    )
+
+
+@app.post("/first-run")
+def first_run_exchange():
+    """Exchange the one-time bootstrap token for an operator session."""
     from flask import make_response, redirect, render_template, request
-    session_id = control.consume_bootstrap(request.args.get("bootstrap"))
+    payload = request.get_json(silent=True) if request.is_json else None
+    token = (payload or {}).get("bootstrap") if payload else None
+    token = token or request.form.get("bootstrap") or ""
+    session_id = control.consume_bootstrap(token)
     if not session_id:
         return (
             render_template(
@@ -252,7 +276,7 @@ def main() -> None:
     if extra_hosts:
         print(f"  LAN opt-in: extra allowed Hosts: {', '.join(sorted(extra_hosts))}")
         print("  (Every visitor still needs the one-time first-run sign-in.)\n")
-    print(f"  First run: open this URL to sign in (single-use, expires in a few minutes):")
+    print(f"  First run: open this URL and press Sign in (single-use, expires in a few minutes):")
     print(f"  {bootstrap_url}\n")
     print(f"  Handoffs: {resolve_dir(raw_settings()['handoff_dir'])}")
     print(f"  Engine:   {raw_settings()['engine']}\n")

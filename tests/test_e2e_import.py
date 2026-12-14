@@ -56,15 +56,26 @@ def app_server(tmp_path):
     url = f"http://127.0.0.1:{server.server_address[1]}"
     try:
         # The urllib side of the tests needs the operator session too.
-        # Exchange one bootstrap token for a cookie; the browser pages each
-        # consume their own through the still-current token on ``app_module``.
+        # Exchange one bootstrap token for a cookie (POST consumes the
+        # single use; merely opening the URL would not); the browser pages
+        # each consume their own through the still-current token on
+        # ``app_module``.
         import http.cookiejar
+        from urllib.parse import urlencode
 
         jar = http.cookiejar.CookieJar()
         opener = urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(jar)
         )
         opener.open(f"{url}/first-run?{app_module.control.bootstrap_query()}").read()
+        opener.open(
+            urllib.request.Request(
+                f"{url}/first-run",
+                data=urlencode(
+                    {"bootstrap": app_module.control.bootstrap_token}
+                ).encode(),
+            )
+        ).read()
         cookie = "; ".join(f"{c.name}={c.value}" for c in jar)
         yield url, handoffs, app_module, cookie
     finally:
@@ -81,6 +92,9 @@ def _open_app(page, base_url: str, app_module) -> None:
         f"{base_url}/first-run?{app_module.control.bootstrap_query()}",
         wait_until="networkidle",
     )
+    # The URL only renders the button; the explicit POST consumes the token.
+    page.click("#firstRunSignin")
+    page.wait_for_url(f"{base_url}/", wait_until="networkidle")
     page.goto(base_url, wait_until="networkidle")
 
 
