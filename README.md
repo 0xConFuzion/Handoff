@@ -10,7 +10,7 @@ Handoff Runner is a small local web app that turns a folder of markdown handoff 
 
 No accounts, no cloud service, no frontend build step. Flask, SQLite, and a browser.
 
-**Current version:** 0.1.0.beta · **[Documentation](docs/README.md)**
+**Current version:** 0.1.0.alpha · **[Documentation](docs/README.md)**
 
 ---
 
@@ -41,7 +41,7 @@ pip install -r requirements.txt
 At startup the app prints a **first-run URL** and opens it in your browser:
 
 ```text
-  Handoff Runner 0.1.0.beta
+  Handoff Runner 0.1.0.alpha
   http://127.0.0.1:8765
 
   First run: open this URL to sign in (single-use, expires in a few minutes):

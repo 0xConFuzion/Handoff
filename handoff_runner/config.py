@@ -17,7 +17,7 @@ TOOLS_DIR = DATA_DIR / "tools"
 DB_PATH = DATA_DIR / "app.db"
 
 APP_NAME = "Handoff Runner"
-VERSION = "0.1.0.beta"
+VERSION = "0.1.0.alpha"
 
 #: Overrides the default working directory for a fresh install. The Docker
 #: compose files set it to the bind-mounted project folder (``/workspace``).
