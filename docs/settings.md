@@ -160,7 +160,7 @@ and existing llama.cpp servers.
 | Stop on failure | Stop the queue after a failed item |
 | Plan first, then code | Run a read-only planning pass first |
 | Max tool steps | Local engines: tool-call steps per handoff (0 = unlimited, default 25) |
-| Tool approval | Local engines: `auto_safe` (default), `always`, or `never` |
+| Tool approval | Local engines: `auto_safe` (default), `always`, `never`, or `command_review` |
 | Back up before each handoff | Snapshots the workdir before every item |
 | Back up before each sub-step | `backup_per_substep` (default on): also snapshot before every task in a steps handoff |
 | Per-step model overrides | `enable_step_models` (default off): let a handoff and its sub-steps choose a different model |
@@ -312,6 +312,15 @@ agent loop. The model can call these tools:
 | `auto_safe` (default) | Reads run automatically; writes and commands ask first |
 | `always` | Every tool call asks first |
 | `never` | No prompts — the model can write and run commands unattended |
+| `command_review` | Shell commands go through the Command Review service first (see below); everything else prompts like `auto_safe` |
+
+Selecting `command_review` enables the Command Review service in `auto` mode:
+its deterministic judge may allow proven-safe commands or deny
+proven-dangerous ones (bounded by `auto_max_per_run`), trusted read-only MCP
+tools are auto-allowed, and anything uncertain still prompts you — with an
+`auto_timeout_seconds` backstop (default 30s, `0` disables) after which an
+undecided approval is allowed and logged. Denials carry the judge's reason back
+to the agent. Details: [Command Review](../plugins/command-review/README.md).
 
 When a tool needs approval, the Runner shows a banner with the tool name, the
 pretty-printed arguments or command, and three actions: **Allow**, **Allow for
