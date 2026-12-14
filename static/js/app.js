@@ -50,6 +50,7 @@ const S = {
   installOptions: null,
   workspaceImport: {},
   modelDownload: {},
+  prevDownloads: [],
   plugins: [],
   models: { source: '', sources: [], sourceSignature: '', loaded: false, query: '', sort: 'downloads', skip: 0, models: [], detail: null, loading: false, hasMore: false },
   version: '',
@@ -4645,6 +4646,7 @@ function renderModelDownload(status) {
     }
     if (!active && (state.state === 'done' || state.state === 'error' || state.state === 'cancelled')) {
       renderModelBrowser();
+      loadPreviousDownloads();
     }
   }
   renderModelDownloadState(state);
@@ -4894,6 +4896,84 @@ function renderModelDownloadState(state) {
     (state.percent != null ? ' · ' + state.percent + '%' : '');
 }
 
+/* -- Previous / interrupted downloads (SEC-7) ------------------------------- */
+async function loadPreviousDownloads() {
+  const container = document.getElementById('modelDownloadsPrevious');
+  if (!container) return;
+  try {
+    const data = await api('/api/downloads');
+    S.prevDownloads = data.downloads || [];
+  } catch (error) {
+    S.prevDownloads = [];
+  }
+  renderPreviousDownloads();
+}
+
+function renderPreviousDownloads() {
+  const container = document.getElementById('modelDownloadsPrevious');
+  if (!container) return;
+  const entries = (S.prevDownloads || []).filter((entry) => entry && (entry.manifest || entry.orphan || entry.repo));
+  if (!entries.length) {
+    container.innerHTML = '';
+    return;
+  }
+  container.innerHTML =
+    '<div class="hf-files"><div class="hf-model-head"><h3>Previous downloads</h3>' +
+    '<p class="hint">Interrupted downloads keep partial data and resume automatically.</p></div>' +
+    entries.map((entry) => {
+      if (entry.orphan) {
+        const name = String(entry.path || '').split('/').pop();
+        return '<div class="hf-file-row"><div class="hf-file-main">' +
+          '<strong title="' + esc(entry.path || '') + '">' + esc(name || 'partial file') + '</strong>' +
+          '<span class="hint">Orphaned partial · ' + esc(formatBytes(entry.bytes || 0)) + '</span></div>' +
+          '<button class="btn btn-small btn-secondary" type="button" data-dl-delete="' + esc(entry.path || '') + '">Delete</button></div>';
+      }
+      const repo = entry.repo || '';
+      const files = entry.files || [];
+      const first = files[0] || entry.file || '';
+      const state = entry.state || '';
+      const label = repo + (first ? ' · ' + first : '');
+      const manifest = entry.manifest || '';
+      const sourceId = entry.source_id || '';
+      const resumeBtn = (sourceId && repo && first && !modelDownloadActive())
+        ? '<button class="btn btn-small btn-primary" type="button" data-dl-resume-source="' + esc(sourceId) + '" data-dl-resume-repo="' + esc(repo) + '" data-dl-resume-file="' + esc(first) + '">Resume</button>'
+        : '';
+      const deleteBtn = manifest
+        ? '<button class="btn btn-small btn-secondary" type="button" data-dl-delete="' + esc(manifest) + '">Delete</button>'
+        : '';
+      return '<div class="hf-file-row"><div class="hf-file-main">' +
+        '<strong title="' + esc(label) + '">' + esc(first || repo || 'download') + '</strong>' +
+        '<span class="hint">' + esc(repo) + (state ? ' · ' + state : '') + (files.length > 1 ? ' · ' + files.length + ' files' : '') + '</span></div>' +
+        resumeBtn + deleteBtn + '</div>';
+    }).join('') + '</div>';
+}
+
+async function resumePreviousDownload(sourceId, repo, filename) {
+  if (modelDownloadActive()) {
+    toast('A model download is already in progress.', 'info');
+    return;
+  }
+  try {
+    const data = await api('/api/model-sources/' + encodeURIComponent(sourceId) + '/download', { method: 'POST', body: { repo_id: repo, filename } });
+    renderModelDownload(data);
+    toast('Model download resumed.', 'info');
+    modelSetStatus('Downloading ' + filename + '…');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function deletePreviousDownload(path) {
+  try {
+    const data = await api('/api/downloads', { method: 'DELETE', body: { path } });
+    S.prevDownloads = data.downloads || [];
+    renderPreviousDownloads();
+    toast('Download data deleted.', 'info');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
 function ensureModelState() {
   if (!S.models.sources) S.models.sources = [];
   if (!S.models.source && S.models.sources.length) S.models.source = S.models.sources[0].id;
@@ -5088,6 +5168,7 @@ function loadModelsTab() {
   });
   loadLocalModels();
   renderModelDownload(S.modelDownload);
+  loadPreviousDownloads();
   
   // Set up event listeners for filters
   const localSearch = $('#localModelSearch');
@@ -5162,6 +5243,19 @@ function bindModelsTab() {
     loadModelsTab();
     toast('Models refreshed.', 'info');
   });
+  const prev = $('#modelDownloadsPrevious');
+  if (prev && !prev.dataset.bound) {
+    prev.dataset.bound = '1';
+    prev.addEventListener('click', (event) => {
+      const resume = event.target.closest('[data-dl-resume-source]');
+      if (resume) {
+        resumePreviousDownload(resume.dataset.dlResumeSource, resume.dataset.dlResumeRepo, resume.dataset.dlResumeFile);
+        return;
+      }
+      const del = event.target.closest('[data-dl-delete]');
+      if (del) deletePreviousDownload(del.dataset.dlDelete);
+    });
+  }
   const openPlugins = $('#modelsOpenPlugins');
   if (openPlugins) openPlugins.addEventListener('click', () => setTab('settings'));
   
