@@ -307,6 +307,63 @@ class TestHandoffPublishConfinement:
 
         assert _confined(tmp_path, "note (1).md") == tmp_path / "note (1).md"
 
+    def test_confined_refuses_preexisting_symlink_leaf(self, tmp_path):
+        """A planted symlink leaf resolves outside and is skipped like a
+        collision, landing on the next free name (alerts #5-#9)."""
+        from handoff_runner.file_names import write_text_unique
+
+        outside = tmp_path / "outside.md"
+        outside.write_text("keep me", encoding="utf-8")
+        try:
+            (tmp_path / "note.md").symlink_to(outside)
+        except OSError:
+            pytest.skip("symlinks unavailable")
+        result = write_text_unique(tmp_path, "note.md", "new content")
+        assert result.name == "note (2).md"
+        assert result.read_text() == "new content"
+        assert outside.read_text() == "keep me"
+
+    def test_confined_refuses_symlinked_subdir_escape(self, tmp_path):
+        """A symlinked intermediate dir must not smuggle the path out."""
+        from handoff_runner.file_names import _confined
+
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (tmp_path / "sub").symlink_to(outside, target_is_directory=True)
+        with pytest.raises(RuntimeError, match="outside the handoff folder"):
+            _confined(tmp_path, "sub/evil.md")
+
+    def test_fallback_does_not_follow_planted_symlink(self, tmp_path, monkeypatch):
+        """Without hard links, an ELOOP from the exclusive open reads as a
+        collision (not a crash) and never a followed write."""
+        import errno as _errno
+        import os as _os
+
+        from handoff_runner.file_names import write_text_unique
+
+        real_open = _os.open
+
+        def no_link(src, dst):
+            raise OSError(_errno.EPERM, "hard links unavailable here")
+
+        def eloop_once(path, flags, mode=0o600):
+            if str(path).endswith("note.md") and _os.path.islink(path):
+                raise OSError(_errno.ELOOP, "too many levels of symbolic links")
+            return real_open(path, flags, mode)
+
+        monkeypatch.setattr(_os, "link", no_link)
+        monkeypatch.setattr(_os, "open", eloop_once)
+        outside = tmp_path / "outside.md"
+        outside.write_text("keep me", encoding="utf-8")
+        try:
+            (tmp_path / "note.md").symlink_to(outside)
+        except OSError:
+            pytest.skip("symlinks unavailable")
+        result = write_text_unique(tmp_path, "note.md", "new content")
+        assert result.name == "note (2).md"
+        assert result.read_text() == "new content"
+        assert outside.read_text() == "keep me"
+
     def test_write_text_unique_defaults_to_owner_only(self, tmp_path):
         import stat as stat_module
 

@@ -80,6 +80,12 @@ def write_text_unique(
         for index in range(1, 1000):
             leaf = sanitized_filename if index == 1 else f"{stem} ({index}){suffix}"
             candidate = _confined(directory, leaf)
+            resolved = (directory / leaf).resolve()
+            if resolved != directory and directory not in resolved.parents:
+                # A planted symlink (or symlinked parent) would take this
+                # name outside the folder. Treat it like a collision and try
+                # the next suffix instead of following it or failing.
+                continue
             try:
                 # link() is an atomic no-replace publish. The .tmp file is not
                 # discovered as a handoff, so readers never see partial content.
@@ -96,6 +102,12 @@ def write_text_unique(
                     try:
                         final_fd = os.open(candidate, flags, mode)
                     except FileExistsError:
+                        continue
+                    except OSError as open_exc:
+                        if open_exc.errno != getattr(errno, "ELOOP", None):
+                            raise
+                        # A symlink appeared (or was planted) at the candidate:
+                        # never follow it, try the next suffix instead.
                         continue
                     try:
                         with os.fdopen(final_fd, "w", encoding=encoding, newline="\n") as handle:

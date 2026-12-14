@@ -68,7 +68,7 @@ def test_settings_form_field_structure():
 
 def test_settings_sections():
     """Test that only known sections are used."""
-    expected_sections = {"general", "model", "backup", "performance"}
+    expected_sections = {"general", "model", "backup", "performance", "sandbox"}
     schema_sections = {field["section"] for field in SETTINGS_SCHEMA}
     assert schema_sections.issubset(expected_sections), (
         f"Invalid sections found: {schema_sections - expected_sections}"

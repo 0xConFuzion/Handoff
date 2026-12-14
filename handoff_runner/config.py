@@ -217,7 +217,20 @@ def default_settings() -> dict[str, str]:
         "stop_on_failure": "1",
         "backup_before_run": "1",
         "backup_per_substep": "1",
+        # Sandbox & limits.  Every limit is off by default (0 / "off") so an
+        # existing install keeps exactly the behaviour it had before these
+        # settings existed.  They are enforced with ``prlimit`` on the agent
+        # process; ``sandbox_unshare_net``/``sandbox_unshare_pid`` extend the
+        # bubblewrap boundary itself.
         "sandbox_runs": "1",
+        "sandbox_memory_limit_mb": "0",
+        "sandbox_max_file_size_mb": "0",
+        "sandbox_cpu_seconds": "0",
+        "sandbox_max_procs": "0",
+        "sandbox_max_open_files": "0",
+        "sandbox_tmpfs_size_mb": "0",
+        "sandbox_unshare_net": "off",
+        "sandbox_unshare_pid": "0",
         "plan_then_code": "0",
         "enable_step_models": "0",
         "step_models_all_engines": "0",

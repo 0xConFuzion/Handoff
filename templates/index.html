@@ -533,6 +533,7 @@
       <nav class="settings-nav" aria-label="Jump to a settings section">
         <button type="button" data-settings-jump="settings-engine" class="is-active">Engine</button>
         <button type="button" data-settings-jump="settings-workspace">Workspace</button>
+        <button type="button" data-settings-jump="settings-sandbox">Sandbox &amp; limits</button>
         <button type="button" data-settings-jump="settings-data">Data &amp; backups</button>
         <button type="button" data-settings-jump="settings-performance">Performance</button>
         <button type="button" data-settings-jump="settings-plugins">Plugins</button>
@@ -974,19 +975,12 @@
             <div class="workspace-import-backups" id="workspaceImportBackups" hidden></div>
           </div>
 
-          <div class="field-grid two">
-            <label class="field">
-              <span>Per-file timeout <em>seconds</em></span>
-              <input name="per_file_timeout" type="number" min="0" step="30">
-              <small class="field-hint" id="timeoutHint">0 = no timeout</small>
-            </label>
-            <div class="switch-row compact">
-              <div>
-                <strong>Stop on failure</strong>
-                <p class="muted">Don't continue the queue after a failed handoff.</p>
-              </div>
-              <label class="switch"><input type="checkbox" name="stop_on_failure" aria-label="Stop the queue on failure"><span></span></label>
+          <div class="switch-row">
+            <div>
+              <strong>Stop on failure</strong>
+              <p class="muted">Don't continue the queue after a failed handoff.</p>
             </div>
+            <label class="switch"><input type="checkbox" name="stop_on_failure" aria-label="Stop the queue on failure"><span></span></label>
           </div>
 
           <div class="switch-row">
@@ -1043,6 +1037,15 @@
             <span data-icon="alert" aria-hidden="true"></span>
             <span>Tool approval is off. The local model can write files and run commands without asking.</span>
           </div>
+        </section>
+
+        <section class="card settings-card" id="settings-sandbox">
+          <div class="card-head">
+            <div>
+              <h2>Sandbox &amp; limits</h2>
+              <p class="muted">Confine agent commands and cap what a single command can consume.</p>
+            </div>
+          </div>
 
           <div class="switch-row" id="sandboxRow">
             <div>
@@ -1052,6 +1055,66 @@
             <label class="switch"><input type="checkbox" name="sandbox_runs" aria-label="Confine agents to the working directory"><span></span></label>
           </div>
           <div class="safety-note" id="sandboxNote">Checking bubblewrap availability…</div>
+
+          <h3 class="settings-subhead">Confinement</h3>
+          <div class="field-grid two">
+            <label class="field">
+              <span>Network isolation</span>
+              <select name="sandbox_unshare_net">
+                <option value="off">Off — agents keep the host network</option>
+                <option value="plan_only">Plan &amp; preview only — read-only passes are isolated</option>
+                <option value="all_runs">Every run — agents cannot reach the network</option>
+              </select>
+              <small class="field-hint">A private network namespace blocks outbound connections. Package installs and downloads will fail while it is on.</small>
+            </label>
+            <label class="field">
+              <span>Per-file timeout <em>seconds</em></span>
+              <input name="per_file_timeout" type="number" min="0" step="30">
+              <small class="field-hint" id="timeoutHint">Wall-clock limit for one handoff; 0 = no timeout</small>
+            </label>
+          </div>
+          <div class="switch-row">
+            <div>
+              <strong>Isolate process IDs</strong>
+              <p class="muted">Give the sandbox its own PID namespace so agent processes only see themselves. Some tools inspect host processes and may misbehave.</p>
+            </div>
+            <label class="switch"><input type="checkbox" name="sandbox_unshare_pid" aria-label="Isolate process IDs"><span></span></label>
+          </div>
+
+          <h3 class="settings-subhead">Resource limits <em>Linux prlimit</em></h3>
+          <p class="hint">Each limit applies to every process the agent starts. 0 disables the limit; leaving them all at 0 keeps the previous behaviour.</p>
+          <div class="field-grid two">
+            <label class="field">
+              <span>Memory limit <em>MB</em></span>
+              <input name="sandbox_memory_limit_mb" type="number" min="0" max="524288" step="64" placeholder="0">
+              <small class="field-hint">Address space one process may use. Set too low, memory-mapped tools can fail.</small>
+            </label>
+            <label class="field">
+              <span>Max file size <em>MB</em></span>
+              <input name="sandbox_max_file_size_mb" type="number" min="0" max="102400" step="16" placeholder="0">
+              <small class="field-hint">Largest single file an agent may write. This caps one file, not the total disk the folder uses.</small>
+            </label>
+            <label class="field">
+              <span>CPU time limit <em>seconds</em></span>
+              <input name="sandbox_cpu_seconds" type="number" min="0" max="86400" step="30" placeholder="0">
+              <small class="field-hint">CPU-seconds one process may consume, not wall-clock time.</small>
+            </label>
+            <label class="field">
+              <span>Max processes</span>
+              <input name="sandbox_max_procs" type="number" min="0" max="16384" step="1" placeholder="0">
+              <small class="field-hint">Processes and threads one agent may create; stops fork bombs.</small>
+            </label>
+            <label class="field">
+              <span>Max open files</span>
+              <input name="sandbox_max_open_files" type="number" min="0" max="1048576" step="64" placeholder="0">
+              <small class="field-hint">File descriptors one process may hold; 0 keeps the server default.</small>
+            </label>
+            <label class="field">
+              <span>Scratch space size <em>MB</em></span>
+              <input name="sandbox_tmpfs_size_mb" type="number" min="0" max="32768" step="64" placeholder="0">
+              <small class="field-hint">Size of the private /tmp inside the sandbox; discarded when the command ends.</small>
+            </label>
+          </div>
         </section>
 
         <section class="card settings-card" id="settings-data">

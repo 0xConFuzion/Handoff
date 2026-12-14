@@ -121,7 +121,7 @@ Returns the complete initial screen state.
   "settings": {},
   "detected": [],
   "llama": {},
-  "sandbox": { "available": true },
+  "sandbox": { "available": true, "prlimit": true },
   "paths": {
     "base": "/path/to/app",
     "data": "/path/to/app/data",
@@ -149,7 +149,7 @@ never becomes the row's latest status.
     "data": "/path/to/app/data",
     "backups": "/path/to/app/data/backups"
   },
-  "sandbox": { "available": true },
+  "sandbox": { "available": true, "prlimit": true },
   "backups": {
     "files": 243,
     "bytes": 5062371,
@@ -842,7 +842,7 @@ Clear all history. Returns 409 while any run is active.
   "settings": {},
   "detected": [],
   "llama": {},
-  "sandbox": { "available": true }
+  "sandbox": { "available": true, "prlimit": true }
 }
 ```
 
@@ -873,14 +873,17 @@ See [Settings](settings.md#model-profiles).
 ### `POST /api/settings`
 
 Partial update of allowed settings. Boolean values may be JSON booleans. Numeric
-settings are range-checked. Unknown keys are ignored.
+settings are range-checked; `sandbox_unshare_net` must be `off`, `plan_only`,
+or `all_runs`. Unknown keys are ignored.
 
 ```json
 {
   "engine": "cli",
   "command_template": "claude -p {content}",
   "stop_on_failure": true,
-  "per_file_timeout": 1800
+  "per_file_timeout": 1800,
+  "sandbox_memory_limit_mb": 2048,
+  "sandbox_unshare_net": "plan_only"
 }
 ```
 
@@ -892,7 +895,7 @@ Response:
   "files": [],
   "detected": [],
   "llama": {},
-  "sandbox": { "available": true }
+  "sandbox": { "available": true, "prlimit": true }
 }
 ```
 
