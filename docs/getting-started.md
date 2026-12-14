@@ -29,6 +29,24 @@ The launcher opens **http://127.0.0.1:8765** automatically.
 ./run.sh --host 0.0.0.0 --allow-host mynas.lan
 ```
 
+### Windows
+
+Install Python 3.10+ from [python.org](https://www.python.org/downloads/)
+(with the `py` launcher; the stock `python` shim that opens the Microsoft
+Store is not sufficient), then double-click **`run.bat`** — or from a
+terminal:
+
+```bat
+run.bat
+run.bat --no-open
+run.bat --port 9000
+```
+
+The first run creates `.venv` and installs dependencies automatically. The
+bubblewrap sandbox is Linux-only, so Windows runs without confinement and
+the app logs that on every run; resource limits stay off by default, which
+is the supported configuration there.
+
 ### Exposing on the LAN (optional)
 
 Binding `0.0.0.0` (or `::`) only makes the socket reachable; the app still
