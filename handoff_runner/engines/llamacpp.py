@@ -67,8 +67,9 @@ def check_port_bindable(port: int) -> None:
     nothing listening is otherwise a mystery (Windows Hyper-V/WSL excluded
     port ranges and antivirus hooks both fail the bind with the port
     apparently free).  Probing the bind first turns it into an actionable
-    error: pick another Port in Settings instead of retrying a port the OS
-    will never grant.
+    error; callers either move to the next bindable port
+    (:func:`resolve_server_port`) or surface the message, instead of
+    retrying a port the OS will never grant.
     """
     probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
@@ -95,6 +96,41 @@ def check_port_bindable(port: int) -> None:
         ) from exc
     finally:
         probe.close()
+
+
+def _port_bindable(port: int) -> bool:
+    """True when a loopback bind of *port* succeeds right now."""
+    try:
+        check_port_bindable(port)
+    except LlamaError:
+        return False
+    return True
+
+
+def resolve_server_port(start: int, *, tries: int = 100) -> int:
+    """Return *start* or the next bindable loopback port after it.
+
+    Blocked ports (Hyper-V/WSL exclusions, antivirus hooks, or a genuinely
+    busy port) are skipped instead of failing the start: the server must
+    come up with everything on.  Raises :class:`LlamaError` only when a
+    whole range refuses to bind, which points at box-wide interception.
+    """
+    if _port_bindable(start):
+        return start
+    port = start + 1
+    for _ in range(max(0, tries - 1)):
+        if _port_bindable(port):
+            return port
+        port += 1
+    raise LlamaError(
+        f"Could not bind any port from {start} to {port - 1} on this machine, "
+        "even though nothing is listening on them. Something is intercepting "
+        "every bind (usually antivirus network filtering): allowlist "
+        "llama-server in it, or pick a Port in Settings outside the blocked "
+        "range. On Windows, "
+        "`netsh interface ipv4 show excludedportrange protocol=tcp` shows "
+        "the Hyper-V/WSL reservations."
+    )
 
 
 # Bounds for the model scan: a hostile or huge tree must not hang the app.
@@ -614,28 +650,38 @@ class LlamaServer:
         model = str(config.get("model_path") or "").strip()
         port = int(config.get("port") or 8090)
 
-        with self._lock:
-            same = (
-                self._state == "running"
-                and self._binary == binary
-                and self._model == model
-                and self._port == port
-            )
-            health_url = f"http://127.0.0.1:{self._port}/health" if self._port else ""
-        if same and health_url and self._health(health_url):
-            return self.status()
-
-        with self._lifecycle:
-            # Another caller may have loaded it while we waited for the lock.
+        def _reusable() -> tuple[bool, int]:
+            # A healthy running server is reused even when its (auto-picked)
+            # port differs from the requested one, as long as the requested
+            # port is still unbindable: restarting would just move aside
+            # again.  A requested port that works again wins, so an explicit
+            # Settings change still takes effect.
             with self._lock:
-                same = (
+                running = (
                     self._state == "running"
                     and self._binary == binary
                     and self._model == model
-                    and self._port == port
                 )
-            if same and self._health(f"http://127.0.0.1:{port}/health"):
+                current = self._port
+            if not running or not current:
+                return False, 0
+            if current == port or not _port_bindable(port):
+                return True, current
+            return False, 0
+
+        reuse, live_port = _reusable()
+        if reuse:
+            health_url = f"http://127.0.0.1:{live_port}/health"
+            if self._health(health_url):
                 return self.status()
+
+        with self._lifecycle:
+            # Another caller may have loaded it while we waited for the lock.
+            reuse, live_port = _reusable()
+            if reuse:
+                health_url = f"http://127.0.0.1:{live_port}/health"
+                if self._health(health_url):
+                    return self.status()
             self._stop_locked()
             self._start_locked(config, stop_event)
         return self.status()
@@ -645,9 +691,18 @@ class LlamaServer:
     ) -> None:
         stop_event = stop_event or threading.Event()
         try:
-            check_port_bindable(int(config.get("port") or 8090))
+            requested = int(config.get("port") or 8090)
         except (TypeError, ValueError):
-            pass  # build_server_args reports non-numeric ports below.
+            requested = 0
+        if requested:
+            picked = resolve_server_port(requested)
+            if picked != requested:
+                self._append_log(
+                    f"Port {requested} is not bindable on this machine; "
+                    f"serving on {picked} instead. Set Port to {picked} in "
+                    "Settings to keep it."
+                )
+            config = {**config, "port": picked}
         binary_probe = Path(str(config.get("binary") or "").strip()).expanduser()
         caps = probe_capabilities(binary_probe) if binary_probe.is_file() else None
         if binary_probe.is_file() and caps is None:
