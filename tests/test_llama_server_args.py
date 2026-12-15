@@ -159,3 +159,141 @@ def test_jinja_off_never_passes_flag(cfg, monkeypatch):
     server._start_locked(cfg)
     assert len(calls) == 1
     assert "--jinja" not in calls[0]
+
+
+def _free_port() -> int:
+    import socket as _socket
+
+    probe = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+    try:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+    finally:
+        probe.close()
+
+
+def test_check_port_bindable_free_port():
+    from handoff_runner.engines.llamacpp import check_port_bindable
+
+    check_port_bindable(_free_port())  # must not raise
+
+
+def test_check_port_bindable_in_use():
+    import socket as _socket
+
+    from handoff_runner.engines.llamacpp import check_port_bindable
+
+    holder = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+    try:
+        holder.bind(("127.0.0.1", 0))
+        port = int(holder.getsockname()[1])
+        with pytest.raises(LlamaError, match="already in use"):
+            check_port_bindable(port)
+    finally:
+        holder.close()
+
+
+def test_check_port_bindable_denied_maps_to_actionable_error(monkeypatch):
+    import errno
+    import socket as _socket
+
+    from handoff_runner.engines import llamacpp as engine
+
+    for denied in (errno.EACCES, 10013):  # POSIX + Windows (WSAEACCES)
+        class _DeniedSocket:
+            def bind(self, _address):
+                raise OSError(denied, "permission denied")
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr(_socket, "socket", lambda *args, **kwargs: _DeniedSocket())
+        with pytest.raises(LlamaError, match="nothing is listening"):
+            engine.check_port_bindable(8090)
+
+
+def test_start_locked_refuses_unbindable_port_before_spawning(cfg, monkeypatch):
+    import socket as _socket
+
+    from handoff_runner.engines import llamacpp as engine
+
+    holder = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+    try:
+        holder.bind(("127.0.0.1", 0))
+        cfg["port"] = int(holder.getsockname()[1])
+        server = _server()
+
+        def _no_spawn(*_args, **_kwargs):
+            raise AssertionError("must not launch when the port is taken")
+
+        monkeypatch.setattr(server, "_spawn_and_wait", _no_spawn)
+        with pytest.raises(LlamaError, match="already in use"):
+            server._start_locked(cfg)
+    finally:
+        holder.close()
+
+
+def test_spawn_reports_bind_guidance_on_bind_crash(cfg, monkeypatch):
+    import io
+    import subprocess as _subprocess
+
+    from handoff_runner.engines import llamacpp as engine
+
+    bind_line = (
+        "E srv         start: couldn't bind HTTP server socket, "
+        "hostname: 127.0.0.1, port: 8090\n"
+    )
+
+    class _DeadProc:
+        pid = 4242
+        returncode = 1
+
+        def __init__(self):
+            # Fresh buffer per spawn, like a real pipe.
+            self.stdout = io.StringIO(bind_line)
+
+        def poll(self):
+            return 1
+
+        def wait(self, timeout=None):
+            return 1
+
+    monkeypatch.setattr(
+        engine.subprocess, "Popen", lambda *args, **kwargs: _DeadProc()
+    )
+    server = _server()
+    cfg["port"] = _free_port()  # preflight passes; the crash path still runs.
+    with pytest.raises(LlamaError, match="Set another Port in Settings"):
+        server._start_locked(cfg)
+
+
+def test_bind_failure_does_not_retry_without_jinja(cfg, monkeypatch):
+    server = _server()
+    calls = []
+
+    def fake_spawn(*_args, **_kwargs):
+        from handoff_runner.engines.llamacpp import _ServerExited as _SE
+
+        calls.append(True)
+        raise _SE("llama-server exited with code 1: couldn't bind (port busy)")
+
+    monkeypatch.setattr(server, "_spawn_and_wait", fake_spawn)
+    with pytest.raises(LlamaError):
+        server._start_locked(cfg)
+    assert len(calls) == 1
+
+
+def test_non_bind_failure_still_retries_without_jinja(cfg, monkeypatch):
+    server = _server()
+    calls = []
+
+    def fake_spawn(*_args, **_kwargs):
+        from handoff_runner.engines.llamacpp import _ServerExited as _SE
+
+        calls.append(True)
+        raise _SE("llama-server exited with code 1: some model error")
+
+    monkeypatch.setattr(server, "_spawn_and_wait", fake_spawn)
+    with pytest.raises(LlamaError):
+        server._start_locked(cfg)
+    assert len(calls) == 2

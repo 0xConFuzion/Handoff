@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shlex
+import socket
 import subprocess
 import sys
 import threading
@@ -28,8 +29,7 @@ ANSI_RE = re.compile(
 
 # Flags the app owns: extra args must not be able to rebind the server to a
 # public interface, change the port, set an API key, or enable a web UI.
-BLOCKED_EXTRA_FLAGS = {
-    "--host", "-h",
+BLOCKED_EXTRA_FLAGS = {    "--host", "-h",
     "--port", "-p",
     "--api-key", "--api-key-file",
     "--webui", "--no-webui", "--webui-port",
@@ -58,6 +58,43 @@ class LlamaCancelled(LlamaError):
 
 class _ServerExited(RuntimeError):
     """The server process exited while loading, possibly retryable."""
+
+
+def check_port_bindable(port: int) -> None:
+    """Fail fast when llama-server could not bind *port* on loopback.
+
+    A dead server that logs ``couldn't bind HTTP server socket`` with
+    nothing listening is otherwise a mystery (Windows Hyper-V/WSL excluded
+    port ranges and antivirus hooks both fail the bind with the port
+    apparently free).  Probing the bind first turns it into an actionable
+    error: pick another Port in Settings instead of retrying a port the OS
+    will never grant.
+    """
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        probe.bind(("127.0.0.1", port))
+    except OSError as exc:
+        if exc.errno in (13, 10013):  # EACCES / WSAEACCES
+            raise LlamaError(
+                f"Port {port} cannot be bound on this machine even though "
+                "nothing is listening on it. On Windows this is usually a "
+                "Hyper-V/WSL excluded port range (check with "
+                "`netsh interface ipv4 show excludedportrange protocol=tcp`) "
+                "or antivirus intercepting the bind; on Linux it is usually "
+                "a privileged port (<1024). Set another Port in Settings "
+                "and retry."
+            ) from exc
+        if exc.errno in (48, 98, 10048):  # EADDRINUSE / WSAEADDRINUSE
+            raise LlamaError(
+                f"Port {port} is already in use by another process. Stop it "
+                "or set another Port in Settings and retry."
+            ) from exc
+        raise LlamaError(
+            f"Port {port} cannot be bound on this machine: {exc}. Set "
+            "another Port in Settings and retry."
+        ) from exc
+    finally:
+        probe.close()
 
 
 # Bounds for the model scan: a hostile or huge tree must not hang the app.
@@ -607,6 +644,10 @@ class LlamaServer:
         self, config: dict, stop_event: threading.Event | None = None
     ) -> None:
         stop_event = stop_event or threading.Event()
+        try:
+            check_port_bindable(int(config.get("port") or 8090))
+        except (TypeError, ValueError):
+            pass  # build_server_args reports non-numeric ports below.
         binary_probe = Path(str(config.get("binary") or "").strip()).expanduser()
         caps = probe_capabilities(binary_probe) if binary_probe.is_file() else None
         if binary_probe.is_file() and caps is None:
@@ -645,7 +686,10 @@ class LlamaServer:
                     args, binary_path, model_path, port, config, stop_event
                 )
             except _ServerExited as exc:
-                if attempt < len(attempts) - 1:
+                # A bind failure is environmental, not Jinja-related: retrying
+                # without --jinja only repeats the same refusal with the same
+                # port, so surface the guidance immediately instead.
+                if attempt < len(attempts) - 1 and "couldn't bind" not in str(exc):
                     self._stop_locked()
                     continue
                 raise LlamaError(str(exc)) from exc
@@ -712,10 +756,30 @@ class LlamaServer:
                 self._stop_locked()
                 raise LlamaCancelled("Stopped while loading the model.")
             if proc.poll() is not None:
+                # The reader thread may still be draining the final lines;
+                # join it first so the failure message sees the whole output
+                # instead of whatever won the race (a bind failure diagnosed
+                # from the last 3 lines alone would be flaky).
+                with self._lock:
+                    reader = self._reader
+                if reader is not None and reader.is_alive():
+                    reader.join(timeout=5)
                 detail = self._recent_logs()
                 message = f"llama-server exited with code {proc.returncode}"
                 if detail:
                     message += f": {detail}"
+                with self._lock:
+                    ever_logged = " ".join(self._logs)
+                if "couldn't bind" in ever_logged:
+                    # The preflight check passed but the bind still lost the
+                    # race (or the failure is subtler than errno mapping).
+                    # Point at the actionable next step, not the raw log.
+                    message += (
+                        f" The server could not bind port {port}: it may have "
+                        "been taken between the check and the launch, or the "
+                        "OS is refusing it (Windows excluded ranges, "
+                        "antivirus). Set another Port in Settings and retry."
+                    )
                 self._set_state("error", message, message)
                 raise _ServerExited(message)
             if self._health(health_url):

@@ -111,6 +111,20 @@ opencode models
 - Installed binaries live under `data/tools/llama.cpp/` and can be removed
   safely.
 
+## llama-server cannot bind its port
+
+`couldn't bind HTTP server socket` with nothing listening usually means the
+OS refuses the port, not that it is taken:
+
+- On Windows, Hyper-V/WSL/Docker reserve port ranges. Check whether yours
+  is excluded with
+  `netsh interface ipv4 show excludedportrange protocol=tcp`, then set
+  another **Port** in Settings (for example 8091) and retry.
+- Antivirus or firewall hooks can intercept the bind; allowlist
+  `llama-server.exe`.
+- A stale server may still hold the port after a crash; stop any orphaned
+  `llama-server` process and retry.
+
 ## Model browsing or downloads fail
 
 - Public GGUF search requires network access to the source (for example
