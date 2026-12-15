@@ -23,11 +23,7 @@ from typing import Any, Callable, Iterable
 from handoff_runner import sandbox
 from handoff_runner.agent.chat import ToolCall
 from handoff_runner.agent.mcp import classify_mcp_error
-from handoff_runner.tasks import (
-    kill_process_group,
-    process_group_id,
-    windows_creation_flags,
-)
+from handoff_runner.tasks import terminate_tree, windows_creation_flags
 from handoff_runner.visibility import detail_level
 
 MAX_READ_BYTES = 200 * 1024
@@ -593,23 +589,7 @@ def shlex_split(command: str) -> list[str]:
 
 
 def _terminate_process(proc: subprocess.Popen) -> None:
-    pgid = process_group_id(proc.pid)
-    if pgid is None or not kill_process_group(pgid):
-        try:
-            proc.terminate()
-        except Exception:  # noqa: BLE001
-            pass
-    try:
-        proc.wait(timeout=3)
-        return
-    except Exception:  # noqa: BLE001
-        pass
-    pgid = process_group_id(proc.pid)
-    if pgid is None or not kill_process_group(pgid, kill=True):
-        try:
-            proc.kill()
-        except Exception:  # noqa: BLE001
-            pass
+    terminate_tree(proc, timeout=3)
 
 
 class ToolExecutor:

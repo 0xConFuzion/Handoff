@@ -11,10 +11,13 @@ policy helper subprocesses get).
 from __future__ import annotations
 
 import json
+import os
 import queue
 import re
 import shlex
+import shutil
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -25,11 +28,7 @@ from urllib.parse import urlparse
 
 from handoff_runner.envpolicy import allowlisted_environ
 from handoff_runner.plugin_api import BaseToolSource
-from handoff_runner.tasks import (
-    kill_process_group,
-    process_group_id,
-    windows_creation_flags,
-)
+from handoff_runner.tasks import terminate_tree, windows_creation_flags
 
 MCP_PROTOCOL_VERSION = "2025-06-18"
 MAX_LINE_BYTES = 4 * 1024 * 1024
@@ -212,6 +211,42 @@ def _rpc_error(message: dict[str, Any]) -> McpError:
     return McpError(f"MCP server error: {detail}")
 
 
+def _resolve_stdio_command(command: str, args: list[str]) -> list[str]:
+    """Build the argv for a stdio MCP server, Windows-aware.
+
+    npm/node shims (``playwright-mcp``, ``npx``, ...) are ``.cmd`` batch
+    files on Windows, which ``CreateProcess`` cannot execute directly; run
+    them through ``cmd /d /c``.  PowerShell scripts go through
+    ``powershell -File``.  ``.js`` files are run with ``node`` so users can
+    point at a server entry point instead of a shim.  Real executables run
+    as-is.  Off Windows the input is returned unchanged.
+    """
+    if sys.platform != "win32" or not command:
+        return [command, *args]
+    candidate = os.path.expandvars(command.strip())
+    base, ext = os.path.splitext(candidate)
+    if os.path.sep in candidate or "/" in candidate:
+        if ext.lower() in {".cmd", ".bat", ".btm"}:
+            comspec = os.environ.get("COMSPEC", "cmd.exe")
+            return [comspec, "/d", "/c", candidate, *args]
+        if ext.lower() == ".ps1":
+            return [
+                "powershell", "-NoProfile", "-NonInteractive",
+                "-ExecutionPolicy", "Bypass", "-File", candidate, *args,
+            ]
+        if ext.lower() == ".js":
+            return ["node", candidate, *args]
+        return [candidate, *args]
+    if base.lower() in {"cmd", "cmd.exe", "powershell", "node", "node.exe"}:
+        return [candidate, *args]
+    resolved = shutil.which(candidate)
+    if resolved is None:
+        # Not on PATH: let Popen raise the usual FileNotFoundError so the
+        # probe reports "could not start" with the missing name.
+        return [command, *args]
+    return _resolve_stdio_command(resolved, args)
+
+
 class _StdioClient:
     """Newline-delimited JSON-RPC over a child process's stdin/stdout."""
 
@@ -232,9 +267,10 @@ class _StdioClient:
     def _spawn(self) -> None:
         env = allowlisted_environ()
         env.update(self.env)
+        argv = _resolve_stdio_command(self.command, list(self.args or []))
         try:
             self._proc = subprocess.Popen(
-                [self.command, *self.args],
+                argv,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -426,25 +462,7 @@ class _StdioClient:
 
     @staticmethod
     def _stop_process(proc: subprocess.Popen) -> None:
-        pgid = process_group_id(proc.pid)
-        if pgid is None or not kill_process_group(pgid):
-            try:
-                proc.terminate()
-            except Exception:  # noqa: BLE001
-                pass
-        try:
-            proc.wait(timeout=5)
-        except Exception:  # noqa: BLE001
-            pgid = process_group_id(proc.pid)
-            if pgid is None or not kill_process_group(pgid, kill=True):
-                try:
-                    proc.kill()
-                except Exception:  # noqa: BLE001
-                    pass
-            try:
-                proc.wait(timeout=3)
-            except Exception:  # noqa: BLE001
-                pass
+        terminate_tree(proc, timeout=5, grace=3)
 
 
 class _HttpClient:

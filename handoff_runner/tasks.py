@@ -86,6 +86,51 @@ def kill_process_group(pgid: int, *, kill: bool = False) -> bool:
         return False
 
 
+def terminate_tree(proc: Any, *, timeout: float = 5, grace: float = 3) -> None:
+    """Terminate *proc*, then its child tree where needed, best-effort.
+
+    Group signal first, then the handle (terminate/kill) exactly like the
+    previous per-site copies.  On Windows the handle may be a ``cmd.exe``
+    wrapper around the real server (npm ``.cmd`` shims cannot run any other
+    way); terminating the wrapper orphans the child, so a surviving
+    process is finished with ``taskkill /PID <pid> /T /F``, which kills
+    the whole tree.  Never raises.
+    """
+    pid = getattr(proc, "pid", None)
+    pgid = process_group_id(pid) if pid else None
+    if pgid is None or not kill_process_group(pgid):
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+    try:
+        proc.wait(timeout=timeout)
+        return
+    except Exception:
+        pass
+    pgid = process_group_id(pid) if pid else None
+    if pgid is None or not kill_process_group(pgid, kill=True):
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    try:
+        proc.wait(timeout=grace)
+        return
+    except Exception:
+        pass
+    if sys.platform == "win32" and pid:
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+        except Exception:
+            pass
+
+
 class TaskError(RuntimeError):
     """A background-task request was rejected."""
 

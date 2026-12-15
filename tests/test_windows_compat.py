@@ -151,6 +151,52 @@ def test_windows_creation_flags_degrades_without_constant(monkeypatch):
     assert tasks.windows_creation_flags() == 0
 
 
+def test_stdio_command_resolution(monkeypatch):
+    import shutil
+    import sys
+
+    from handoff_runner.agent import mcp as mcp_module
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(
+        shutil, "which",
+        lambda name: {
+            "playwright-mcp": "C:/npm/playwright-mcp.cmd",
+            "myserver": "C:/tools/myserver.exe",
+        }.get(name),
+    )
+    assert mcp_module._resolve_stdio_command("playwright-mcp", ["--headless"]) == [
+        mcp_module.os.environ.get("COMSPEC", "cmd.exe"),
+        "/d", "/c", "C:/npm/playwright-mcp.cmd", "--headless",
+    ]
+    assert mcp_module._resolve_stdio_command("myserver", []) == [
+        "C:/tools/myserver.exe"
+    ]
+    assert mcp_module._resolve_stdio_command("missing-tool", ["--x"]) == [
+        "missing-tool", "--x",
+    ]
+    assert mcp_module._resolve_stdio_command(
+        "C:/srv/tool.ps1", []
+    )[:4] == ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy"]
+    assert mcp_module._resolve_stdio_command("C:/srv/cli.js", ["a"]) == [
+        "node", "C:/srv/cli.js", "a",
+    ]
+    assert mcp_module._resolve_stdio_command("cmd", ["/c", "x"]) == [
+        "cmd", "/c", "x",
+    ]
+
+
+def test_stdio_command_untouched_off_windows(monkeypatch):
+    import sys
+
+    from handoff_runner.agent import mcp as mcp_module
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert mcp_module._resolve_stdio_command("playwright-mcp", ["--headless"]) == [
+        "playwright-mcp", "--headless",
+    ]
+
+
 def test_tools_terminate_falls_back_to_handle(monkeypatch):
     from handoff_runner.agent import tools
     from handoff_runner import tasks
@@ -160,6 +206,71 @@ def test_tools_terminate_falls_back_to_handle(monkeypatch):
     proc = _FakeProc()
     tools._terminate_process(proc)
     assert proc.terminated
+
+
+def test_terminate_tree_taskkills_wrapper_children_on_windows(monkeypatch):
+    import subprocess
+    import sys
+
+    from handoff_runner import tasks
+
+    class _StubbornProc:
+        pid = 4242
+
+        def __init__(self):
+            self.terminated = False
+            self.killed = False
+
+        def terminate(self):
+            self.terminated = True
+
+        def kill(self):
+            self.killed = True
+
+        def wait(self, timeout=None):
+            raise subprocess.TimeoutExpired("cmd", timeout)
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(tasks, "_KILLPG", None)
+    monkeypatch.setattr(tasks, "_GETPGID", None)
+    calls = []
+    monkeypatch.setattr(
+        subprocess, "run",
+        lambda argv, **kwargs: calls.append(argv) or subprocess.CompletedProcess(argv, 0),
+    )
+    proc = _StubbornProc()
+    tasks.terminate_tree(proc, timeout=0, grace=0)
+    assert proc.terminated and proc.killed
+    assert calls == [["taskkill", "/PID", "4242", "/T", "/F"]]
+
+
+def test_terminate_tree_skips_taskkill_off_windows(monkeypatch):
+    import subprocess
+    import sys
+
+    from handoff_runner import tasks
+
+    class _StubbornProc:
+        pid = 4242
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            pass
+
+        def wait(self, timeout=None):
+            raise subprocess.TimeoutExpired("x", timeout)
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(tasks, "_KILLPG", None)
+    monkeypatch.setattr(tasks, "_GETPGID", None)
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("taskkill must not run off Windows")
+
+    monkeypatch.setattr(subprocess, "run", _boom)
+    tasks.terminate_tree(_StubbornProc(), timeout=0, grace=0)
 
 
 def test_mcp_stop_falls_back_to_handle(monkeypatch):
