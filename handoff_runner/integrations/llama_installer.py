@@ -397,6 +397,19 @@ def install_options(force: bool = False) -> dict[str, Any]:
             "installed": bool(installed.get((tag, variant), {}).get("installed")),
             "path": installed.get((tag, variant), {}).get("binary"),
         }
+        if variant.endswith("-bundled"):
+            # A "-bundled" asset is only the GPU runtime (a few DLLs/so
+            # files), not a usable install. Pair it with the plain build
+            # for the same release so the install below fetches both.
+            base_variant = variant[: -len("-bundled")]
+            base_asset = _pick_variant_asset(
+                chosen_release, base_variant, host["os"], host["arch"] or "x64"
+            )
+            if base_asset is not None:
+                option["base_asset"] = base_asset.get("name")
+                option["base_size"] = int(base_asset.get("size") or 0)
+                option["base_url"] = base_asset.get("browser_download_url")
+                option["base_digest"] = base_asset.get("digest")
         options.append(option)
     options.sort(key=lambda item: (not item["recommended"], item["label"]))
     return {
@@ -465,33 +478,110 @@ def install_variant(
     folder_name = f"{tag}-{variant}"
     base = config.TOOLS_DIR / "llama.cpp" / folder_name
     base.mkdir(parents=True, exist_ok=True)
-    asset_name = str(selected["asset"])
-    archive = base / asset_name
+    parts = []
+    if selected.get("base_url"):
+        digest = selected.get("base_digest") or ""
+        parts.append(
+            {
+                "label": "base build",
+                "asset": str(selected.get("base_asset") or "base"),
+                "url": str(selected["base_url"]),
+                "size": int(selected.get("base_size") or 0) or None,
+                "sha": digest.split(":", 1)[1] if ":" in digest else None,
+            }
+        )
     digest = selected.get("digest") or ""
-    expected_sha = digest.split(":", 1)[1] if ":" in digest else None
-    if progress:
-        progress({"state": "downloading", "label": f"llama.cpp {tag} · {selected['label']}", "variant": variant, "tag": tag, "percent": 0})
+    parts.append(
+        {
+            # For plain variants this is the whole install; for -bundled
+            # variants it is only the GPU runtime that lands next to it.
+            "label": f"llama.cpp {tag} · {selected['label']}"
+            if len(parts) == 0
+            else "GPU runtime",
+            "asset": str(selected["asset"]),
+            "url": str(selected["url"]),
+            "size": int(selected.get("size") or 0) or None,
+            "sha": digest.split(":", 1)[1] if ":" in digest else None,
+        }
+    )
+    if selected["id"].endswith("-bundled") and not selected.get("base_url"):
+        raise InstallerError(
+            f"llama.cpp variant “{variant}” has no matching base build in "
+            f"release {tag}; only the runtime is published, which cannot "
+            "run on its own. Pick the plain CUDA variant instead."
+        )
+    payload = base / "payload"
+    if payload.exists():
+        shutil.rmtree(payload, ignore_errors=True)
     try:
-        downloaded = download_file(
-            str(selected["url"]),
-            archive,
-            expected_size=int(selected["size"] or 0) or None,
-            expected_sha256=expected_sha,
-            label=f"llama.cpp {tag} · {selected['label']}",
-            progress=progress,
-            cancel_event=cancel_event,
-        )
-        if progress:
-            progress({"state": "extracting", "label": f"llama.cpp {tag} · {selected['label']}", "variant": variant, "tag": tag, "percent": 100})
-        payload = base / "payload"
-        if payload.exists():
-            shutil.rmtree(payload, ignore_errors=True)
-        safe_extract(
-            archive, payload, max_bytes=MAX_ARCHIVE_BYTES, cancel_event=cancel_event
-        )
+        archives: list[Path] = []
+        total_bytes = 0
+        digest_hex: str | None = None
+        for position, part in enumerate(parts, start=1):
+            if progress:
+                progress(
+                    {
+                        "state": "downloading",
+                        "label": part["label"],
+                        "variant": variant,
+                        "tag": tag,
+                        "percent": 0,
+                        "part": position,
+                        "parts": len(parts),
+                    }
+                )
+            archive = base / part["asset"]
+            downloaded = download_file(
+                part["url"],
+                archive,
+                expected_size=part["size"],
+                expected_sha256=part["sha"],
+                label=part["label"],
+                progress=progress,
+                cancel_event=cancel_event,
+            )
+            archives.append(archive)
+            total_bytes += int(downloaded.get("bytes") or 0)
+            digest_hex = downloaded.get("sha256") or digest_hex
+            if progress:
+                progress(
+                    {
+                        "state": "extracting",
+                        "label": part["label"],
+                        "variant": variant,
+                        "tag": tag,
+                        "percent": 100,
+                        "part": position,
+                        "parts": len(parts),
+                    }
+                )
+            safe_extract(
+                archive, payload, max_bytes=MAX_ARCHIVE_BYTES, cancel_event=cancel_event
+            )
         binary = find_file(payload, {"llama-server", "llama-server.exe"})
         if binary is None:
-            raise InstallerError("The downloaded archive did not contain llama-server.")
+            try:
+                present = sorted(
+                    str(item.relative_to(payload))
+                    for item in payload.rglob("*")
+                    if item.is_file()
+                )
+            except OSError:
+                present = []
+            detail = (
+                f" Extracted {len(present)} file(s)"
+                + (": " + ", ".join(present[:30]) if present else " (payload is empty)")
+                + "."
+            )
+            if platform.system().lower() == "windows":
+                detail += (
+                    " If the server binary is missing right after download, "
+                    "check antivirus quarantine — freshly downloaded "
+                    "executables are a common false positive."
+                )
+            raise InstallerError(
+                "The downloaded archive did not contain llama-server." + detail
+            )
         try:
             binary.chmod(0o755)
         except OSError:
@@ -508,17 +598,21 @@ def install_variant(
             "tag": tag,
             "variant": variant,
             "label": selected["label"],
-            "asset": asset_name,
-            "sha256": downloaded.get("sha256"),
-            "bytes": downloaded.get("bytes"),
-            "url": selected["url"],
+            "asset": str(selected["asset"]),
+            "sha256": digest_hex,
+            "bytes": total_bytes,
+            "url": str(selected["url"]),
             "binary": str(binary.resolve()),
             "payload": str(payload),
             "installed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "verification": verification,
         }
+        if selected.get("base_asset"):
+            manifest["base_asset"] = str(selected["base_asset"])
+            manifest["base_url"] = str(selected.get("base_url") or "")
         (base / "install.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-        archive.unlink(missing_ok=True)
+        for archive in archives:
+            archive.unlink(missing_ok=True)
         if progress:
             progress(
                 {
