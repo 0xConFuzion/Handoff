@@ -23,7 +23,11 @@ from typing import Any, Callable, Iterable
 from handoff_runner import sandbox
 from handoff_runner.agent.chat import ToolCall
 from handoff_runner.agent.mcp import classify_mcp_error
-from handoff_runner.tasks import kill_process_group, process_group_id
+from handoff_runner.tasks import (
+    kill_process_group,
+    process_group_id,
+    windows_creation_flags,
+)
 from handoff_runner.visibility import detail_level
 
 MAX_READ_BYTES = 200 * 1024
@@ -1776,6 +1780,7 @@ class ToolExecutor:
                 errors="replace",
                 bufsize=1,
                 start_new_session=True,
+                creationflags=windows_creation_flags(),
                 env=env,
                 **launch_options,
             )

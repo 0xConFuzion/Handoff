@@ -20,7 +20,11 @@ from handoff_runner.agent.chat import ChatResult, StreamAssembler
 from handoff_runner.agent.timing import TurnTimer
 from handoff_runner.envpolicy import allowlisted_environ
 from handoff_runner.store import now_iso
-from handoff_runner.tasks import kill_process_group, process_group_id
+from handoff_runner.tasks import (
+    kill_process_group,
+    process_group_id,
+    windows_creation_flags,
+)
 
 ANSI_RE = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[@-Z\\-_])"
@@ -162,6 +166,24 @@ def _bind_failure_guidance(port: int) -> str:
         )
     finally:
         probe.close()
+    products: list[str] = []
+    try:
+        from handoff_runner import winsecurity
+
+        products = winsecurity.windows_security_products()
+    except Exception:  # noqa: BLE001 - diagnostics must not break the error
+        products = []
+    if products:
+        return (
+            f" Port {port} binds fine from the app, but llama-server itself "
+            "was refused it seconds later. That split — same port, same "
+            "machine, different processes — means something is blocking the "
+            "server process specifically. This machine reports these "
+            f"security products: {', '.join(products)}. Allowlist "
+            "llama-server.exe in each of them (that keeps every protection "
+            "on — nothing needs to be turned off). Changing ports will not "
+            "help: the port itself is fine."
+        )
     return (
         f" Port {port} binds fine from the app, but llama-server itself was "
         "refused it seconds later. That split — same port, same machine, "
@@ -832,6 +854,7 @@ class LlamaServer:
                 errors="replace",
                 bufsize=1,
                 start_new_session=True,
+                creationflags=windows_creation_flags(),
                 env=child_env,
             )
         except OSError as exc:

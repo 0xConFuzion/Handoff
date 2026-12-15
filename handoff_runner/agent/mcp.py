@@ -25,7 +25,11 @@ from urllib.parse import urlparse
 
 from handoff_runner.envpolicy import allowlisted_environ
 from handoff_runner.plugin_api import BaseToolSource
-from handoff_runner.tasks import kill_process_group, process_group_id
+from handoff_runner.tasks import (
+    kill_process_group,
+    process_group_id,
+    windows_creation_flags,
+)
 
 MCP_PROTOCOL_VERSION = "2025-06-18"
 MAX_LINE_BYTES = 4 * 1024 * 1024
@@ -239,6 +243,7 @@ class _StdioClient:
                 errors="replace",
                 bufsize=1,
                 start_new_session=True,
+                creationflags=windows_creation_flags(),
                 env=env,
             )
         except OSError as exc:
