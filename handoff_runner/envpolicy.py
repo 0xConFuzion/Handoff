@@ -9,6 +9,7 @@ leaks into a child that a handoff can steer.
 from __future__ import annotations
 
 import os
+import sys
 
 # Environment variables a coding agent legitimately needs. Everything else in
 # the parent environment (API keys, tokens, cloud credentials) is withheld.
@@ -24,6 +25,20 @@ ENV_ALLOWLIST = (
     "PLAYWRIGHT_MCP_EXECUTABLE_PATH",
 )
 
+# Non-secret Windows system locations. The child inherits a scrubbed
+# environment, but Windows resolves several system paths through the process
+# environment itself: provider DLL paths stored as REG_EXPAND_SZ contain
+# %SystemRoot%, and TEMP/TMP/USERPROFILE/APPDATA anchor tool caches and temp
+# files (Node MCP servers, git, installers). Withholding these breaks
+# networking and tooling inside the child while the parent works fine, so
+# they always pass through on Windows. They are install paths, never
+# credentials, so the secret-withholding guarantee is untouched.
+WINDOWS_SYSTEM_PASSTHROUGH = (
+    "SystemRoot", "windir", "COMSPEC", "PATHEXT", "TEMP", "TMP",
+    "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH",
+    "PROGRAMDATA", "PUBLIC", "OS",
+)
+
 
 def allowlisted_environ() -> dict[str, str]:
     """Return the parent environment filtered to the agent allowlist."""
@@ -32,6 +47,14 @@ def allowlisted_environ() -> dict[str, str]:
         value = os.environ.get(key)
         if value is not None:
             env[key] = value
+    if sys.platform == "win32":
+        # Windows env vars are case-insensitive; match canonically-cased
+        # keys against whatever casing the parent process carries.
+        upper = {key.upper(): (key, value) for key, value in os.environ.items()}
+        for key in WINDOWS_SYSTEM_PASSTHROUGH:
+            hit = upper.get(key.upper())
+            if hit is not None:
+                env[hit[0]] = hit[1]
     # Keep anything the user explicitly exported for handoffs.
     for key, value in os.environ.items():
         if key.startswith(("HANDOFF_", "OPENCODE_", "LLAMA_")):

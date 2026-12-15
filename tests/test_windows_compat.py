@@ -76,6 +76,48 @@ def test_runner_terminate_falls_back_to_handle(monkeypatch):
     assert proc.terminated
 
 
+def test_windows_system_paths_pass_through_without_secrets(monkeypatch):
+    import os
+    import sys
+
+    from handoff_runner import envpolicy
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setenv("SystemRoot", r"C:\Windows")
+    monkeypatch.setenv("TEMP", r"C:\Temp")
+    monkeypatch.setenv("HR_TEST_CLOUD_API_KEY", "must-not-leak")
+    env = envpolicy.allowlisted_environ()
+    assert env.get("SystemRoot") == r"C:\Windows"
+    assert env.get("TEMP") == r"C:\Temp"
+    assert "HR_TEST_CLOUD_API_KEY" not in env
+
+
+def test_windows_matching_is_case_insensitive(monkeypatch):
+    import os
+    import sys
+
+    from handoff_runner import envpolicy
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    for key in list(os.environ):
+        if key.upper() in {"SYSTEMROOT", "TEMP", "TMP"}:
+            monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("systemroot", r"C:\Windows")
+    env = envpolicy.allowlisted_environ()
+    assert env.get("systemroot") == r"C:\Windows"
+
+
+def test_linux_gets_no_windows_passthrough(monkeypatch):
+    import sys
+
+    from handoff_runner import envpolicy
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("SystemRoot", r"C:\Windows")
+    env = envpolicy.allowlisted_environ()
+    assert "SystemRoot" not in env
+
+
 def test_windows_creation_flags_zero_off_windows(monkeypatch):
     import sys
 
