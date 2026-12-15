@@ -288,9 +288,9 @@ def test_resolve_server_port_fails_closed_when_all_blocked(monkeypatch):
         engine.resolve_server_port(8090, tries=5)
 
 
-def test_spawn_reports_bind_guidance_on_bind_crash(cfg, monkeypatch):
+def _bind_crash_server(monkeypatch, cfg):
+    """Drive _start_locked into the bind-crash path with a fake dead proc."""
     import io
-    import subprocess as _subprocess
 
     from handoff_runner.engines import llamacpp as engine
 
@@ -316,10 +316,48 @@ def test_spawn_reports_bind_guidance_on_bind_crash(cfg, monkeypatch):
     monkeypatch.setattr(
         engine.subprocess, "Popen", lambda *args, **kwargs: _DeadProc()
     )
+    return _server()
+
+
+def test_spawn_reports_per_process_block_when_port_still_free(cfg, monkeypatch):
+    _bind_crash_server(monkeypatch, cfg)
+    from handoff_runner.engines import llamacpp as engine  # noqa: F401
+
     server = _server()
     cfg["port"] = _free_port()  # preflight passes; the crash path still runs.
-    with pytest.raises(LlamaError, match="Set another Port in Settings"):
+    with pytest.raises(LlamaError, match="allowlist"):
         server._start_locked(cfg)
+
+
+def test_spawn_reports_race_when_port_taken_since_check(cfg, monkeypatch):
+    import socket as socket_module
+
+    _bind_crash_server(monkeypatch, cfg)
+    server = _server()
+    cfg["port"] = _free_port()
+    orig_socket = socket_module.socket
+    calls = {"probes": 0}
+    server._taken_holder = None
+
+    def _counting_socket(*args, **kwargs):
+        calls["probes"] += 1
+        if calls["probes"] == 2:
+            # Occupy the port just before the failure-time re-probe runs.
+            # Probe 1 is the preflight (passes: port is free); the re-probe
+            # then sees EADDRINUSE, i.e. a lost race.
+            taken = orig_socket(*args, **kwargs)
+            taken.bind(("127.0.0.1", cfg["port"]))
+            server._taken_holder = taken
+        return orig_socket(*args, **kwargs)
+
+    monkeypatch.setattr(socket_module, "socket", _counting_socket)
+    try:
+        with pytest.raises(LlamaError, match="taken between the check"):
+            server._start_locked(cfg)
+        assert calls["probes"] >= 2
+    finally:
+        if server._taken_holder is not None:
+            server._taken_holder.close()
 
 
 def test_bind_failure_does_not_retry_without_jinja(cfg, monkeypatch):

@@ -133,6 +133,47 @@ def resolve_server_port(start: int, *, tries: int = 100) -> int:
     )
 
 
+def _bind_failure_guidance(port: int) -> str:
+    """Explain a server bind failure using the port's *current* state.
+
+    The preflight check passed moments ago, so a re-probe now separates
+    the cases: taken since (a lost race — just retry), refused again
+    (OS-level reservation/hook), or still free.  The last one is the
+    telling case — the OS grants the port to this app but not to the
+    server process, i.e. per-process blocking — and no port change will
+    help, so say that instead of sending the operator port-hunting.
+    """
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        probe.bind(("127.0.0.1", port))
+    except OSError as exc:
+        if exc.errno in (48, 98, 10048):  # EADDRINUSE / WSAEADDRINUSE
+            return (
+                f" Port {port} was taken between the check and the launch. "
+                "Just retry; if it persists, set another Port in Settings."
+            )
+        return (
+            f" Port {port} cannot be bound on this machine even though "
+            "nothing was listening when checked. On Windows this is usually "
+            "a Hyper-V/WSL excluded port range (check with "
+            "`netsh interface ipv4 show excludedportrange protocol=tcp`) "
+            "or antivirus intercepting the bind; on Linux it is usually a "
+            "privileged port (<1024). Set another Port in Settings and retry."
+        )
+    finally:
+        probe.close()
+    return (
+        f" Port {port} binds fine from the app, but llama-server itself was "
+        "refused it seconds later. That split — same port, same machine, "
+        "different processes — means something is blocking the server "
+        "process specifically (usually antivirus/EDR network filtering on "
+        "an unsigned binary). Changing ports will not help: allowlist "
+        "llama-server in your antivirus instead (no need to turn anything "
+        "off). Check Windows Security → Protection history for a blocked "
+        "llama-server entry to confirm."
+    )
+
+
 # Bounds for the model scan: a hostile or huge tree must not hang the app.
 MAX_SCAN_DEPTH = 8
 MAX_SCAN_ENTRIES = 20000
@@ -826,15 +867,7 @@ class LlamaServer:
                 with self._lock:
                     ever_logged = " ".join(self._logs)
                 if "couldn't bind" in ever_logged:
-                    # The preflight check passed but the bind still lost the
-                    # race (or the failure is subtler than errno mapping).
-                    # Point at the actionable next step, not the raw log.
-                    message += (
-                        f" The server could not bind port {port}: it may have "
-                        "been taken between the check and the launch, or the "
-                        "OS is refusing it (Windows excluded ranges, "
-                        "antivirus). Set another Port in Settings and retry."
-                    )
+                    message += _bind_failure_guidance(port)
                 self._set_state("error", message, message)
                 raise _ServerExited(message)
             if self._health(health_url):
