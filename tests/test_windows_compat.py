@@ -76,6 +76,39 @@ def test_runner_terminate_falls_back_to_handle(monkeypatch):
     assert proc.terminated
 
 
+def test_windows_creation_flags_zero_off_windows(monkeypatch):
+    import sys
+
+    from handoff_runner import tasks
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert tasks.windows_creation_flags() == 0
+
+
+def test_windows_creation_flags_detaches_console_group(monkeypatch):
+    import subprocess
+    import sys
+
+    from handoff_runner import tasks
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(
+        subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200, raising=False
+    )
+    assert tasks.windows_creation_flags() == 0x00000200
+
+
+def test_windows_creation_flags_degrades_without_constant(monkeypatch):
+    import subprocess
+    import sys
+
+    from handoff_runner import tasks
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.delattr(subprocess, "CREATE_NEW_PROCESS_GROUP", raising=False)
+    assert tasks.windows_creation_flags() == 0
+
+
 def test_tools_terminate_falls_back_to_handle(monkeypatch):
     from handoff_runner.agent import tools
     from handoff_runner import tasks

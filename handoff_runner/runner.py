@@ -36,6 +36,7 @@ from handoff_runner.tasks import (
     process_group_id,
     process_start_ticks,
     terminate_pids,
+    windows_creation_flags,
 )
 from handoff_runner.backup import (
     create_backup,
@@ -2357,6 +2358,7 @@ class RunManager:
                         stderr=slave_fd,
                         stdin=subprocess.DEVNULL,
                         start_new_session=True,
+                        creationflags=windows_creation_flags(),
                         env=env,
                         **launch_options,
                     )
@@ -2374,6 +2376,7 @@ class RunManager:
                     errors="replace",
                     bufsize=1,
                     start_new_session=True,
+                    creationflags=windows_creation_flags(),
                     env=env,
                     **launch_options,
                 )

@@ -26,6 +26,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from handoff_runner import backup, config
+from handoff_runner.tasks import windows_creation_flags
 
 RETENTION_DAYS = 3
 MAX_REPO_NAME = 60
@@ -628,6 +629,7 @@ def clone_repository(
             errors="replace",
             bufsize=1,
             start_new_session=True,
+            creationflags=windows_creation_flags(),
         )
     except OSError as exc:
         raise RepoImportError(f"Could not start git: {exc}") from exc

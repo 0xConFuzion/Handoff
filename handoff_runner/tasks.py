@@ -19,6 +19,7 @@ import os
 import secrets
 import signal
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -42,6 +43,22 @@ TERMINATE_GRACE = 2.0
 _KILLPG = getattr(os, "killpg", None)
 _GETPGID = getattr(os, "getpgid", None)
 _SIGKILL = getattr(signal, "SIGKILL", signal.SIGTERM)
+
+
+def windows_creation_flags() -> int:
+    """``CREATE_NEW_PROCESS_GROUP`` on Windows, else ``0``.
+
+    ``start_new_session=True`` is POSIX-only (CPython names the parameter
+    ``unused_start_new_session`` on Windows), so without this every child
+    shares the parent console's signal group and a Ctrl+C aimed at the app
+    also hits the model server and running agents.  The group detaches
+    signals only; pipes keep working.  ``close_fds`` already defaults to
+    ``True``, which on Windows restricts handle inheritance to the stdio
+    pipes, so only the group needs explicit help here.
+    """
+    if sys.platform != "win32":
+        return 0
+    return int(getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) or 0)
 
 
 def process_group_id(pid: int) -> int | None:
@@ -320,6 +337,7 @@ class TaskSupervisor:
                 errors="replace",
                 bufsize=1,
                 start_new_session=True,
+                creationflags=windows_creation_flags(),
                 env=env,
                 **launch_options,
             )
