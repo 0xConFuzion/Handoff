@@ -212,7 +212,39 @@ def test_check_port_bindable_denied_maps_to_actionable_error(monkeypatch):
             engine.check_port_bindable(8090)
 
 
-def test_start_locked_refuses_unbindable_port_before_spawning(cfg, monkeypatch):
+def test_start_locked_moves_aside_from_busy_port(cfg, monkeypatch):
+    import socket as _socket
+
+    holder = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+    try:
+        holder.bind(("127.0.0.1", 0))
+        busy = int(holder.getsockname()[1])
+        cfg["port"] = busy
+        server = _server()
+        seen = []
+
+        def fake_spawn(args, *_args, **_kwargs):
+            seen.append(list(args))
+
+        monkeypatch.setattr(server, "_spawn_and_wait", fake_spawn)
+        server._start_locked(cfg)
+        assert len(seen) == 1
+        port_flag = seen[0][seen[0].index("--port") + 1]
+        assert int(port_flag) != busy
+    finally:
+        holder.close()
+
+
+def test_start_locked_reports_av_when_nothing_binds(cfg, monkeypatch):
+    from handoff_runner.engines import llamacpp as engine
+
+    monkeypatch.setattr(engine, "_port_bindable", lambda port: False)
+    server = _server()
+    with pytest.raises(LlamaError, match="intercepting"):
+        server._start_locked(cfg)
+
+
+def test_ensure_running_reuses_server_when_requested_port_blocked(cfg, monkeypatch):
     import socket as _socket
 
     from handoff_runner.engines import llamacpp as engine
@@ -220,17 +252,40 @@ def test_start_locked_refuses_unbindable_port_before_spawning(cfg, monkeypatch):
     holder = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
     try:
         holder.bind(("127.0.0.1", 0))
-        cfg["port"] = int(holder.getsockname()[1])
+        blocked = int(holder.getsockname()[1])
+        cfg["port"] = blocked
         server = _server()
+        with server._lock:
+            server._state = "running"
+            server._binary = cfg["binary"]
+            server._model = cfg["model_path"]
+            server._port = blocked + 1
+        monkeypatch.setattr(server, "_health", lambda url: True)
 
-        def _no_spawn(*_args, **_kwargs):
-            raise AssertionError("must not launch when the port is taken")
+        def _must_not_start(*_args, **_kwargs):
+            raise AssertionError("healthy server must be reused, not restarted")
 
-        monkeypatch.setattr(server, "_spawn_and_wait", _no_spawn)
-        with pytest.raises(LlamaError, match="already in use"):
-            server._start_locked(cfg)
+        monkeypatch.setattr(server, "_start_locked", _must_not_start)
+        status = server.ensure_running(cfg)
+        assert status["state"] == "running"
     finally:
         holder.close()
+
+
+def test_resolve_server_port_skips_blocked_range(monkeypatch):
+    from handoff_runner.engines import llamacpp as engine
+
+    monkeypatch.setattr(engine, "_port_bindable", lambda port: port >= 8092)
+    assert engine.resolve_server_port(8090) == 8092
+    assert engine.resolve_server_port(8095) == 8095
+
+
+def test_resolve_server_port_fails_closed_when_all_blocked(monkeypatch):
+    from handoff_runner.engines import llamacpp as engine
+
+    monkeypatch.setattr(engine, "_port_bindable", lambda port: False)
+    with pytest.raises(LlamaError, match="intercepting"):
+        engine.resolve_server_port(8090, tries=5)
 
 
 def test_spawn_reports_bind_guidance_on_bind_crash(cfg, monkeypatch):

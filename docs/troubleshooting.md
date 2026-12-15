@@ -114,7 +114,11 @@ opencode models
 ## llama-server cannot bind its port
 
 `couldn't bind HTTP server socket` with nothing listening usually means the
-OS refuses the port, not that it is taken:
+OS refuses the port, not that it is taken. The app now probes the port
+before launching: when the configured port is blocked it automatically
+serves on the next bindable one and says so in the run log (set that Port
+in Settings to keep it). If no port binds at all, something is
+intercepting every bind:
 
 - On Windows, Hyper-V/WSL/Docker reserve port ranges. Check whether yours
   is excluded with
