@@ -218,17 +218,13 @@ def detect_gpu(force: bool = False) -> dict[str, Any]:
     if host["os"] == "macos":
         recommended = "metal"
     elif gpu.get("vendor") == "nvidia":
+        try:
+            major = int(str(gpu.get("cuda") or "12").split(".")[0])
+        except (TypeError, ValueError):
+            major = 12
         if gpu.get("cuda_toolkit"):
-            try:
-                major = int(float(gpu.get("cuda") or "12").split(".")[0])
-            except ValueError:
-                major = 12
             recommended = "cuda13" if major >= 13 else "cuda12"
         else:
-            try:
-                major = int(float(gpu.get("cuda") or "12").split(".")[0])
-            except ValueError:
-                major = 12
             recommended = "cuda13-bundled" if major >= 13 else "cuda12-bundled"
     elif gpu.get("vendor") == "amd":
         # ROCm pays off on CDNA/Instinct parts; on consumer Radeon (RDNA,

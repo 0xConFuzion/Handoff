@@ -63,6 +63,21 @@ class ControlChannel:
         hostpart = f"[{host}]" if ":" in host else host
         return f"http://{hostpart}:{port}/first-run?{self.bootstrap_query()}"
 
+    def check_bootstrap(self, token: str | None) -> bool:
+        """Whether *token* is the live bootstrap token, without consuming it.
+
+        Prefetchers, antivirus scanners, and double-opened URLs all issue
+        GETs; showing the sign-in form on a mere GET keeps those from
+        burning the single-use token. Only the explicit POST consumes it.
+        """
+        if not token:
+            return False
+        with self._lock:
+            return bool(
+                secrets.compare_digest(token, self._token)
+                and time.monotonic() - self._token_born <= BOOTSTRAP_TTL_SECONDS
+            )
+
     def consume_bootstrap(self, token: str | None) -> str | None:
         """Exchange a still-valid one-time token for a session id.
 

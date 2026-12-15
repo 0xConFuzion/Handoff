@@ -232,6 +232,10 @@ def _sign_in(page, app_module, url: str) -> None:
     parts = urlsplit(url)
     response = page.goto(app_module.control.bootstrap_url(parts.hostname, parts.port))
     assert response is not None and response.ok, "bootstrap exchange failed"
+    # The URL only renders the sign-in button; the explicit POST consumes
+    # the single-use token (prefetching the URL must never burn it).
+    page.click("#firstRunSignin")
+    page.wait_for_url("**/", wait_until="domcontentloaded")
     # Leave the page at about:blank so each test's goto is a real navigation
     # (init scripts, hash-only gotos, ...) exactly as before sessions existed.
     page.goto("about:blank")

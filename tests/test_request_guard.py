@@ -120,8 +120,9 @@ def _sign_in_for_host(test_client, app_module, host: str) -> None:
     first-run link printed for that host, so per-host sign-in is the
     realistic way to test non-localhost Host values.
     """
-    response = test_client.get(
-        f"/first-run?{app_module.control.bootstrap_query()}",
+    response = test_client.post(
+        "/first-run",
+        data={"bootstrap": app_module.control.bootstrap_token},
         headers={"Host": host},
     )
     assert response.status_code == 302
