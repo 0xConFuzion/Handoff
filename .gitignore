@@ -32,3 +32,8 @@ data/model-profiles.json
 
 # Local browser automation artifacts
 .playwright-mcp/
+
+# Frontend dependencies and local build/tooling noise
+frontend/node_modules/
+frontend/vite.log
+.npm/

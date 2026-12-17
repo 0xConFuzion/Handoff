@@ -1,0 +1,1 @@
+export const formatBytes = (b:number)=>b+' B';

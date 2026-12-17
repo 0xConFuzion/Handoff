@@ -1,0 +1,23 @@
+export type QueueItem = { id:string; name?:string; status:'pending'|'running'|'done'|'error'; progress?:number };
+export type QueueFile = { filename:string; title:string; enabled:boolean; position:number; steps?: Step[]; lastRun?: { run_id:number; status:string; note?:string; finished_at?:string }; changedSinceRun?:boolean; githubReadonly?:boolean; stepsMode?:boolean; runnerId?:string; stepParser?:string };
+export type Step = { index:number; title:string; key:string; kind:string; completed:boolean; start_line:number; end_line:number; section?:string; excerpt:string; modelOverride?:string };
+export type RunnerRun = { id:string; name:string; status:'idle'|'running'|'completed'|'failed'; startedAt?:string };
+export type HistoryEntry = { id:string; name:string; createdAt:string; status:string };
+export type ModelInfo = { id:string; name:string; provider:string; enabled:boolean };
+export type SettingsField = { 
+  key:string; 
+  label:string; 
+  type:string; 
+  section?:string;
+  hint?:string;
+  advanced?:boolean;
+  options?: (string | {value:string;label:string})[];
+  min?:number;
+  max?:number;
+  step?:number;
+  unit?:string;
+  placeholder?:string;
+  show_if?: string | null;
+};
+export type SettingsSchema = { schema:SettingsField[]; settings:Record<string,unknown> };
+export type Settings = Record<string,unknown>;

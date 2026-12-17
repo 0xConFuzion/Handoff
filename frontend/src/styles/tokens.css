@@ -1,0 +1,90 @@
+:root {
+  color-scheme: light;
+  --bg: #f5f5f7;
+  --bg-deep: #ececef;
+  --surface: #ffffff;
+  --surface-2: #f6f6f8;
+  --surface-raised: rgba(255, 255, 255, 0.76);
+  --text: #1d1d1f;
+  --text-secondary: #6e6e73;
+  --text-tertiary: #8a8a8f;
+  --border: rgba(0, 0, 0, 0.08);
+  --border-strong: rgba(0, 0, 0, 0.16);
+  /* Brand palette — mirrors static/img/logo.png */
+  --brand-surface: #16181d;
+  --brand-emerald: #10b981;
+  --brand-cyan: #06b6d4;
+  --brand-gradient: linear-gradient(135deg, #10b981 0%, #06b6d4 100%);
+  /* Interactive accent: the logo emerald deepened so accent text and
+     accent-filled chips stay AA on light surfaces (5.5:1 on white). */
+  --accent: #047857;
+  --accent-hover: #036b4f;
+  --accent-soft: rgba(4, 120, 87, 0.1);
+  --accent-ink: #ffffff;
+  /* Live / running indicators (nav pulse, connection, run badges). */
+  --live: #0e7490;
+  --live-soft: rgba(14, 116, 144, 0.12);
+  --green: #248a3d;
+  --green-bright: #34c759;
+  --green-soft: rgba(52, 199, 89, 0.14);
+  --red: #d70015;
+  --red-bright: #ff3b30;
+  --red-soft: rgba(255, 59, 48, 0.12);
+  --amber: #b25000;
+  --amber-bright: #ff9500;
+  --amber-soft: rgba(255, 149, 0, 0.14);
+  --switch-on: #34c759;
+  --code-bg: rgba(120, 120, 128, 0.1);
+  --terminal-bg: #0b0c0e;
+  --terminal-head: #141518;
+  --terminal-text: #d8dce3;
+  --terminal-dim: #7b8490;
+  --terminal-line: rgba(255, 255, 255, 0.07);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04), 0 1px 1px rgba(0, 0, 0, 0.02);
+  --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.07), 0 2px 8px rgba(0, 0, 0, 0.03);
+  --shadow-lg: 0 30px 80px rgba(0, 0, 0, 0.16), 0 8px 24px rgba(0, 0, 0, 0.06);
+  --radius: 22px;
+  --radius-md: 16px;
+  --radius-sm: 11px;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+    "Helvetica Neue", "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas,
+    "Liberation Mono", monospace;
+  --nav-height: 64px;
+  --ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --spring: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --bg-deep: #0a0a0b;
+  --surface: #1c1c1e;
+  --surface-2: #2c2c2e;
+  --surface-raised: rgba(28, 28, 30, 0.74);
+  --text: #f5f5f7;
+  --text-secondary: #d1d1d6;
+  --text-tertiary: #b8b8bd;
+  --border: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.2);
+  --accent: #34d399;
+  --accent-hover: #6ee7b7;
+  --accent-soft: rgba(52, 211, 153, 0.17);
+  --accent-ink: #06251b;
+  --live: #22d3ee;
+  --live-soft: rgba(34, 211, 238, 0.16);
+  --green: #30d158;
+  --green-bright: #30d158;
+  --green-soft: rgba(48, 209, 88, 0.16);
+  --red: #ff453a;
+  --red-bright: #ff453a;
+  --red-soft: rgba(255, 69, 58, 0.16);
+  --amber: #ff9f0a;
+  --amber-bright: #ff9f0a;
+  --amber-soft: rgba(255, 159, 10, 0.16);
+  --switch-on: #30d158;
+  --code-bg: rgba(120, 120, 128, 0.24);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-md: 0 12px 34px rgba(0, 0, 0, 0.55);
+  --shadow-lg: 0 40px 100px rgba(0, 0, 0, 0.75), 0 8px 24px rgba(0, 0, 0, 0.5);
+}

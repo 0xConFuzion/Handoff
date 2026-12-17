@@ -1,9 +1,12 @@
 """HTML pages."""
 from __future__ import annotations
 
+import os
 import sqlite3
 
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, jsonify, render_template, request, send_from_directory
+
+from werkzeug.exceptions import NotFound
 
 from handoff_runner import config
 from handoff_runner.web import auth, deps
@@ -45,6 +48,24 @@ def index():
     # Signed-in operators get the app; everyone else (including any process
     # that can reach loopback) gets an explanation page that carries no
     # session material and exposes no API.
-    if deps.control.validate_session(request.cookies.get(auth.COOKIE_NAME)):
-        return render_template("index.html", version=config.VERSION)
-    return render_template("first-run.html", version=config.VERSION, error="")
+    if not deps.control.validate_session(request.cookies.get(auth.COOKIE_NAME)):
+        return render_template("first-run.html", version=config.VERSION, error="")
+    frontend_mode = os.getenv("FRONTEND", "legacy")
+    if frontend_mode == "lit":
+        # Serve built Lit frontend
+        try:
+            from flask import current_app
+            dist_path = os.path.join(os.path.dirname(current_app.root_path), "frontend", "dist")
+            return send_from_directory(dist_path, "index.html")
+        except Exception:
+            return render_template("index.html", version=config.VERSION)
+    return render_template("index.html", version=config.VERSION)
+
+@bp.get("/<path:filename>")
+def lit_static(filename):
+    frontend_mode = os.getenv("FRONTEND", "legacy")
+    if frontend_mode != "lit":
+        raise NotFound()
+    from flask import current_app
+    dist_path = os.path.join(os.path.dirname(current_app.root_path), "frontend", "dist")
+    return send_from_directory(dist_path, filename)
