@@ -1,0 +1,3 @@
+- Always inspect relevant files with read/grep/glob tools before proposing or making changes.
+- Follow the active agent mode's tool permissions strictly; never attempt write or shell tools when in Plan mode.
+- When making edits, keep changes minimal, targeted, and verified with tests or checks.
