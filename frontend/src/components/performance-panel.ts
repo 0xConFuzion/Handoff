@@ -63,6 +63,17 @@ function perfContext(tokens: unknown): string {
   return formatTokenCount(tokens) + ' tok';
 }
 
+function perfTokenRate(value: unknown): string {
+  if (value == null || !Number.isFinite(Number(value))) return '—';
+  const rate = Number(value);
+  return (rate >= 100 ? Math.round(rate).toLocaleString() : rate.toFixed(1)) + ' tok/s';
+}
+
+function perfCount(value: unknown): string {
+  if (value == null || !Number.isFinite(Number(value))) return '—';
+  return Math.round(Number(value)).toLocaleString();
+}
+
 function perfMs(milliseconds: unknown): string {
   if (milliseconds == null || Number.isNaN(Number(milliseconds))) return '—';
   const value = Number(milliseconds);
@@ -93,6 +104,10 @@ const PERF_TRENDS: PerfTrend[] = [
   { key: 'disk_read', label: 'Disk read', format: perfRate },
   { key: 'disk_write', label: 'Disk write', format: perfRate },
   { key: 'kv_cache', label: 'KV cache', format: perfPct },
+  { key: 'prompt_tps', label: 'Prompt tok/s', format: perfTokenRate },
+  { key: 'decode_tps', label: 'Decode tok/s', format: perfTokenRate },
+  { key: 'requests', label: 'Active requests', format: perfCount },
+  { key: 'context_tokens', label: 'Context', format: perfContext },
   { key: 'gpu_mem_used', label: 'VRAM Used', format: formatBytes },
 ];
 
@@ -341,6 +356,10 @@ export class PerformancePanel extends LitElement {
       overflow-wrap: anywhere;
     }
 
+    .activity-stats {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      margin-top: -4px;
+    }
     .perf-trends-card { margin-bottom: 18px; }
     .perf-window {
       flex: none;
@@ -946,6 +965,85 @@ export class PerformancePanel extends LitElement {
     `;
   }
 
+  private _renderActivity() {
+    const live = this.summary?.live || {};
+    const today = this.summary?.totals?.today || {};
+    const promptRate = perfTokenRate(live.llama_prompt_tps);
+    const decodeRate = perfTokenRate(live.llama_decode_tps);
+    const todayOut = perfContext(today.completion_tokens);
+    const todayIn = perfContext(today.prompt_tokens);
+    const tokenAvailable =
+      live.llama_prompt_tps != null ||
+      live.llama_decode_tps != null ||
+      live.llama_prompt_tokens != null ||
+      live.llama_predicted_tokens != null;
+
+    const processing = perfCount(live.llama_requests_processing);
+    const deferred = perfCount(live.llama_requests_deferred);
+    const callsToday = perfCount(today.requests);
+    const requestAvailable =
+      live.llama_requests_processing != null ||
+      live.llama_requests_deferred != null ||
+      today.requests != null;
+
+    const contextTokens = perfContext(live.context_tokens);
+    const contextWindow = perfContext(live.context_window);
+    const contextUsed = live.context_tokens != null;
+    const tokenStrong =
+      live.llama_decode_tps != null
+        ? decodeRate
+        : live.llama_prompt_tps != null
+        ? promptRate
+        : live.llama_predicted_tokens != null
+        ? perfContext(live.llama_predicted_tokens)
+        : '—';
+    const contextStrong =
+      contextUsed && Number(live.context_window) > 0
+        ? `${formatTokenCount(live.context_tokens)} / ${formatTokenCount(live.context_window)}`
+        : contextTokens;
+    const contextPct =
+      contextUsed && Number(live.context_window) > 0
+        ? Math.round(Math.min(100, (Number(live.context_tokens) / Number(live.context_window)) * 100)) + '% · '
+        : '';
+    const contextSub = contextUsed
+      ? `${contextPct}KV ${perfPct(live.kv_cache_pct)} · window ${contextWindow}`
+      : `KV ${perfPct(live.kv_cache_pct)} · waiting for llama-server slots`;
+    const requestStrong =
+      live.llama_requests_processing != null
+        ? processing + ' active'
+        : live.llama_requests_deferred != null
+        ? deferred + ' queued'
+        : '—';
+
+    return html`
+      <div class="perf-stats activity-stats" id="perfActivity">
+        <div class="perf-stat">
+          <span class="perf-stat-label">Token activity</span>
+          <strong id="perfTokenActivity">${tokenStrong}</strong>
+          <span class="perf-stat-sub" id="perfTokenSub">
+            ${tokenAvailable
+              ? `Decode ${decodeRate} · prompt ${promptRate} · today ${todayOut} out / ${todayIn} in`
+              : 'No token telemetry yet (llama.cpp /metrics)'}
+          </span>
+        </div>
+        <div class="perf-stat">
+          <span class="perf-stat-label">Request activity</span>
+          <strong id="perfRequestActivity">${requestStrong}</strong>
+          <span class="perf-stat-sub" id="perfRequestSub">
+            ${requestAvailable
+              ? `${deferred === '—' ? 'queued —' : deferred + ' queued'} · ${callsToday} calls today`
+              : 'No request telemetry yet (llama.cpp /metrics)'}
+          </span>
+        </div>
+        <div class="perf-stat">
+          <span class="perf-stat-label">Context activity</span>
+          <strong id="perfContextActivity">${contextStrong}</strong>
+          <span class="perf-stat-sub" id="perfContextSub">${contextSub}</span>
+        </div>
+      </div>
+    `;
+  }
+
   private _renderSparks() {
     if (this.error) return html`<p class="muted">${this.error}</p>`;
     if (this.seriesError) return html`<p class="muted">${this.seriesError}</p>`;
@@ -1000,6 +1098,8 @@ export class PerformancePanel extends LitElement {
             <tr>
               <th>Model</th>
               <th>Runs</th>
+              <th>Reqs</th>
+              <th>Tokens</th>
               <th>OK</th>
               <th>Avg time</th>
               <th>Speed</th>
@@ -1015,10 +1115,15 @@ export class PerformancePanel extends LitElement {
               const failed = Number(model.failed) || 0;
               const rate =
                 success + failed ? Math.round((success / (success + failed)) * 100) + '%' : '—';
+              const promptTokens = Number(model.prompt_tokens || 0);
+              const completionTokens = Number(model.completion_tokens || 0);
+              const totalTokens = promptTokens + completionTokens;
               return html`
                 <tr>
                   <td><span class="perf-model-name">${model.model}</span></td>
                   <td>${runs}</td>
+                  <td>${perfCount(model.requests)}</td>
+                  <td>${totalTokens ? formatTokenCount(totalTokens) : '—'}</td>
                   <td>${rate}</td>
                   <td>${perfDuration(model.avg_wall_s)}</td>
                   <td>
@@ -1077,6 +1182,8 @@ export class PerformancePanel extends LitElement {
               <th>Engine</th>
               <th>Result</th>
               <th>Time</th>
+              <th>Reqs</th>
+              <th>Tokens</th>
               <th>Peak RAM</th>
               <th>GPU mem</th>
               <th>Speed</th>
@@ -1094,6 +1201,9 @@ export class PerformancePanel extends LitElement {
                 : run.cancelled
                 ? html`<span class="perf-result is-cancelled">${run.cancelled} cancelled</span>`
                 : html`<span class="perf-result is-ok">${run.success || 0} ok</span>`;
+              const promptTokens = Number(run.prompt_tokens || 0);
+              const completionTokens = Number(run.completion_tokens || 0);
+              const totalTokens = promptTokens + completionTokens;
               return html`
                 <tr>
                   <td>
@@ -1108,6 +1218,8 @@ export class PerformancePanel extends LitElement {
                   <td>${run.engine || '—'}</td>
                   <td>${result}</td>
                   <td>${perfDuration(run.wall_s)}</td>
+                  <td>${perfCount(run.requests)}</td>
+                  <td>${totalTokens ? formatTokenCount(totalTokens) : '—'}</td>
                   <td>${run.peak_rss_bytes == null ? '—' : formatBytes(run.peak_rss_bytes)}</td>
                   <td>${run.peak_gpu_mem == null ? '—' : formatBytes(run.peak_gpu_mem)}</td>
                   <td>
@@ -1235,6 +1347,7 @@ export class PerformancePanel extends LitElement {
       </div>
 
       ${this._renderStats()}
+      ${this._renderActivity()}
 
       <section class="card perf-trends-card">
         <div class="card-head">

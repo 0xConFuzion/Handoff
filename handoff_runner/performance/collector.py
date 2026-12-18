@@ -422,20 +422,57 @@ class PerfCollector:
     ) -> None:
         if now < self._llama_unavailable_until:
             return
-        metrics = probes.llama_metrics(llama.get("port"))
-        if not metrics:
+        port = llama.get("port")
+        metrics = probes.llama_metrics(port)
+        slots = probes.llama_slots(port)
+        activity = probes.slot_activity(slots)
+        if not metrics and not activity:
             self._llama_unavailable_until = now + 60
             return
-        ratio = metrics.get("kv_cache")
-        if ratio is not None and not isinstance(ratio, bool):
-            try:
-                kv_pct = round(max(0.0, min(1.0, float(ratio))) * 100.0, 1)
-            except (TypeError, ValueError):
-                kv_pct = None
-            if kv_pct is not None and sample is not None:
+
+        kv_pct = probes.kv_cache_pct_from_metrics(metrics)
+        if kv_pct is None and activity:
+            kv_pct = activity.get("kv_cache_pct")
+        if sample is not None:
+            if kv_pct is not None:
                 sample["kv_cache_pct"] = kv_pct
+            if activity:
+                if activity.get("context_tokens") is not None:
+                    sample["context_tokens"] = activity["context_tokens"]
+                if activity.get("context_window") is not None:
+                    sample["context_window"] = activity["context_window"]
+                if activity.get("processing") is not None:
+                    sample["llama_requests_processing"] = int(activity["processing"])
+
+        metrics = metrics or {}
+        requests = metrics.get("requests_processing")
+        if requests is None:
+            requests = metrics.get("requests")
+        if sample is not None and requests is not None and not isinstance(requests, bool):
+            try:
+                sample["llama_requests_processing"] = max(0, int(round(float(requests))))
+            except (TypeError, ValueError):
+                pass
+        deferred = metrics.get("requests_deferred")
+        if sample is not None and deferred is not None and not isinstance(deferred, bool):
+            try:
+                sample["llama_requests_deferred"] = max(0, int(round(float(deferred))))
+            except (TypeError, ValueError):
+                pass
+
         prompt = metrics.get("prompt_tokens")
         predicted = metrics.get("predicted_tokens")
+        if sample is not None:
+            if prompt is not None and not isinstance(prompt, bool):
+                try:
+                    sample["llama_prompt_tokens"] = max(0, int(round(float(prompt))))
+                except (TypeError, ValueError):
+                    pass
+            if predicted is not None and not isinstance(predicted, bool):
+                try:
+                    sample["llama_predicted_tokens"] = max(0, int(round(float(predicted))))
+                except (TypeError, ValueError):
+                    pass
         if prompt is None and predicted is None:
             return
         previous = self._llama_prev
@@ -444,15 +481,22 @@ class PerfCollector:
             "predicted": float(predicted or 0.0),
             "ts": now,
         }
-        if previous and active:
+        if previous:
             elapsed = max(0.001, now - float(previous["ts"]))
             prompt_delta = max(0.0, float(prompt or 0.0) - previous["prompt"])
             predicted_delta = max(0.0, float(predicted or 0.0) - previous["predicted"])
-            active["llama_prompt"] += int(prompt_delta)
-            active["llama_predicted"] += int(predicted_delta)
-            recent = active.setdefault("recent_tokens", [])
-            recent.append(predicted_delta / elapsed)
-            del recent[:-20]
+            if sample is not None:
+                sample["llama_prompt_tps"] = round(prompt_delta / elapsed, 1)
+                sample["llama_decode_tps"] = round(predicted_delta / elapsed, 1)
+            if active:
+                active["llama_prompt"] += int(prompt_delta)
+                active["llama_predicted"] += int(predicted_delta)
+                recent = active.setdefault("recent_prompt", [])
+                recent.append(prompt_delta / elapsed)
+                del recent[:-20]
+                recent_decode = active.setdefault("recent_tokens", [])
+                recent_decode.append(predicted_delta / elapsed)
+                del recent_decode[:-20]
 
     def _tree_io(self, pids: list[int]) -> tuple[int | None, int]:
         current: dict[int, tuple[int, int]] = {}
@@ -519,9 +563,12 @@ class PerfCollector:
             "peak_gpu_temp_c": None,
             "peak_cpu_temp_c": None,
             "peak_kv_cache_pct": None,
+            "peak_context_tokens": None,
+            "context_window": None,
             "gpu_power_sum": 0.0,
             "gpu_power_samples": 0,
             "recent_tokens": [],
+            "recent_prompt": [],
         }
 
     def _safe_finalize(self, active: dict[str, Any]) -> None:
@@ -547,6 +594,8 @@ class PerfCollector:
             "gpu_temp_c": "peak_gpu_temp_c",
             "cpu_temp_c": "peak_cpu_temp_c",
             "kv_cache_pct": "peak_kv_cache_pct",
+            "context_tokens": "peak_context_tokens",
+            "context_window": "context_window",
         }
         for source, target in peaks.items():
             value = sample.get(source)
@@ -619,7 +668,11 @@ class PerfCollector:
         if not tokens_per_second and wall_s and completion:
             tokens_per_second = round(completion / wall_s, 1)
         peak_context = int(timings.get("peak_context_tokens") or 0) or None
+        if peak_context is None and active.get("peak_context_tokens") is not None:
+            peak_context = int(round(float(active["peak_context_tokens"])))
         context_window = int(timings.get("context_window") or 0) or None
+        if context_window is None and active.get("context_window") is not None:
+            context_window = int(round(float(active["context_window"])))
         peak_kv = timings.get("peak_kv_cache_pct")
         if peak_kv is None:
             peak_kv = aggregates.get("peak_kv_cache_pct")
@@ -653,6 +706,7 @@ class PerfCollector:
             "disk_write_bytes": disk_write or None,
             "prompt_tokens": prompt or None,
             "completion_tokens": completion or None,
+            "requests": int(timings.get("requests") or 0) or None,
             "tokens_per_second": tokens_per_second,
             "models": dumps_models(models),
             "peak_context_tokens": peak_context,
@@ -704,10 +758,12 @@ class PerfCollector:
         if not active:
             return {}
         recent = active.get("recent_tokens") or []
+        prompt_recent = active.get("recent_prompt") or []
         return {
             "run_id": active["run_id"],
             "energy_wh": round(float(active.get("energy_wh") or 0.0), 3),
             "tokens_per_second": round(avg(recent), 1) if recent else None,
+            "prompt_tokens_per_second": round(avg(prompt_recent), 1) if prompt_recent else None,
         }
 
     def _publish_live(self, sample: dict[str, Any]) -> None:
@@ -741,6 +797,14 @@ class PerfCollector:
                     "ai_processes",
                     "model",
                     "kv_cache_pct",
+                    "llama_prompt_tokens",
+                    "llama_predicted_tokens",
+                    "llama_prompt_tps",
+                    "llama_decode_tps",
+                    "llama_requests_processing",
+                    "llama_requests_deferred",
+                    "context_tokens",
+                    "context_window",
                 )
             },
             "current": self._current_payload(),

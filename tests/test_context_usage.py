@@ -100,11 +100,41 @@ def test_kv_cache_is_local_only_and_never_raises(tmp_path, monkeypatch) -> None:
 
 def test_kv_cache_clamps_and_ignores_bad_values(tmp_path, monkeypatch) -> None:
     local, _ = _ctx(tmp_path, engine="local")
+    monkeypatch.setattr(agent_runner.probes, "llama_slots", lambda _port: None)
     for value, expected in ((1.5, 100.0), (-0.2, None), (True, None), ("junk", None)):
         monkeypatch.setattr(
             agent_runner.probes, "llama_metrics", lambda _port, value=value: {"kv_cache": value}
         )
         assert kv_cache_pct(local) == expected
+
+
+def test_kv_cache_falls_back_to_slots_when_metrics_lacks_kv(tmp_path, monkeypatch) -> None:
+    local, _ = _ctx(tmp_path, engine="local", llama_ctx="4096")
+    monkeypatch.setattr(
+        agent_runner.probes, "llama_metrics", lambda _port: {"prompt_tokens": 100}
+    )
+    monkeypatch.setattr(
+        agent_runner.probes,
+        "llama_slots",
+        lambda _port: [
+            {
+                "id": 0,
+                "n_ctx": 4096,
+                "is_processing": True,
+                "n_prompt_tokens": 900,
+                "next_token": [{"n_decoded": 100}],
+            }
+        ],
+    )
+    assert kv_cache_pct(local) == 24.4
+
+    # Older /slots builds report n_past directly.
+    monkeypatch.setattr(
+        agent_runner.probes,
+        "llama_slots",
+        lambda _port: [{"id": 0, "n_ctx": 1000, "n_past": 250}],
+    )
+    assert kv_cache_pct(local) == 25.0
 
 
 # -- payload shape -----------------------------------------------------------

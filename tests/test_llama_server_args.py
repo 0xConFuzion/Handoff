@@ -34,7 +34,20 @@ def test_defaults_omit_all_tuning_flags(cfg):
         "--no-mmap", "--mlock", "-sm", "-ts", "-mg", "--cache-reuse",
     ):
         assert flag not in args
+    assert "--metrics" in args
     assert "--no-webui" in args
+
+
+def test_metrics_flag_is_only_passed_when_supported(cfg):
+    from handoff_runner.engines.llamacpp import ServerCapabilities
+
+    cfg["capabilities"] = ServerCapabilities.from_help("--help --no-ui --metrics")
+    args, _binary, _model, _port, _skipped = build_server_args(cfg)
+    assert "--metrics" in args
+
+    cfg["capabilities"] = ServerCapabilities.from_help("--help --no-ui")
+    args, _binary, _model, _port, _skipped = build_server_args(cfg)
+    assert "--metrics" not in args
 
 
 def test_full_tuning_flags(cfg):

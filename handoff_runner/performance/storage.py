@@ -45,6 +45,14 @@ SAMPLE_FIELDS = (
     "ai_processes",
     "model",
     "kv_cache_pct",
+    "llama_prompt_tokens",
+    "llama_predicted_tokens",
+    "llama_prompt_tps",
+    "llama_decode_tps",
+    "llama_requests_processing",
+    "llama_requests_deferred",
+    "context_tokens",
+    "context_window",
 )
 
 RUN_FIELDS = (
@@ -70,6 +78,7 @@ RUN_FIELDS = (
     "disk_write_bytes",
     "prompt_tokens",
     "completion_tokens",
+    "requests",
     "tokens_per_second",
     "models",
     "peak_context_tokens",
@@ -126,7 +135,15 @@ CREATE TABLE IF NOT EXISTS samples (
     app_cpu_pct REAL,
     ai_processes INTEGER,
     model TEXT,
-    kv_cache_pct REAL
+    kv_cache_pct REAL,
+    llama_prompt_tokens INTEGER,
+    llama_predicted_tokens INTEGER,
+    llama_prompt_tps REAL,
+    llama_decode_tps REAL,
+    llama_requests_processing INTEGER,
+    llama_requests_deferred INTEGER,
+    context_tokens INTEGER,
+    context_window INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_samples_ts ON samples(ts);
 CREATE INDEX IF NOT EXISTS idx_samples_run ON samples(run_id);
@@ -154,6 +171,7 @@ CREATE TABLE IF NOT EXISTS run_stats (
     disk_write_bytes INTEGER,
     prompt_tokens INTEGER,
     completion_tokens INTEGER,
+    requests INTEGER,
     tokens_per_second REAL,
     models TEXT,
     peak_context_tokens INTEGER,
@@ -312,7 +330,17 @@ class PerfStore:
             self._ensure_columns(
                 connection,
                 "samples",
-                {"kv_cache_pct": "REAL"},
+                {
+                    "kv_cache_pct": "REAL",
+                    "llama_prompt_tokens": "INTEGER",
+                    "llama_predicted_tokens": "INTEGER",
+                    "llama_prompt_tps": "REAL",
+                    "llama_decode_tps": "REAL",
+                    "llama_requests_processing": "INTEGER",
+                    "llama_requests_deferred": "INTEGER",
+                    "context_tokens": "INTEGER",
+                    "context_window": "INTEGER",
+                },
             )
             self._ensure_columns(
                 connection,
@@ -327,6 +355,7 @@ class PerfStore:
                 connection,
                 "run_stats",
                 {
+                    "requests": "INTEGER",
                     "peak_context_tokens": "INTEGER",
                     "context_window": "INTEGER",
                     "peak_kv_cache_pct": "REAL",
@@ -459,7 +488,10 @@ class PerfStore:
                        AVG(cpu_pct), MAX(rss_bytes), AVG(gpu_util), AVG(gpu_power_w),
                        AVG(cpu_temp_c), AVG(gpu_temp_c), AVG(disk_read_bps),
                        AVG(disk_write_bps), AVG(ai_cpu_pct), AVG(kv_cache_pct),
-                       AVG(gpu_mem_used), AVG(gpu_mem_total)
+                       AVG(gpu_mem_used), AVG(gpu_mem_total),
+                       AVG(llama_prompt_tps), AVG(llama_decode_tps),
+                       AVG(llama_requests_processing), AVG(context_tokens),
+                       AVG(context_window)
                 FROM samples
                 WHERE ts >= ?
                 GROUP BY bucket
@@ -481,6 +513,11 @@ class PerfStore:
             "kv_cache": [],
             "gpu_mem_used": [],
             "gpu_mem_total": [],
+            "prompt_tps": [],
+            "decode_tps": [],
+            "requests": [],
+            "context_tokens": [],
+            "context_window": [],
         }
         for row in rows:
             series["t"].append(round(cutoff + (row[0] or 0) * bucket, 1))
@@ -496,6 +533,11 @@ class PerfStore:
             series["kv_cache"].append(_round(row[10]))
             series["gpu_mem_used"].append(_round(row[11]))
             series["gpu_mem_total"].append(_round(row[12]))
+            series["prompt_tps"].append(_round(row[13]))
+            series["decode_tps"].append(_round(row[14]))
+            series["requests"].append(_round(row[15]))
+            series["context_tokens"].append(_round(row[16]))
+            series["context_window"].append(_round(row[17]))
         return series
 
     def averages(self, seconds: float = 900.0) -> dict[str, Any]:
@@ -511,7 +553,10 @@ class PerfStore:
                        AVG(ai_cpu_pct), MAX(ai_rss_bytes),
                        AVG(disk_read_bps), AVG(disk_write_bps),
                        AVG(kv_cache_pct), MAX(kv_cache_pct),
-                       COUNT(*)
+                       COUNT(*),
+                       AVG(llama_prompt_tps), AVG(llama_decode_tps),
+                       AVG(llama_requests_processing), AVG(context_tokens),
+                       AVG(context_window)
                 FROM samples WHERE ts >= ?
                 """,
                 (cutoff,),
@@ -538,6 +583,11 @@ class PerfStore:
             "kv_cache_pct",
             "peak_kv_cache_pct",
             "sample_count",
+            "llama_prompt_tps",
+            "llama_decode_tps",
+            "llama_requests_processing",
+            "context_tokens",
+            "context_window",
         )
         return {key: _round(value) for key, value in zip(keys, row)}
 
@@ -595,9 +645,12 @@ class PerfStore:
                 for row in connection.execute(
                     """
                     SELECT model, AVG(decode_tps) AS avg_tps,
+                           SUM(prompt_tokens) AS prompt_tokens,
                            SUM(completion_tokens) AS completion_tokens,
+                           COUNT(*) AS requests,
                            AVG(ttft_ms) AS avg_ttft_ms,
                            MAX(context_tokens) AS peak_context_tokens,
+                           MAX(context_window) AS context_window,
                            MAX(kv_cache_pct) AS peak_kv_cache_pct
                     FROM timings
                     WHERE ts >= ?
@@ -610,8 +663,11 @@ class PerfStore:
             extra = timing.get(row["model"]) or {}
             row["avg_tokens_per_second"] = _round(extra.get("avg_tps"))
             row["avg_ttft_ms"] = _round(extra.get("avg_ttft_ms"))
-            row["completion_tokens"] = extra.get("completion_tokens") or 0
+            row["prompt_tokens"] = int(extra.get("prompt_tokens") or 0)
+            row["completion_tokens"] = int(extra.get("completion_tokens") or 0)
+            row["requests"] = int(extra.get("requests") or 0)
             row["peak_context_tokens"] = extra.get("peak_context_tokens") or None
+            row["context_window"] = extra.get("context_window") or None
             row["peak_kv_cache_pct"] = _round(extra.get("peak_kv_cache_pct"))
         return rows
 
@@ -622,7 +678,8 @@ class PerfStore:
                 """
                 SELECT COUNT(*), COALESCE(SUM(success), 0), COALESCE(SUM(failed), 0),
                        COALESCE(SUM(wall_s), 0), COALESCE(SUM(prompt_tokens), 0),
-                       COALESCE(SUM(completion_tokens), 0), COALESCE(SUM(energy_wh), 0)
+                       COALESCE(SUM(completion_tokens), 0), COALESCE(SUM(energy_wh), 0),
+                       COALESCE(SUM(requests), 0)
                 FROM run_stats WHERE COALESCE(started_ts, 0) >= ?
                 """,
                 (since,),
@@ -637,6 +694,7 @@ class PerfStore:
             "prompt_tokens",
             "completion_tokens",
             "energy_wh",
+            "requests",
         )
         return {key: _round(value) for key, value in zip(keys, row)}
 
@@ -655,7 +713,8 @@ class PerfStore:
                                AVG(ttft_ms),
                                MAX(context_tokens),
                                MAX(context_window),
-                               MAX(kv_cache_pct)
+                               MAX(kv_cache_pct),
+                               COUNT(*)
                         FROM timings WHERE run_id = ?
                         """,
                         (int(run_id),),
@@ -680,7 +739,8 @@ class PerfStore:
                        AVG(ttft_ms),
                        MAX(context_tokens),
                        MAX(context_window),
-                       MAX(kv_cache_pct)
+                       MAX(kv_cache_pct),
+                       COUNT(*)
                 FROM timings WHERE run_id = ?
                 """,
                 (int(run_id),),
@@ -843,6 +903,7 @@ def _timing_totals_payload(row: Any, models: list[dict[str, Any]]) -> dict[str, 
         "peak_context_tokens": int(row[5]) if row[5] is not None else None,
         "context_window": int(row[6]) if row[6] is not None else None,
         "peak_kv_cache_pct": _round(row[7]),
+        "requests": int(row[8] or 0),
         "models": [entry for entry in models if entry.get("model")],
     }
 

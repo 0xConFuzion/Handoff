@@ -10,6 +10,7 @@ Windows simply report fewer metrics.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -636,11 +637,147 @@ def llama_metrics(
     values = parse_prometheus(text)
     if not values:
         return None
+    requests_processing = _pick_metric(values, "requests_processing")
     return {
         "prompt_tokens": _pick_metric(values, "prompt_tokens_total", "prompt_tokens"),
         "predicted_tokens": _pick_metric(
             values, "tokens_predicted_total", "tokens_predicted", "predicted_tokens_total"
         ),
-        "requests": _pick_metric(values, "requests_processing", "slots_processing"),
+        "requests": requests_processing
+        if requests_processing is not None
+        else _pick_metric(values, "slots_processing"),
+        "requests_processing": requests_processing,
+        "requests_deferred": _pick_metric(values, "requests_deferred"),
         "kv_cache": _pick_metric(values, "kv_cache_usage_ratio"),
+        "kv_cache_tokens": _pick_metric(values, "kv_cache_tokens"),
+        "kv_cache_cells": _pick_metric(values, "kv_cache_cells"),
+        "n_tokens_max": _pick_metric(values, "n_tokens_max"),
     }
+
+
+def kv_cache_pct_from_metrics(metrics: dict[str, Any] | None) -> float | None:
+    """Normalize llama.cpp KV-cache gauges to a 0-100 percentage."""
+    if not isinstance(metrics, dict):
+        return None
+    ratio = metrics.get("kv_cache")
+    if ratio is not None and not isinstance(ratio, bool):
+        try:
+            value = float(ratio)
+        except (TypeError, ValueError):
+            value = -1.0
+        if value >= 0:
+            return round(min(1.0, value) * 100.0, 1)
+    tokens = metrics.get("kv_cache_tokens")
+    cells = metrics.get("kv_cache_cells")
+    if tokens is None or cells is None:
+        return None
+    if isinstance(tokens, bool) or isinstance(cells, bool):
+        return None
+    try:
+        token_count = max(0.0, float(tokens))
+        capacity = float(cells)
+    except (TypeError, ValueError):
+        return None
+    if capacity <= 0:
+        return None
+    return round(min(1.0, token_count / capacity) * 100.0, 1)
+
+
+def llama_slots(
+    port: int | str | None,
+    timeout: float = 0.5,
+    opener: Callable[..., Any] | None = None,
+) -> list[dict[str, Any]] | None:
+    """Read llama-server's slot monitoring endpoint (enabled by default)."""
+    try:
+        port_number = int(port)
+    except (TypeError, ValueError):
+        return None
+    if not 0 < port_number < 65536:
+        return None
+    url = f"http://127.0.0.1:{port_number}/slots"
+    open_url = opener or urllib.request.urlopen
+    try:
+        with open_url(url, timeout=timeout) as response:
+            raw = response.read().decode("utf-8", errors="replace")
+        payload = json.loads(raw)
+    except (urllib.error.URLError, OSError, ValueError, TypeError):
+        return None
+    if isinstance(payload, dict):
+        payload = payload.get("slots")
+    if not isinstance(payload, list):
+        return None
+    return [slot for slot in payload if isinstance(slot, dict)]
+
+
+def _slot_number(slot: dict[str, Any], key: str) -> float | None:
+    value = slot.get(key)
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _slot_used_tokens(slot: dict[str, Any]) -> float | None:
+    # Older llama-server builds expose the KV position as n_past directly.
+    n_past = _slot_number(slot, "n_past")
+    if n_past is not None:
+        return max(0.0, n_past)
+    prompt = _slot_number(slot, "n_prompt_tokens")
+    if prompt is None:
+        prompt = _slot_number(slot, "n_prompt_tokens_processed")
+    decoded = _slot_number(slot, "n_decoded")
+    next_token = slot.get("next_token")
+    if isinstance(next_token, dict):
+        value = _slot_number(next_token, "n_decoded")
+        if value is not None:
+            decoded = value
+    elif isinstance(next_token, list):
+        for entry in next_token:
+            if not isinstance(entry, dict):
+                continue
+            value = _slot_number(entry, "n_decoded")
+            if value is not None:
+                decoded = value
+                break
+    if prompt is None and decoded is None:
+        return None
+    return max(0.0, (prompt or 0.0) + (decoded or 0.0))
+
+
+def slot_activity(slots: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+    """Summarize /slots into context occupancy and active request counts."""
+    if not isinstance(slots, list) or not slots:
+        return None
+    context_tokens = 0.0
+    context_window = 0.0
+    used_known = False
+    processing = 0
+    for slot in slots:
+        if not isinstance(slot, dict):
+            continue
+        if bool(slot.get("is_processing")):
+            processing += 1
+        window = _slot_number(slot, "n_ctx")
+        used = _slot_used_tokens(slot)
+        if window is not None and window > 0:
+            context_window += window
+        if used is not None:
+            context_tokens += used
+            used_known = True
+    if not slots:
+        return None
+    result: dict[str, Any] = {
+        "slots": len(slots),
+        "processing": processing,
+        "context_tokens": int(round(context_tokens)) if used_known else None,
+        "context_window": int(round(context_window)) if context_window > 0 else None,
+        "kv_cache_pct": None,
+    }
+    if used_known and context_window > 0:
+        result["kv_cache_pct"] = round(
+            min(1.0, max(0.0, context_tokens / context_window)) * 100.0, 1
+        )
+    return result

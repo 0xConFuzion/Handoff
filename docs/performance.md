@@ -15,14 +15,26 @@ created, until you enable it in **Settings → Performance**.
 | Power | GPU watts and RAPL package energy | `nvidia-smi`, `/sys/class/powercap` |
 | Temperatures | CPU package, GPU edge, NVMe | `/sys/class/hwmon` |
 | Disk | Read/write throughput of physical devices plus per-run process I/O | `/proc/diskstats`, `/proc/<pid>/io` |
-| AI server | Prompt/completion tokens, KV-cache use | llama.cpp `/metrics` |
-| Context | Tokens used per turn, window size, KV-cache fill | provider `usage`, `llama_ctx`, llama.cpp `/metrics` |
+| AI server | Prompt/completion tokens, request queue, KV-cache use | llama.cpp `/metrics` and `/slots` |
+| Context | Tokens used per turn, window size, KV-cache fill | provider `usage`, `llama_ctx`, llama.cpp `/metrics` + `/slots` |
+
+The managed llama.cpp server is launched with `--metrics` when the binary
+supports it, and `/slots` remains the always-on fallback for context and
+KV-cache occupancy (newer llama.cpp removed the old
+`kv_cache_usage_ratio` metric).
 
 While a run is active the **Runner** card shows a **Context** stat: tokens used
 divided by the configured context window, or just the token count when the
 engine reports no window. The local llama.cpp engine also shows **KV cache**
-fill. Engines that expose no usage at all (OpenCode, a custom CLI, the preview
-engine) show `—`; nothing is estimated.
+fill from `/metrics` or `/slots`. Engines that expose no usage at all (OpenCode,
+a custom CLI, the preview engine) show `—`; nothing is estimated.
+
+The Performance tab adds **Token activity**, **Request activity**, and
+**Context activity** cards showing decode/prompt tokens per second, active and
+queued llama.cpp requests, today's calls and tokens, current context occupancy
+and KV-cache fill when the local server exposes them. The same values appear
+as trends and as request/token columns in Models in use and Run history; fields
+without telemetry show `—`.
 
 Per-run summaries add wall time, item counts, peak memory and GPU usage, token
 totals, throughput, energy, peak context, and the models used (including a

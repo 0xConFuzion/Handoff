@@ -621,6 +621,11 @@ def test_lit_performance_panel_uses_dedicated_ranged_endpoints(e2e_page):
     )
     page.goto(e2e_page.base + "/#performance")
     page.wait_for_selector("performance-panel")
+    page.wait_for_selector("performance-panel #perfActivity")
+    activity_text = page.locator("performance-panel #perfActivity").inner_text().lower()
+    assert "token activity" in activity_text
+    assert "request activity" in activity_text
+    assert "context activity" in activity_text
     page.wait_for_timeout(500)
 
     def saw(fragment: str) -> bool:

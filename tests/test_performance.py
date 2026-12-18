@@ -129,7 +129,64 @@ llamacpp:kv_cache_usage_ratio 0.25
     assert metrics["prompt_tokens"] == 120.0
     assert metrics["predicted_tokens"] == 45.0
     assert metrics["kv_cache"] == 0.25
+    assert probes.kv_cache_pct_from_metrics(metrics) == 25.0
     assert probes.llama_metrics("nope") is None
+
+
+def test_slots_activity_supports_old_and_new_slot_shapes():
+    import json as _json
+
+    body = _json.dumps(
+        [
+            {
+                "id": 0,
+                "n_ctx": 4096,
+                "is_processing": True,
+                "n_prompt_tokens": 900,
+                "next_token": [{"n_decoded": 100}],
+            },
+            {
+                "id": 1,
+                "n_ctx": 4096,
+                "is_processing": False,
+                "n_prompt_tokens_processed": 20,
+                "n_decoded": 20,
+            },
+        ]
+    ).encode()
+
+    class FakeResponse:
+        def read(self, _limit=None):
+            return body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+    seen = []
+    slots = probes.llama_slots(
+        8090, opener=lambda url, **_k: seen.append(url) or FakeResponse()
+    )
+    assert seen == ["http://127.0.0.1:8090/slots"]
+    activity = probes.slot_activity(slots)
+    assert activity == {
+        "slots": 2,
+        "processing": 1,
+        "context_tokens": 1040,
+        "context_window": 8192,
+        "kv_cache_pct": 12.7,
+    }
+
+    old = probes.slot_activity([{"n_ctx": 1000, "n_past": 250}])
+    assert old["kv_cache_pct"] == 25.0
+    assert old["context_tokens"] == 250
+
+    metrics = {"kv_cache_tokens": 25, "kv_cache_cells": 100}
+    assert probes.kv_cache_pct_from_metrics(metrics) == 25.0
+    assert probes.kv_cache_pct_from_metrics({"kv_cache_tokens": 1, "kv_cache_cells": 0}) is None
+    assert probes.slot_activity([]) is None
 
 
 # -- storage -----------------------------------------------------------------
@@ -148,7 +205,18 @@ def _sample(**overrides):
 
 def test_storage_samples_series_averages_and_prune(store):
     store.insert_sample(_sample(ts=time.time() - 90 * 86400, cpu_pct=1.0))
-    store.insert_sample(_sample(ts=time.time(), cpu_pct=50.0, kv_cache_pct=33.0))
+    store.insert_sample(
+        _sample(
+            ts=time.time(),
+            cpu_pct=50.0,
+            kv_cache_pct=33.0,
+            llama_prompt_tps=12.0,
+            llama_decode_tps=8.0,
+            llama_requests_processing=1,
+            context_tokens=1024,
+            context_window=4096,
+        )
+    )
     assert store.counts()["samples"] == 2
 
     removed = store.prune(days=14)
@@ -158,12 +226,20 @@ def test_storage_samples_series_averages_and_prune(store):
     averages = store.averages(900)
     assert averages["cpu_pct"] == 50.0
     assert averages["kv_cache_pct"] == 33.0
+    assert averages["llama_prompt_tps"] == 12.0
+    assert averages["llama_decode_tps"] == 8.0
+    assert averages["llama_requests_processing"] == 1.0
+    assert averages["context_tokens"] == 1024.0
     assert averages["sample_count"] == 1
 
     series = store.series(900, 10)
     assert len(series["t"]) >= 1
     assert series["cpu"][-1] == 50.0
     assert series["kv_cache"][-1] == 33.0
+    assert series["prompt_tps"][-1] == 12.0
+    assert series["decode_tps"][-1] == 8.0
+    assert series["requests"][-1] == 1.0
+    assert series["context_tokens"][-1] == 1024.0
 
 
 def test_storage_run_history_models_and_totals(store):
@@ -181,6 +257,7 @@ def test_storage_run_history_models_and_totals(store):
         "cancelled": 0,
         "skipped": 0,
         "completion_tokens": 100,
+        "requests": 2,
         "tokens_per_second": 10.0,
         "models": '["qwen"]',
         "peak_context_tokens": 1200,
@@ -214,6 +291,9 @@ def test_storage_run_history_models_and_totals(store):
     models = store.model_stats(3600)
     assert models[0]["model"] == "qwen"
     assert models[0]["runs"] == 1
+    assert models[0]["requests"] == 1
+    assert models[0]["prompt_tokens"] == 30
+    assert models[0]["completion_tokens"] == 100
     assert models[0]["avg_tokens_per_second"] == 10.0
     assert models[0]["peak_context_tokens"] == 1200
     assert models[0]["peak_kv_cache_pct"] == 25.0
@@ -221,14 +301,17 @@ def test_storage_run_history_models_and_totals(store):
     totals = store.totals(3600)
     assert totals["runs"] == 1
     assert totals["completion_tokens"] == 100
+    assert totals["requests"] == 2
     timing_totals = store.timing_totals(7)
     assert timing_totals["completion_tokens"] == 100
+    assert timing_totals["requests"] == 1
     assert timing_totals["peak_context_tokens"] == 1200
     assert timing_totals["context_window"] == 4096
     assert timing_totals["peak_kv_cache_pct"] == 25.0
     assert store.run_aggregates(7)["sample_count"] == 0
 
     history = store.run_history(10)[0]
+    assert history["requests"] == 2
     assert history["peak_context_tokens"] == 1200
     assert history["context_window"] == 4096
     assert history["peak_kv_cache_pct"] == 25.0
@@ -445,6 +528,121 @@ def test_existing_database_gains_context_columns(tmp_path):
     assert history[0]["success"] == 1
     assert any(name == "qwen" for entry in history[0]["models"] for name in entry.values())
     assert manager.events and manager.events[-1][0] == "perf"
+
+
+def test_collector_samples_llama_token_request_and_context_activity(tmp_path, monkeypatch):
+    from handoff_runner.performance import probes
+    from handoff_runner.performance.collector import PerfCollector
+
+    run = {
+        "id": 11,
+        "status": "running",
+        "engine": "local",
+        "started_at": "2026-01-01T00:00:00+00:00",
+        "finished_at": None,
+        "items": [{"id": 1, "model": "qwen", "status": "running", "parent_id": None}],
+    }
+
+    class FakeLlama:
+        def status(self):
+            return {"state": "running", "model": "qwen", "port": 8090}
+
+    class FakeManager:
+        def __init__(self):
+            self.llama = FakeLlama()
+            self.events = []
+
+        def snapshot(self):
+            return {"run": run}
+
+        def publish(self, event, data):
+            self.events.append((event, data))
+
+    class FakeAppStore:
+        def get_run(self, run_id, include_logs=True):
+            finished = dict(run)
+            finished["status"] = "success"
+            finished["finished_at"] = "2026-01-01T00:01:00+00:00"
+            return finished
+
+    calls = {"n": 0}
+
+    def metrics(_port):
+        calls["n"] += 1
+        return {
+            "prompt_tokens": 100 if calls["n"] == 1 else 160,
+            "predicted_tokens": 20 if calls["n"] == 1 else 60,
+            "requests_processing": 1,
+            "requests_deferred": 0,
+        }
+
+    monkeypatch.setattr(probes, "llama_metrics", metrics)
+    monkeypatch.setattr(
+        probes,
+        "llama_slots",
+        lambda _port: [
+            {
+                "id": 0,
+                "n_ctx": 4096,
+                "is_processing": True,
+                "n_prompt_tokens": 1200,
+                "next_token": [{"n_decoded": 40}],
+            }
+        ],
+    )
+
+    manager = FakeManager()
+    collector = PerfCollector(
+        db_path=tmp_path / "perf.db",
+        app_store=FakeAppStore(),
+        manager=manager,
+        settings_getter=lambda: {"perf_enabled": "1"},
+    )
+    collector.perf.initialize()
+    collector._collect_once({"perf_enabled": "1"})
+    first = collector.perf.latest_sample()
+    assert first["context_tokens"] == 1240
+    assert first["context_window"] == 4096
+    assert first["kv_cache_pct"] == 30.3
+    assert first["llama_requests_processing"] == 1
+    assert first["llama_requests_deferred"] == 0
+    assert first["llama_prompt_tokens"] == 100
+    assert first["llama_predicted_tokens"] == 20
+    assert first["llama_prompt_tps"] is None
+
+    time.sleep(0.02)
+    collector._collect_once({"perf_enabled": "1"})
+    second = collector.perf.latest_sample()
+    assert second["llama_prompt_tps"] > 0
+    assert second["llama_decode_tps"] > 0
+    assert second["llama_prompt_tokens"] == 160
+    assert second["llama_predicted_tokens"] == 60
+
+    collector._on_timing(
+        {
+            "run_id": 11,
+            "item_id": 1,
+            "step": 1,
+            "model": "qwen",
+            "role": "code",
+            "prompt_tokens": 100,
+            "completion_tokens": 20,
+            "context_tokens": 1240,
+            "context_window": 4096,
+            "kv_cache_pct": 30.3,
+        }
+    )
+    collector._flush_timings()
+    run["status"] = "success"
+    run["finished_at"] = "2026-01-01T00:01:00+00:00"
+    run["items"][0]["status"] = "success"
+    collector._collect_once({"perf_enabled": "1"})
+
+    history = collector.perf.run_history(5)
+    assert history and history[0]["run_id"] == 11
+    assert history[0]["requests"] == 1
+    assert history[0]["peak_context_tokens"] == 1240
+    assert history[0]["context_window"] == 4096
 
 
 def test_collector_finalizes_a_run_that_never_became_active(tmp_path):

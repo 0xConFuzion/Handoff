@@ -48,19 +48,26 @@ def kv_cache_pct(ctx: ProviderContext) -> float | None:
         status = llama.status() or {}
         if str(status.get("state") or "") not in {"running", "starting"}:
             return None
-        metrics = probes.llama_metrics(status.get("port"))
+        port = status.get("port")
+        try:
+            metrics = probes.llama_metrics(port)
+        except Exception:  # noqa: BLE001 - telemetry must never break a run
+            metrics = None
+        pct = probes.kv_cache_pct_from_metrics(metrics)
+        if pct is not None:
+            return pct
+        # Modern llama.cpp removed kv_cache_usage_ratio from /metrics; the
+        # always-on /slots endpoint still reports per-slot context occupancy.
+        try:
+            slots = probes.llama_slots(port)
+        except Exception:  # noqa: BLE001
+            slots = None
+        activity = probes.slot_activity(slots)
+        if activity and activity.get("kv_cache_pct") is not None:
+            return round(float(activity["kv_cache_pct"]), 1)
     except Exception:  # noqa: BLE001 - telemetry must never break a run
         return None
-    ratio = (metrics or {}).get("kv_cache")
-    if isinstance(ratio, bool) or ratio is None:
-        return None
-    try:
-        value = float(ratio)
-    except (TypeError, ValueError):
-        return None
-    if value < 0:
-        return None
-    return round(min(1.0, value) * 100.0, 1)
+    return None
 
 
 def context_payload(

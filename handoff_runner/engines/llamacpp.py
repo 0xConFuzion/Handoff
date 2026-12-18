@@ -275,6 +275,11 @@ def build_server_args(
         "--alias",
         "handoff-local",
     ]
+    # /metrics is opt-in on llama-server; token, request, KV-cache and
+    # performance telemetry rely on it. Older builds without the flag still
+    # run and fall back to the always-on /slots endpoint.
+    if caps is None or caps.supports("--metrics"):
+        args += ["--metrics"]
     if caps is not None and caps.supports("--no-ui"):
         args += ["--no-ui"]
     else:
