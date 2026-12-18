@@ -620,6 +620,135 @@ function setFitsGpuFilter(value: string): void {
   modelsStore.patch({ fitsGpuFilter: value });
 }
 
+const DOWNLOAD_POLL_INTERVAL = 1000;
+
+function isDownloadTerminalState(state: unknown): boolean {
+  return ['done', 'error', 'cancelled'].includes(String(state || ''));
+}
+
+function downloadSourceId(state: ModelsState = modelsStore.get()): string {
+  return String(
+    state.download?.source_id ||
+      state.sourceId ||
+      state.sources[0]?.id ||
+      ''
+  );
+}
+
+function applyDownloadStatus(raw: unknown): void {
+  if (!raw || typeof raw !== 'object') return;
+  const status = raw as ModelDownloadStatus;
+  const previous = modelsStore.get().download || {};
+  const nextState = String(status.state || '');
+  const previousState = String(previous.state || '');
+  const sameRun =
+    Boolean(status.started_at) &&
+    String(status.started_at || '') === String(previous.started_at || '') &&
+    String(status.source_id || '') === String(previous.source_id || '') &&
+    String(status.repo || '') === String(previous.repo || '') &&
+    String(status.file || '') === String(previous.file || '');
+  // A slow poll response that started before the terminal SSE event must not
+  // resurrect the progress card for the same finished download.
+  if (
+    isDownloadActive(status) &&
+    isDownloadTerminalState(previousState) &&
+    sameRun
+  ) {
+    return;
+  }
+  const donePathChanged =
+    nextState === 'done' &&
+    Boolean(status.path) &&
+    status.path !== previous.path;
+  const wasActive = isDownloadActive(previous);
+  modelsStore.patch({
+    download: status,
+    downloadLoading: false,
+    downloadError: nextState === 'error' ? status.message || 'Download failed.' : null,
+  });
+  if (donePathChanged) {
+    // A finished download adds a new GGUF file to the local list. The
+    // selection stays controlled by saved Settings until the UI chooses to
+    // select it.
+    void loadLocalModels();
+  }
+  if (isDownloadTerminalState(nextState)) {
+    stopDownloadPolling();
+    void loadDownloads();
+  } else if (!isDownloadActive(status)) {
+    stopDownloadPolling();
+    if (wasActive) void loadDownloads();
+  }
+}
+
+let downloadPollTimer: number | undefined;
+let downloadPollInFlight = false;
+
+function stopDownloadPolling(): void {
+  if (downloadPollTimer !== undefined) {
+    window.clearInterval(downloadPollTimer);
+    downloadPollTimer = undefined;
+  }
+}
+
+function ensureDownloadPolling(): void {
+  if (downloadPollTimer !== undefined) return;
+  if (typeof document !== 'undefined' && document.hidden) return;
+  if (!isDownloadActive(modelsStore.get().download)) return;
+  downloadPollTimer = window.setInterval(() => {
+    void pollDownloadStatus();
+  }, DOWNLOAD_POLL_INTERVAL);
+}
+
+async function pollDownloadStatus(): Promise<boolean> {
+  if (downloadPollInFlight) return false;
+  const state = modelsStore.get();
+  if (typeof document !== 'undefined' && document.hidden) {
+    stopDownloadPolling();
+    return false;
+  }
+  if (!isDownloadActive(state.download)) {
+    stopDownloadPolling();
+    return false;
+  }
+  const sourceId = downloadSourceId(state);
+  if (!sourceId) return false;
+  downloadPollInFlight = true;
+  try {
+    const status = await api.getModelDownloadStatus(sourceId);
+    applyDownloadStatus(status);
+    if (!isDownloadActive(modelsStore.get().download)) {
+      stopDownloadPolling();
+    }
+    return true;
+  } catch {
+    // The SSE connection may recover before the next poll; keep the timer
+    // alive while the download is still active.
+    return false;
+  } finally {
+    downloadPollInFlight = false;
+  }
+}
+
+async function reconcileDownloadState(): Promise<void> {
+  if (typeof document !== 'undefined' && document.hidden) {
+    stopDownloadPolling();
+    return;
+  }
+  const snapshot = modelsStore.get();
+  if (isDownloadActive(snapshot.download) && downloadSourceId(snapshot)) {
+    await pollDownloadStatus();
+  }
+  // Reconcile the persisted manifests/active status even if no local card was
+  // showing the download (for example after a reconnect in another tab).
+  await loadDownloads();
+  if (isDownloadActive(modelsStore.get().download)) {
+    ensureDownloadPolling();
+  } else {
+    stopDownloadPolling();
+  }
+}
+
 async function startModelDownload(
   repoId: string,
   filename: string,
@@ -644,6 +773,14 @@ async function startModelDownload(
       downloadLoading: false,
       downloadError: null,
     });
+    if (
+      isDownloadActive(status) &&
+      boundEvents &&
+      boundEvents.client.getStatus() !== 'connected'
+    ) {
+      void pollDownloadStatus();
+      ensureDownloadPolling();
+    }
     trackAction('model_download', { ok: true, duration_ms: Date.now() - started });
     return status || null;
   } catch (error: any) {
@@ -696,9 +833,15 @@ async function selectModelPath(path: string): Promise<boolean> {
 }
 
 let boundEvents: { client: SSEClient; offs: Array<() => void> } | null = null;
+let boundVisibilityHandler: (() => void) | null = null;
 
 function unbindModelsEvents(): void {
   if (!boundEvents) return;
+  stopDownloadPolling();
+  if (boundVisibilityHandler && typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', boundVisibilityHandler);
+  }
+  boundVisibilityHandler = null;
   for (const off of boundEvents.offs) {
     try {
       off();
@@ -715,26 +858,48 @@ export function bindModelsEvents(client: SSEClient = appEvents): () => void {
   const offs: Array<() => void> = [];
   offs.push(
     client.on('model_download', (data) => {
-      if (!data || typeof data !== 'object') return;
-      const status = data as ModelDownloadStatus;
-      const donePathChanged =
-        status.state === 'done' && Boolean(status.path) && status.path !== modelsStore.get().download?.path;
-      modelsStore.patch({
-        download: status,
-        downloadLoading: false,
-        downloadError: status.state === 'error' ? status.message || 'Download failed.' : null,
-      });
-      if (donePathChanged) {
-        // A finished download adds a new GGUF file to the local list. The
-        // selection stays controlled by saved Settings until the UI chooses
-        // to select it.
-        void loadLocalModels();
-      }
-      if (['done', 'error', 'cancelled'].includes(String(status.state || ''))) {
-        void loadDownloads();
+      applyDownloadStatus(data);
+    })
+  );
+  let sseStatus: string | null = null;
+  let sawConnected = false;
+  offs.push(
+    client.onStatus((status) => {
+      const previous = sseStatus;
+      sseStatus = status;
+      if (status === 'connected') {
+        const wasConnected = sawConnected;
+        sawConnected = true;
+        if (
+          wasConnected ||
+          (previous !== null && previous !== 'connecting' && previous !== 'idle')
+        ) {
+          // SSE reconnected: recover any progress/terminal events missed while
+          // offline and keep a polling fallback alive while active.
+          void reconcileDownloadState();
+        }
+      } else if (
+        sawConnected &&
+        (status === 'disconnected' || status === 'connecting') &&
+        isDownloadActive(modelsStore.get().download)
+      ) {
+        void pollDownloadStatus();
+        ensureDownloadPolling();
       }
     })
   );
+  if (typeof document !== 'undefined') {
+    boundVisibilityHandler = () => {
+      if (document.hidden) {
+        stopDownloadPolling();
+        return;
+      }
+      // Returning from a hidden tab: reconcile manifests and poll an active
+      // download because background tabs throttle/drop live events.
+      void reconcileDownloadState();
+    };
+    document.addEventListener('visibilitychange', boundVisibilityHandler);
+  }
   boundEvents = { client, offs };
   return unbindModelsEvents;
 }

@@ -319,6 +319,11 @@ export const api = {
       method: 'POST',
     });
   },
+  async getModelDownloadStatus(sourceId: string): Promise<any> {
+    return requestJson(
+      `/api/model-sources/${encodeURIComponent(sourceId)}/download/status`
+    );
+  },
   async getModelDownloads(): Promise<any> {
     return requestJson('/api/downloads');
   },

@@ -33,11 +33,13 @@ partial path. Planned follow-ups:
      steps), and `[action:command]` (approved, sandboxed custom command).
      The Edit handoff modal's **Add step or action** form writes them into
      markdown and the Runner/History show action children.
-2. **Download polling fallback**
-   - Endpoint: `GET /api/model-sources/<id>/download/status`.
-   - Keep SSE as primary, but poll while a download is active after reconnect
-     or when returning from a hidden tab. Add an `api.getModelDownloadStatus`
-     wrapper and reconcile with `/api/downloads` manifests.
+2. **Download polling fallback — implemented**
+   - Endpoint: `GET /api/model-sources/<id>/download/status` via
+     `api.getModelDownloadStatus`.
+   - SSE stays primary. On SSE reconnect/disconnect and when returning from a
+     hidden tab, the Models store reconciles `/api/downloads` manifests and
+     polls the active download status once per second until it reaches a
+     terminal state, with stale-response protection against late SSE updates.
 3. **Runner task-list fallback**
    - Endpoint: `GET /api/runs/<id>/tasks`.
    - Add `api.getRunTasks(runId)` and refresh active tasks when the Runner tab

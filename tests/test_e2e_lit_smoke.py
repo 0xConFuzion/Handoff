@@ -445,3 +445,88 @@ def test_lit_edit_handoff_section_action_move_and_delete_keep_json_body(e2e_page
     assert "Run check" not in draft
     assert "echo hi" not in draft
     assert "[action:" not in draft
+
+
+def test_lit_models_download_status_polls_after_visibility_return(e2e_page):
+    page, app = e2e_page.page, e2e_page.app
+    download_state = {
+        "state": "idle",
+        "source_id": "",
+        "repo": "",
+        "file": "",
+        "files": [],
+        "bytes": 0,
+        "total": 0,
+        "percent": 0,
+        "speed": 0,
+        "eta": None,
+        "message": "",
+        "path": "",
+        "started_at": None,
+        "updated_at": None,
+    }
+    original_status = app.model_downloads.status
+
+    def fake_status():
+        return dict(download_state)
+
+    app.model_downloads.status = fake_status
+    status_requests: list[str] = []
+    page.on(
+        "request",
+        lambda request: status_requests.append(request.url)
+        if "/download/status" in request.url
+        else None,
+    )
+    try:
+        page.goto(e2e_page.base + "/#models")
+        page.wait_for_selector("models-panel")
+        page.wait_for_timeout(300)
+        status_requests.clear()
+
+        # A download made progress while the tab was hidden; SSE events may
+        # have been throttled or missed. Returning to the tab reconciles via
+        # /api/downloads and then polls the status endpoint while active.
+        download_state.update(
+            {
+                "state": "downloading",
+                "source_id": "huggingface",
+                "repo": "acme/repo",
+                "file": "model.gguf",
+                "files": ["model.gguf"],
+                "bytes": 500,
+                "total": 1000,
+                "percent": 50,
+                "speed": 100,
+                "eta": 5,
+                "message": "Downloading model.gguf",
+                "started_at": "2026-12-18T00:00:00+0000",
+                "updated_at": "2026-12-18T00:00:05+0000",
+            }
+        )
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        page.wait_for_selector(
+            'models-panel .download-card .badge:has-text("downloading")'
+        )
+        page.wait_for_selector(
+            'models-panel .download-card:has-text("Downloading model.gguf")'
+        )
+
+        # Let the poll update to a terminal state without any SSE event.
+        download_state.update(
+            {
+                "state": "done",
+                "bytes": 1000,
+                "percent": 100,
+                "message": "Model downloaded.",
+                "path": str(e2e_page.tmp / "models" / "huggingface" / "acme" / "repo" / "model.gguf"),
+                "updated_at": "2026-12-18T00:00:10+0000",
+            }
+        )
+        page.wait_for_selector(
+            'models-panel .download-card .badge:has-text("done")',
+            timeout=8000,
+        )
+        assert any(url.split("?")[0].endswith("/api/model-sources/huggingface/download/status") for url in status_requests)
+    finally:
+        app.model_downloads.status = original_status
