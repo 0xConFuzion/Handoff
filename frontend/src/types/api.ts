@@ -1,5 +1,9 @@
 export type QueueItem = { id:string; name?:string; status:'pending'|'running'|'done'|'error'; progress?:number };
 export type StepModelOverride = { model:string; engine:string };
+export type StepAction =
+  | { type:'backup' }
+  | { type:'agent'; engine?:string; model?:string }
+  | { type:'command'; command:string; timeout?:number };
 export type QueueFile = {
   filename:string;
   title:string;
@@ -19,7 +23,7 @@ export type QueueFile = {
   modelEngine?:string;
   stepModels?: Record<string, StepModelOverride>;
 };
-export type Step = { index:number; title:string; key:string; kind:string; completed:boolean; start_line:number; end_line:number; section?:string; excerpt:string; modelOverride?:string };
+export type Step = { index:number; title:string; key:string; kind:string; completed:boolean; start_line:number; end_line:number; section?:string; excerpt:string; modelOverride?:string; action?:StepAction };
 export type ModelSuggestion = { value:string; engine:string };
 export type RunnerRun = { id:string; name:string; status:'idle'|'running'|'completed'|'failed'; startedAt?:string };
 export type RunnerSummary = {
@@ -114,6 +118,7 @@ export type RunItem = {
   step_key?: string;
   title?: string | null;
   model?: string;
+  kind?: string;
   source_start?: number | null;
   source_end?: number | null;
   [key: string]: any;

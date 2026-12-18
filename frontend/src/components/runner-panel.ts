@@ -385,6 +385,7 @@ export class RunnerPanel extends LitElement {
       font-weight: 600;
       white-space: nowrap;
     }
+    .run-item-badge.is-action { background: var(--accent-soft); color: var(--accent); }
     .run-item-model {
       flex: none;
       max-width: 130px;
@@ -1031,6 +1032,9 @@ export class RunnerPanel extends LitElement {
       >
         ${marker}
         <span class="run-item-name">${label}</span>
+        ${item.kind === 'action'
+          ? html`<span class="run-item-badge is-action">Action</span>`
+          : nothing}
         ${!sub && total
           ? html`<span class="run-item-badge">${total} step${total === 1 ? '' : 's'}</span>`
           : nothing}

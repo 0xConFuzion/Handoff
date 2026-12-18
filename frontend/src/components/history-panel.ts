@@ -189,6 +189,7 @@ export class HistoryPanel extends LitElement {
     details.history-item[open] summary::after { content:'▾'; }
     .hi-name { font-weight:600; overflow-wrap:anywhere; }
     .hi-model { color:var(--text-secondary); font-family:ui-monospace, monospace; font-size:11px; }
+    .hi-action { padding:1px 6px; border-radius:999px; background:var(--accent-soft); color:var(--accent); font-size:10px; font-weight:650; }
     .item-note { color:var(--text-secondary); font-size:11.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:280px; }
     .hi-duration { color:var(--text-secondary); font-size:11px; white-space:nowrap; }
     details.history-item pre { margin:0; padding:11px 12px; border-top:1px solid var(--border); background:rgba(0,0,0,.04); font-family:ui-monospace, monospace; font-size:11.5px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; max-height:380px; overflow:auto; }
@@ -601,6 +602,9 @@ export class HistoryPanel extends LitElement {
         <summary>
           <span class="pill is-${item.status}">${statusLabel(item.status)}</span>
           <span class="hi-name">${label}</span>
+          ${item.kind === 'action'
+            ? html`<span class="hi-action">Action</span>`
+            : nothing}
           ${item.model
             ? html`<span class="hi-model" title=${item.model}>${shortModel(item.model)}</span>`
             : nothing}

@@ -242,6 +242,7 @@ export const api = {
       end_line: t.end_line,
       section: t.section,
       excerpt: t.excerpt,
+      action: t.action && typeof t.action === 'object' ? t.action : undefined,
     }));
   },
   async getRunner(): Promise<{ runs: RunnerRun[] }> {

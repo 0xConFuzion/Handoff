@@ -54,7 +54,9 @@ The recent UI and engine pass added:
   Tasks, and Plan-then-code plugins;
 - **Import tasks**: preview a markdown plan or checklist as individual queue
   items, then add one or many, with optional URL loading;
-- **Sub-steps**: run a handoff as sequential tasks, import a plan as one combined
+- **Sub-steps and actions**: run a handoff as sequential tasks, insert backup
+  checkpoint / change-agent / custom-command actions in the markdown editor,
+  import a plan as one combined
   handoff, preview the task list, and override models per handoff or task;
 - a Plugins view for enable/config/status, with manifest-based external extensions;
 - MCP read-only tools now require explicit per-server or per-tool trust before

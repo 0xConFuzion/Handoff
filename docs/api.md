@@ -585,10 +585,13 @@ overrides the parser mode; the default is `auto`.
 }
 ```
 
-`key` is a 16-character lowercase hex fingerprint of the task's title and body;
-it is the `step_key` used by `/api/queue/step-model`. Returns `400` for a
-missing/invalid name, an oversized source, or an unknown mode, `404` for a file
-that does not exist, and `409` when the Markdown Tasks importer is unavailable.
+`key` is a 16-character lowercase hex fingerprint of the task's title and body
+(plus canonical action parameters for action steps); it is the `step_key` used
+by `/api/queue/step-model`. Action tasks have `"kind": "action"` and also
+include `"action": {"type": "backup" | "agent" | "command", ...}`. Returns
+`400` for a missing/invalid name, an oversized source, a malformed action
+directive, or an unknown mode, `404` for a file that does not exist, and `409`
+when the Markdown Tasks importer is unavailable.
 
 ### `DELETE /api/files/<name>`
 

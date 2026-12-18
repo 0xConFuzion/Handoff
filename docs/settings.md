@@ -287,7 +287,11 @@ timing line after every model turn:
 - Off - one snapshot before the handoff's first step.
 
 Single-file handoffs always snapshot once. The master **Back up before each
-handoff** switch still disables all backups.
+handoff** switch still disables all backups, including explicit
+`[action:backup]` checkpoint steps (those actions fail with a clear note).
+Custom command step actions follow **Tool approval mode** and Command Review
+exactly like agent `run_command` calls and run under the same sandbox and
+resource limits.
 
 ### Local tool loop
 

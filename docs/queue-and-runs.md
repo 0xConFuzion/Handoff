@@ -90,9 +90,10 @@ A queue row can run as one handoff or as a sequence of sub-steps.
 - Press the chevron to preview the detected tasks. The panel is read-only and
   shows each task's title, source line range, and (when enabled) its model
   override. Nothing is written during a preview.
-- Open **Edit handoff** to add a custom step, reorder steps, or delete a step.
-  The editor rewrites the markdown task lines, reparses with the selected
-  parser, and keeps matching step-model overrides attached.
+- Open **Edit handoff & steps** to add a custom prompt step or executable
+  action, reorder steps, or delete a step. The editor rewrites the markdown
+  task lines, reparses with the selected parser, and keeps matching step-model
+  overrides attached.
 - When the run starts, the file is parsed again with the row's step parser
   (`auto` by default). Two or more tasks become a parent run item with one child
   step per task, in source order.
@@ -103,6 +104,54 @@ A queue row can run as one handoff or as a sequence of sub-steps.
   marked failed with the parser error, and the other files run normally. If no
   selected file can be parsed, the start is rejected instead. Fix the file or
   switch the row back to single mode.
+
+### Step actions
+
+Action steps are markdown tasks whose title starts with an `[action:<type>]`
+marker, so the handoff file stays the source of truth and actions work with
+checkbox, numbered, and heading step parsers. Parameters go in the task body
+as JSON. The editor's **Add step or action** form writes this syntax for you:
+
+```markdown
+- [ ] [action:backup] Backup checkpoint
+- [ ] [action:agent] Switch to local
+  {
+    "engine": "local",
+    "model": "/path/to/model.gguf"
+  }
+- [ ] [action:command] Run tests
+  {
+    "command": "pytest -q",
+    "timeout": 120
+  }
+```
+
+- **`backup`** — creates an explicit checkpoint archive at this point in the
+  sequence. It follows the **Back up before each handoff** master switch and
+  fails the action when backups are disabled or the folder is unavailable.
+- **`agent`** — changes the engine (`engine` must be an enabled provider) and/or
+  the `model` for the remaining steps of that handoff. Write only `engine` to
+  switch engine with its settings default; write only `model` to keep the
+  current engine. The context resets at the start of the next handoff. A
+  step-level queue model override saved for the active engine still wins over
+  the changed agent; the action's model wins over the handoff-level override.
+  Change-agent actions work even when the stored per-step override setting is
+  off because they are explicit handoff instructions.
+- **`command`** — runs `command` in the working directory using the same shell
+  sandbox and resource limits as the engine. It follows **Tool approval mode**
+  and **Command Review** just like an agent `run_command` call (approval is
+  requested for mutating commands unless approval is set to never). Output is
+  streamed to the Runner log and the action's log in History. `timeout` is
+  optional; otherwise the run's **Per file timeout** applies.
+- A malformed marker, unknown action type, unknown field, non-JSON body, or
+  invalid value rejects the handoff at parse/preview time. An unknown or
+  disabled change-agent engine rejects that handoff before the run starts.
+- Action steps are ordinary child run items: they show in the Runner step
+  list, can be reordered/deleted in the editor, and a failed action skips the
+  remaining steps. Single-step retry replays preceding change-agent actions so
+  a retried step keeps the same engine/model context. Unknown fields are
+  rejected instead of ignored, and command text is not stored in the run
+  database (it appears only in logs and the source markdown).
 
 Children run sequentially, one active step at a time, under their parent. A
 failed step skips the remaining steps of that handoff and marks the parent

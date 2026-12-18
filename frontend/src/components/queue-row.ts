@@ -1,7 +1,7 @@
 import { LitElement, html, css, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { unsafeSVG } from 'lit/directives/unsafe-svg.js';
-import type { ModelSuggestion, QueueFile, Step } from '../types/api';
+import type { ModelSuggestion, QueueFile, Step, StepAction } from '../types/api';
 
 const ICONS: Record<string, string> = {
   play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/>',
@@ -26,6 +26,19 @@ function statusLabel(status?: string): string {
   if (status === 'running') return 'Running';
   if (status === 'skipped') return 'Skipped';
   return status || '';
+}
+
+function stepActionSummary(action?: StepAction): string {
+  if (!action) return '';
+  if (action.type === 'backup') return 'backup checkpoint';
+  if (action.type === 'agent') {
+    return `change agent${action.engine ? ` · ${action.engine}` : ''}${action.model ? ` · ${action.model}` : ''}`;
+  }
+  if (action.type === 'command') {
+    const command = String(action.command || '').split('\n')[0].slice(0, 60);
+    return `custom command${command ? ` · ${command}` : ''}`;
+  }
+  return String((action as any).type || 'action');
 }
 
 function defaultModelForEngine(settings: Record<string, any>): string {
@@ -355,6 +368,16 @@ export class QueueRow extends LitElement {
     const ownEngine = this.file.modelEngine || '';
     const stepList = steps.length
       ? steps.map((step) => {
+          if (step.action) {
+            return html`
+              <div class="preview-item">
+                <div class="preview-item-main">
+                  <span class="preview-title">${step.index + 1}. ${step.title}</span>
+                  <span class="preview-meta">action · ${stepActionSummary(step.action)} · lines ${step.start_line}–${step.end_line}</span>
+                </div>
+              </div>
+            `;
+          }
           const saved = this.file.stepModels?.[step.key];
           const value = saved?.model || '';
           const placeholder = `Default · ${ownValue || fallback}`;
@@ -423,7 +446,7 @@ export class QueueRow extends LitElement {
               <div class="preview-item">
                 <div class="preview-item-main">
                   <span class="preview-title">${s.index + 1}. ${s.title}${s.completed ? html`<span class="done-tag">Done</span>` : nothing}</span>
-                  <span class="preview-meta">${s.kind} · lines ${s.start_line}–${s.end_line}</span>
+                  <span class="preview-meta">${s.action ? `action · ${stepActionSummary(s.action)}` : s.kind} · lines ${s.start_line}–${s.end_line}</span>
                 </div>
               </div>
             `)}

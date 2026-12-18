@@ -28,10 +28,11 @@ partial path. Planned follow-ups:
      add a custom step (with optional body and insertion point), reorder steps,
      and delete steps by rewriting task blocks in the markdown source and
      reparsing. Step-model overrides migrate with the resulting step keys.
-   - Note: the former local-only “Insert actions” palette (Backup checkpoint,
-     Change agent, Custom action) was mock UI with no runner or parser support.
-     Only markdown-backed tasks are executable steps; runtime action steps would
-     need a new parser/runner contract.
+   - Executable step actions are implemented with a real parser/runner contract:
+     `[action:backup]`, `[action:agent]` (engine/model switch for following
+     steps), and `[action:command]` (approved, sandboxed custom command).
+     The Edit handoff modal's **Add step or action** form writes them into
+     markdown and the Runner/History show action children.
 2. **Download polling fallback**
    - Endpoint: `GET /api/model-sources/<id>/download/status`.
    - Keep SSE as primary, but poll while a download is active after reconnect

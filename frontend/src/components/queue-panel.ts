@@ -13,7 +13,7 @@ import {
   selectRunner,
 } from '../state/runners-state';
 import { runnerActions, runnerState } from '../state/runner-state';
-import type { ModelSuggestion, QueueFile, Step, StepModelOverride } from '../types/api';
+import type { ModelSuggestion, QueueFile, Step, StepAction, StepModelOverride } from '../types/api';
 
 type UploadEntry = { name: string; content: string; title: string; tasks: number | null; error: string };
 type UploadDialog = {
@@ -52,7 +52,16 @@ type EditDialog = {
   reparsing: boolean;
   parseError: string;
   droppedOverrides: string[];
-  stepDraft: { title: string; body: string; placement: string };
+  stepDraft: {
+    type: 'prompt' | 'backup' | 'agent' | 'command';
+    title: string;
+    body: string;
+    placement: string;
+    engine: string;
+    model: string;
+    command: string;
+    timeout: string;
+  };
 };
 type ImportTaskRow = {
   index: number;
@@ -138,6 +147,19 @@ function importKindLabel(kind: string): string {
   if (kind === 'heading' || kind === 'sections') return 'Section';
   if (kind === 'document') return 'Document';
   return kind || 'Task';
+}
+
+function stepActionSummary(action?: StepAction): string {
+  if (!action) return '';
+  if (action.type === 'backup') return 'backup checkpoint';
+  if (action.type === 'agent') {
+    return `change agent${action.engine ? ` · ${action.engine}` : ''}${action.model ? ` · ${action.model}` : ''}`;
+  }
+  if (action.type === 'command') {
+    const command = String(action.command || '').split('\n')[0].slice(0, 70);
+    return `custom command${command ? ` · ${command}` : ''}`;
+  }
+  return String((action as any).type || 'action');
 }
 
 type StepBlock = { step: Step; start: number; end: number };
@@ -305,7 +327,8 @@ export class QueuePanel extends LitElement {
     .edit-step-add { border:1px dashed var(--border-strong, var(--border)); border-radius:9px; padding:10px; display:grid; gap:8px; background:var(--surface, var(--bg)); }
     .edit-step-add-head { display:flex; align-items:baseline; justify-content:space-between; gap:10px; flex-wrap:wrap; }
     .edit-step-add-head strong { font-size:12px; }
-    .edit-step-add-grid { display:grid; grid-template-columns:minmax(0, 1fr) 200px; gap:8px; }
+    .edit-step-add-grid { display:grid; grid-template-columns:200px minmax(0, 1fr); gap:8px; }
+    .edit-step-add-grid.is-action { grid-template-columns:200px minmax(0, 1fr) 200px; }
     .edit-step-add textarea { min-height:54px; font-family:var(--mono, ui-monospace, monospace); font-size:12px; }
     .edit-step-add-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
     .filter { display:none; }
@@ -339,6 +362,7 @@ export class QueuePanel extends LitElement {
   @state() importDialog: ImportDialog | null = null;
   @state() modelSettings: Record<string, any> = {};
   @state() modelSuggestions: ModelSuggestion[] = [];
+  @state() availableEngines: { id: string; name: string; enabled: boolean }[] = [];
   private unsubscribeQueue?: () => void;
   private unsubscribeRunners?: () => void;
   private unsubscribeRunner?: () => void;
@@ -471,8 +495,20 @@ export class QueuePanel extends LitElement {
 
   private async loadModelContext(runnerId: string) {
     try {
-      const settings = await api.getSettingsValues(runnerId);
+      const [settings, pluginsData] = await Promise.all([
+        api.getSettingsValues(runnerId),
+        api.getPlugins().catch(() => null),
+      ]);
       this.modelSettings = settings || {};
+      const plugins = Array.isArray(pluginsData?.plugins) ? pluginsData.plugins : [];
+      this.availableEngines = plugins
+        .filter((plugin: any) => plugin?.kind === 'provider')
+        .map((plugin: any) => ({
+          id: String(plugin.id || ''),
+          name: String(plugin.name || plugin.id || ''),
+          enabled: plugin.enabled !== false,
+        }))
+        .filter((engine: { id: string }) => !!engine.id);
       if (!settings?.enable_step_models) {
         this.modelSuggestions = [];
         return;
@@ -787,12 +823,14 @@ export class QueuePanel extends LitElement {
       end_line: Number(task.end_line) || 0,
       section: task.section ? String(task.section) : undefined,
       excerpt: String(task.excerpt || ''),
+      action: task.action && typeof task.action === 'object' ? task.action : undefined,
     }));
   }
 
   private editStepBlocks(dialog: EditDialog): StepBlock[] {
     const { lines } = markdownLineState(dialog.content);
     const protectedLines = markdownProtectedLines(lines);
+    const format = this.editStepFormat(dialog);
     const starts = dialog.parsedSteps
       .map((step) => Math.max(0, step.start_line - 1))
       .filter((start) => start < lines.length)
@@ -807,7 +845,11 @@ export class QueuePanel extends LitElement {
       if (step.kind === 'document') {
         return { step, start, end: lines.length };
       }
-      if (step.kind === 'heading' || step.kind === 'sections') {
+      if (
+        step.kind === 'heading' ||
+        step.kind === 'sections' ||
+        (step.kind === 'action' && format === 'heading')
+      ) {
         const nextStart = nextStartAfter(start);
         const parsedEnd = Math.max(start + 1, Number(step.end_line) || start + 1);
         let end = Math.min(lines.length, parsedEnd);
@@ -839,13 +881,21 @@ export class QueuePanel extends LitElement {
 
   private editStepFormat(dialog: EditDialog): 'checkbox' | 'numbered' | 'heading' | null {
     if (dialog.parser === 'document') return null;
-    const firstKind = dialog.parsedSteps[0]?.kind;
-    if (firstKind === 'document') return null;
-    if (firstKind === 'numbered') return 'numbered';
-    if (firstKind === 'heading' || firstKind === 'sections') return 'heading';
-    if (firstKind === 'checkbox') return 'checkbox';
+    if (dialog.parser === 'checkbox') return 'checkbox';
     if (dialog.parser === 'numbered') return 'numbered';
     if (dialog.parser === 'sections') return 'heading';
+    const firstPrompt = dialog.parsedSteps.find((step) => step.kind !== 'action');
+    if (firstPrompt?.kind === 'document') return null;
+    if (firstPrompt?.kind === 'numbered') return 'numbered';
+    if (firstPrompt?.kind === 'heading' || firstPrompt?.kind === 'sections') return 'heading';
+    if (firstPrompt?.kind === 'checkbox') return 'checkbox';
+    const { lines } = markdownLineState(dialog.content);
+    for (const step of dialog.parsedSteps) {
+      const line = lines[Math.max(0, step.start_line - 1)] || '';
+      if (/^[ \t]*#{1,6}[ \t]+/.test(line)) return 'heading';
+      if (/^[ \t]*\d{1,3}[.)][ \t]+/.test(line)) return 'numbered';
+      if (/^[ \t]*[-*+][ \t]+\[[ xX]\]/.test(line)) return 'checkbox';
+    }
     return 'checkbox';
   }
 
@@ -861,10 +911,7 @@ export class QueuePanel extends LitElement {
       ...extra,
       content: nextContent,
       parseError: '',
-      stepDraft: {
-        ...(extra.stepDraft || this.editDialog.stepDraft),
-        placement: (extra.stepDraft?.placement ?? 'end'),
-      },
+      stepDraft: extra.stepDraft || { ...this.editDialog.stepDraft, placement: 'end' },
     };
     await this.reparseEditTasks();
   }
@@ -907,11 +954,7 @@ export class QueuePanel extends LitElement {
   private addEditStep() {
     const dialog = this.editDialog;
     if (!dialog || dialog.loading || dialog.saving || dialog.reparsing) return;
-    const title = dialog.stepDraft.title.trim();
-    if (!title) {
-      this.updateEdit({ parseError: 'Enter a title for the new step.' });
-      return;
-    }
+    const draft = dialog.stepDraft;
     const format = this.editStepFormat(dialog);
     if (!format) {
       this.updateEdit({
@@ -919,13 +962,69 @@ export class QueuePanel extends LitElement {
       });
       return;
     }
+    const draftType = draft.type || 'prompt';
+    let action: StepAction | null = null;
+    let title = draft.title.trim();
+    if (draftType === 'prompt') {
+      if (!title) {
+        this.updateEdit({ parseError: 'Enter a title for the new step.' });
+        return;
+      }
+    } else if (draftType === 'backup') {
+      action = { type: 'backup' };
+      title = title || 'Backup checkpoint';
+    } else if (draftType === 'agent') {
+      const engine = draft.engine.trim();
+      const model = draft.model.trim();
+      if (!engine && !model) {
+        this.updateEdit({ parseError: 'Choose an engine or enter a model for the change agent action.' });
+        return;
+      }
+      action = { type: 'agent', ...(engine ? { engine } : {}), ...(model ? { model } : {}) };
+      title = title || 'Change agent';
+    } else if (draftType === 'command') {
+      const command = draft.command.replace(/\r\n?/g, '\n').trim();
+      if (!command) {
+        this.updateEdit({ parseError: 'Enter the command for the custom action.' });
+        return;
+      }
+      if (command.includes('\u0000')) {
+        this.updateEdit({ parseError: 'The command cannot contain a null byte.' });
+        return;
+      }
+      const timeoutText = draft.timeout.trim();
+      let timeout: number | undefined;
+      if (timeoutText) {
+        if (!/^\d+$/.test(timeoutText)) {
+          this.updateEdit({ parseError: 'Timeout must be a whole number of seconds between 1 and 86400.' });
+          return;
+        }
+        timeout = Number(timeoutText);
+        if (!Number.isInteger(timeout) || timeout < 1 || timeout > 86400) {
+          this.updateEdit({ parseError: 'Timeout must be between 1 and 86400 seconds.' });
+          return;
+        }
+      }
+      action = { type: 'command', command, ...(timeout !== undefined ? { timeout } : {}) };
+      title = title || 'Custom action';
+    } else {
+      this.updateEdit({ parseError: 'Unknown step type.' });
+      return;
+    }
+
     const { lines, trailingNewline } = markdownLineState(dialog.content);
     const blocks = this.editStepBlocks(dialog);
-    const requestedPlacement = dialog.stepDraft.placement || 'end';
+    const requestedPlacement = draft.placement || 'end';
     const placementMatch = /^after:(\d+)$/.exec(requestedPlacement);
     const targetIndex = placementMatch ? Number(placementMatch[1]) : -1;
     const targetBlock = targetIndex >= 0 ? blocks[targetIndex] : undefined;
-    const body = dialog.stepDraft.body.replace(/\r\n?/g, '\n').trim();
+    let body = draft.type === 'prompt' ? draft.body.replace(/\r\n?/g, '\n').trim() : '';
+    if (action) {
+      const payload: Record<string, any> = { ...action };
+      delete payload.type;
+      body = Object.keys(payload).length ? JSON.stringify(payload, null, 2) : '';
+    }
+    const markerTitle = action ? `[action:${action.type}] ${title}` : title;
 
     let blockLines: string[];
     if (format === 'heading') {
@@ -939,7 +1038,7 @@ export class QueuePanel extends LitElement {
         const match = /^(#{1,6})[ \t]+/.exec(firstLine);
         if (match) level = match[1].length;
       }
-      blockLines = [`${'#'.repeat(level)} ${title}`];
+      blockLines = [`${'#'.repeat(level)} ${markerTitle}`];
       if (body) blockLines.push('', ...body.split('\n'));
     } else if (format === 'numbered') {
       let number = dialog.parsedSteps.length + 1;
@@ -947,12 +1046,12 @@ export class QueuePanel extends LitElement {
         const match = /^[ \t]*(\d{1,3})[.)][ \t]+/.exec(lines[targetBlock.start] || '');
         if (match) number = Number(match[1]) + 1;
       }
-      blockLines = [`${number}. ${title}`];
+      blockLines = [`${number}. ${markerTitle}`];
       if (body) {
         blockLines.push(...body.split('\n').map((line) => (line ? `  ${line}` : '')));
       }
     } else {
-      blockLines = [`- [ ] ${title}`];
+      blockLines = [`- [ ] ${markerTitle}`];
       if (body) {
         blockLines.push(...body.split('\n').map((line) => (line ? `  ${line}` : '')));
       }
@@ -977,7 +1076,16 @@ export class QueuePanel extends LitElement {
       insertion.push(...blockLines);
     }
     const nextLines = [...lines.slice(0, insertAt), ...insertion, ...lines.slice(insertAt)];
-    const resetDraft = { title: '', body: '', placement: 'end' };
+    const resetDraft = {
+      type: 'prompt' as const,
+      title: '',
+      body: '',
+      placement: 'end',
+      engine: '',
+      model: '',
+      command: '',
+      timeout: '',
+    };
     void this.applyEditMarkdown(joinMarkdownLines(nextLines, trailingNewline), { stepDraft: resetDraft });
   }
 
@@ -1009,7 +1117,16 @@ export class QueuePanel extends LitElement {
       reparsing: false,
       parseError: '',
       droppedOverrides: [],
-      stepDraft: { title: '', body: '', placement: 'end' },
+      stepDraft: {
+        type: 'prompt',
+        title: '',
+        body: '',
+        placement: 'end',
+        engine: '',
+        model: '',
+        command: '',
+        timeout: '',
+      },
     };
     try {
       const [contentData, tasks] = await Promise.all([
@@ -1131,6 +1248,7 @@ export class QueuePanel extends LitElement {
         patch.engine = engine;
         const stepModels: Record<string, StepModelOverride> = {};
         for (const step of working.parsedSteps) {
+          if (step.action || step.kind === 'action') continue;
           const value = String(working.stepInputs[step.key] ?? '').trim();
           if (!value) continue;
           const saved = working.savedStepModels?.[step.key];
@@ -1838,6 +1956,24 @@ export class QueuePanel extends LitElement {
     const ownEngine = modelValue && modelValue === dialog.rawModel
       ? dialog.modelEngine
       : this.engineForModel(modelValue);
+    const currentEngine = String(this.modelSettings?.engine || '');
+    const fallbackEngines = [
+      { id: 'opencode', name: 'OpenCode', enabled: true },
+      { id: 'cli', name: 'Custom CLI', enabled: true },
+      { id: 'local', name: 'Local llama.cpp', enabled: true },
+      { id: 'api', name: 'Local API', enabled: true },
+    ];
+    const engineChoices = [...(this.availableEngines.length ? this.availableEngines : fallbackEngines)];
+    if (currentEngine && !engineChoices.some((engine) => engine.id === currentEngine)) {
+      engineChoices.unshift({ id: currentEngine, name: `${currentEngine} (current)`, enabled: true });
+    }
+    const draftType = dialog.stepDraft.type || 'prompt';
+    const titlePlaceholders: Record<string, string> = {
+      prompt: 'e.g. Update the changelog',
+      backup: 'Backup checkpoint',
+      agent: 'Change agent',
+      command: 'Custom action',
+    };
     return html`
       <div class="modal-backdrop" @mousedown=${this.closeDialogsOnBackdrop}>
         <div class="modal is-wide" role="dialog" aria-modal="true" aria-label=${`Edit ${dialog.filename}`}>
@@ -1961,10 +2097,12 @@ export class QueuePanel extends LitElement {
                               <div class="edit-step-row">
                                 <div class="edit-step-main">
                                   <strong>${step.index + 1}. ${step.title}${step.completed ? ' ✓' : ''}</strong>
-                                  <span>${step.kind} · lines ${step.start_line}–${step.end_line}${step.section ? ` · ${step.section}` : ''}</span>
+                                  <span>${step.action
+                                    ? `action · ${stepActionSummary(step.action)} · lines ${step.start_line}–${step.end_line}${step.section ? ` · ${step.section}` : ''}`
+                                    : `${step.kind} · lines ${step.start_line}–${step.end_line}${step.section ? ` · ${step.section}` : ''}`}</span>
                                 </div>
                                 <div class="edit-step-side">
-                                  ${canEditModels
+                                  ${canEditModels && !step.action && step.kind !== 'action'
                                     ? html`
                                         <label class="edit-step-model">
                                           <span>Model</span>
@@ -2026,25 +2164,31 @@ export class QueuePanel extends LitElement {
                       ? html`
                           <div class="edit-step-add">
                             <div class="edit-step-add-head">
-                              <strong>Add custom step</strong>
+                              <strong>Add step or action</strong>
                               <span class="hint">Writes a new task into the markdown; the parser stays the source of truth.</span>
                             </div>
-                            <div class="edit-step-add-grid">
+                            <div class="edit-step-add-grid ${draftType !== 'prompt' ? 'is-action' : ''}">
                               <label class="field">
-                                <span>Step title</span>
-                                <input
-                                  type="text"
-                                  spellcheck="false"
-                                  placeholder="e.g. Update the changelog"
-                                  .value=${dialog.stepDraft.title}
+                                <span>Type</span>
+                                <select
+                                  class="step-add-type"
+                                  .value=${draftType}
                                   ?disabled=${dialog.saving || dialog.reparsing}
-                                  @input=${(e: Event) =>
-                                    this.updateStepDraft({ title: (e.target as HTMLInputElement).value })}
+                                  @change=${(e: Event) =>
+                                    this.updateStepDraft({
+                                      type: (e.target as HTMLSelectElement).value as 'prompt' | 'backup' | 'agent' | 'command',
+                                    })}
                                 >
+                                  <option value="prompt">Prompt step</option>
+                                  <option value="backup">Action · Backup checkpoint</option>
+                                  <option value="agent">Action · Change agent</option>
+                                  <option value="command">Action · Custom command</option>
+                                </select>
                               </label>
                               <label class="field">
                                 <span>Insert after</span>
                                 <select
+                                  class="step-add-placement"
                                   .value=${dialog.stepDraft.placement}
                                   ?disabled=${dialog.saving || dialog.reparsing}
                                   @change=${(e: Event) =>
@@ -2056,26 +2200,111 @@ export class QueuePanel extends LitElement {
                                   )}
                                 </select>
                               </label>
+                              <label class="field">
+                                <span>Title</span>
+                                <input
+                                  type="text"
+                                  spellcheck="false"
+                                  placeholder=${titlePlaceholders[draftType] || titlePlaceholders.prompt}
+                                  .value=${dialog.stepDraft.title}
+                                  ?disabled=${dialog.saving || dialog.reparsing}
+                                  @input=${(e: Event) =>
+                                    this.updateStepDraft({ title: (e.target as HTMLInputElement).value })}
+                                >
+                              </label>
                             </div>
-                            <label class="field">
-                              <span>Step body (optional)</span>
-                              <textarea
-                                rows="3"
-                                spellcheck="false"
-                                placeholder="Extra instructions for this step"
-                                .value=${dialog.stepDraft.body}
-                                ?disabled=${dialog.saving || dialog.reparsing}
-                                @input=${(e: Event) =>
-                                  this.updateStepDraft({ body: (e.target as HTMLTextAreaElement).value })}
-                              ></textarea>
-                            </label>
+                            ${draftType === 'prompt'
+                              ? html`
+                                  <label class="field">
+                                    <span>Step body (optional)</span>
+                                    <textarea
+                                      rows="3"
+                                      spellcheck="false"
+                                      placeholder="Extra instructions for this step"
+                                      .value=${dialog.stepDraft.body}
+                                      ?disabled=${dialog.saving || dialog.reparsing}
+                                      @input=${(e: Event) =>
+                                        this.updateStepDraft({ body: (e.target as HTMLTextAreaElement).value })}
+                                    ></textarea>
+                                  </label>
+                                `
+                              : nothing}
+                            ${draftType === 'agent'
+                              ? html`
+                                  <div class="edit-step-add-grid">
+                                    <label class="field">
+                                      <span>Engine</span>
+                                      <select
+                                        class="step-add-engine"
+                                        .value=${dialog.stepDraft.engine}
+                                        ?disabled=${dialog.saving || dialog.reparsing}
+                                        @change=${(e: Event) =>
+                                          this.updateStepDraft({ engine: (e.target as HTMLSelectElement).value })}
+                                      >
+                                        <option value="">Keep current engine</option>
+                                        ${engineChoices.map(
+                                          (engine) => html`<option value=${engine.id} ?disabled=${!engine.enabled}>${engine.name}${engine.enabled ? '' : ' (disabled)'}</option>`
+                                        )}
+                                      </select>
+                                    </label>
+                                    <label class="field">
+                                      <span>Model (optional)</span>
+                                      <input
+                                        type="text"
+                                        list=${listId}
+                                        spellcheck="false"
+                                        placeholder="Keep engine default"
+                                        .value=${dialog.stepDraft.model}
+                                        ?disabled=${dialog.saving || dialog.reparsing}
+                                        @input=${(e: Event) =>
+                                          this.updateStepDraft({ model: (e.target as HTMLInputElement).value })}
+                                      >
+                                    </label>
+                                  </div>
+                                `
+                              : nothing}
+                            ${draftType === 'command'
+                              ? html`
+                                  <div class="edit-step-add-grid">
+                                    <label class="field">
+                                      <span>Command</span>
+                                      <textarea
+                                        rows="3"
+                                        spellcheck="false"
+                                        placeholder="npm test"
+                                        .value=${dialog.stepDraft.command}
+                                        ?disabled=${dialog.saving || dialog.reparsing}
+                                        @input=${(e: Event) =>
+                                          this.updateStepDraft({ command: (e.target as HTMLTextAreaElement).value })}
+                                      ></textarea>
+                                    </label>
+                                    <label class="field">
+                                      <span>Timeout (seconds)</span>
+                                      <input
+                                        type="number"
+                                        min="1"
+                                        max="86400"
+                                        step="1"
+                                        placeholder="Use run timeout"
+                                        .value=${dialog.stepDraft.timeout}
+                                        ?disabled=${dialog.saving || dialog.reparsing}
+                                        @input=${(e: Event) =>
+                                          this.updateStepDraft({ timeout: (e.target as HTMLInputElement).value })}
+                                      >
+                                    </label>
+                                  </div>
+                                `
+                              : nothing}
+                            ${draftType === 'backup'
+                              ? html`<p class="hint">Creates a backup checkpoint snapshot in the backups folder before the following step runs.</p>`
+                              : nothing}
                             <div class="edit-step-add-actions">
                               <button
                                 class="btn btn-small"
                                 type="button"
                                 ?disabled=${dialog.saving || dialog.reparsing}
                                 @click=${this.addEditStep}
-                              >+ Add step</button>
+                              >+ ${draftType === 'prompt' ? 'Add step' : 'Add action'}</button>
                               <span class="hint">Reordering and deleting also rewrite the markdown task lines.</span>
                             </div>
                           </div>

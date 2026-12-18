@@ -181,7 +181,7 @@ def test_lit_edit_handoff_add_reorder_delete_steps_rewrites_markdown(e2e_page):
 
     page.fill('queue-panel .modal .edit-step-add input[placeholder*="changelog"]', "Custom step")
     page.fill("queue-panel .modal .edit-step-add textarea", "Do custom work")
-    page.select_option("queue-panel .modal .edit-step-add select", "after:0")
+    page.select_option("queue-panel .modal .step-add-placement", "after:0")
     def wait_for_titles(expected):
         for _ in range(60):
             titles = page.locator("queue-panel").evaluate(
@@ -265,7 +265,7 @@ def test_lit_edit_handoff_adds_steps_for_numbered_and_section_parsers(e2e_page):
         page.wait_for_selector("queue-panel .modal .edit-step-add")
 
         page.fill('queue-panel .modal .edit-step-add input[placeholder*="changelog"]', "Custom")
-        page.select_option("queue-panel .modal .edit-step-add select", "after:0")
+        page.select_option("queue-panel .modal .step-add-placement", "after:0")
         page.click('queue-panel .modal button:has-text("Add step")')
         for _ in range(60):
             titles = page.locator("queue-panel").evaluate(
@@ -293,3 +293,155 @@ def test_lit_edit_handoff_adds_steps_for_numbered_and_section_parsers(e2e_page):
             else ["One", "Custom", "Two"]
         )
         assert [task["title"] for task in steps["tasks"]] == expected_titles
+
+
+def test_lit_edit_handoff_adds_and_edits_action_steps(e2e_page):
+    page, app = e2e_page.page, e2e_page.app
+    app.store.set_settings(
+        {
+            "engine": "cli",
+            "command_template": "echo {file}",
+            "cli_model": "base-model",
+            "enable_step_models": "1",
+        }
+    )
+    content = "# Actions\n\n- [ ] First task\n- [ ] Second task\n"
+    (e2e_page.handoffs / "actions.md").write_text(content, encoding="utf-8")
+    app.store.sync_queue(e2e_page.handoffs)
+
+    page.goto(e2e_page.base)
+    page.wait_for_selector("queue-row")
+    page.click('queue-row button[title="Tasks & models"]')
+    page.click('queue-row .preview button:has-text("Edit handoff")')
+    page.wait_for_selector('queue-panel .modal:has-text("Edit actions.md")')
+    page.wait_for_selector("queue-panel .modal .edit-step-add")
+
+    def wait_titles(expected):
+        for _ in range(60):
+            titles = page.locator("queue-panel").evaluate(
+                "el => (el.editDialog?.parsedSteps || []).map((step) => step.title)"
+            )
+            if titles == expected:
+                return
+            page.wait_for_timeout(100)
+        raise AssertionError(f"Timed out waiting for {expected}; got {titles}")
+
+    # Add backup action after the first step.
+    page.select_option("queue-panel .modal .step-add-type", "backup")
+    page.select_option("queue-panel .modal .step-add-placement", "after:0")
+    page.click('queue-panel .modal button:has-text("Add action")')
+    wait_titles(["First task", "Backup checkpoint", "Second task"])
+    draft = page.locator("queue-panel .modal textarea.code").input_value()
+    assert "- [ ] [action:backup] Backup checkpoint" in draft
+    backup_row = page.locator("queue-panel .modal .edit-step-row").filter(
+        has_text="Backup checkpoint"
+    )
+    assert backup_row.locator(".edit-step-model").count() == 0
+    assert "action · backup checkpoint" in backup_row.inner_text()
+
+    # Add a change-agent action at the end.
+    page.select_option("queue-panel .modal .step-add-type", "agent")
+    page.select_option("queue-panel .modal .step-add-placement", "end")
+    page.fill('queue-panel .modal .edit-step-add input[placeholder="Change agent"]', "Switch to local")
+    page.select_option("queue-panel .modal .step-add-engine", "local")
+    page.fill('queue-panel .modal .edit-step-add input[placeholder="Keep engine default"]', "local-model")
+    page.click('queue-panel .modal button:has-text("Add action")')
+    wait_titles(["First task", "Backup checkpoint", "Second task", "Switch to local"])
+
+    # Add a custom command action at the end.
+    page.select_option("queue-panel .modal .step-add-type", "command")
+    page.fill('queue-panel .modal .edit-step-add input[placeholder="Custom action"]', "Run check")
+    page.fill('queue-panel .modal .edit-step-add textarea[placeholder="npm test"]', "printf action-ok")
+    page.fill('queue-panel .modal .edit-step-add input[placeholder="Use run timeout"]', "30")
+    page.click('queue-panel .modal button:has-text("Add action")')
+    wait_titles(["First task", "Backup checkpoint", "Second task", "Switch to local", "Run check"])
+    draft = page.locator("queue-panel .modal textarea.code").input_value()
+    assert '[action:agent] Switch to local' in draft
+    assert '"engine": "local"' in draft
+    assert '"model": "local-model"' in draft
+    assert '[action:command] Run check' in draft
+    assert '"command": "printf action-ok"' in draft
+    assert '"timeout": 30' in draft
+
+    # Move the command action above the agent action, then delete the backup.
+    page.click('queue-panel .modal button[aria-label="Move Run check up"]')
+    wait_titles(["First task", "Backup checkpoint", "Second task", "Run check", "Switch to local"])
+    page.click('queue-panel .modal button[aria-label="Delete Backup checkpoint"]')
+    wait_titles(["First task", "Second task", "Run check", "Switch to local"])
+
+    page.click('queue-panel .modal button:has-text("Save changes")')
+    page.wait_for_selector('queue-panel .modal:has-text("Edit actions.md")', state="detached")
+    saved = page.evaluate("fetch('/api/files/actions.md/content').then((r) => r.json())")
+    assert "Backup checkpoint" not in saved["content"]
+    assert "[action:command] Run check" in saved["content"]
+    assert "[action:agent] Switch to local" in saved["content"]
+    assert '"engine": "local"' in saved["content"]
+    tasks = page.evaluate(
+        "fetch('/api/files/actions.md/steps').then((r) => r.json())"
+    )["tasks"]
+    assert [task["title"] for task in tasks] == [
+        "First task",
+        "Second task",
+        "Run check",
+        "Switch to local",
+    ]
+    assert tasks[2]["action"] == {
+        "type": "command",
+        "command": "printf action-ok",
+        "timeout": 30,
+    }
+    assert tasks[3]["action"] == {
+        "type": "agent",
+        "engine": "local",
+        "model": "local-model",
+    }
+
+
+def test_lit_edit_handoff_section_action_move_and_delete_keep_json_body(e2e_page):
+    page, app = e2e_page.page, e2e_page.app
+    app.store.set_settings({"engine": "cli", "command_template": "echo {file}"})
+    content = "# Doc\n\n## One\n\nbody one\n\n## Two\n\nbody two\n"
+    (e2e_page.handoffs / "section-actions.md").write_text(content, encoding="utf-8")
+    app.store.sync_queue(e2e_page.handoffs)
+
+    page.goto(e2e_page.base)
+    page.wait_for_selector("queue-row")
+    row = page.locator("queue-row").filter(has_text="section-actions.md")
+    row.locator('button[title="Tasks & models"]').click()
+    row.locator('.preview button:has-text("Edit handoff")').click()
+    page.wait_for_selector('queue-panel .modal:has-text("Edit section-actions.md")')
+    page.wait_for_selector("queue-panel .modal .edit-step-add")
+
+    def wait_titles(expected):
+        for _ in range(60):
+            titles = page.locator("queue-panel").evaluate(
+                "el => (el.editDialog?.parsedSteps || []).map((step) => step.title)"
+            )
+            if titles == expected:
+                return
+            page.wait_for_timeout(100)
+        raise AssertionError(f"Timed out waiting for {expected}; got {titles}")
+
+    page.select_option("queue-panel .modal .step-add-type", "command")
+    page.select_option("queue-panel .modal .step-add-placement", "after:0")
+    page.fill('queue-panel .modal .edit-step-add input[placeholder="Custom action"]', "Run check")
+    page.fill('queue-panel .modal .edit-step-add textarea[placeholder="npm test"]', "echo hi")
+    page.click('queue-panel .modal button:has-text("Add action")')
+    wait_titles(["One", "Run check", "Two"])
+    draft = page.locator("queue-panel .modal textarea.code").input_value()
+    assert "## [action:command] Run check" in draft
+    assert '"command": "echo hi"' in draft
+
+    page.click('queue-panel .modal button[aria-label="Move Run check down"]')
+    wait_titles(["One", "Two", "Run check"])
+    tasks = page.locator("queue-panel").evaluate(
+        "el => (el.editDialog?.parsedSteps || []).map((step) => step.action || null)"
+    )
+    assert tasks[2] == {"type": "command", "command": "echo hi"}
+
+    page.click('queue-panel .modal button[aria-label="Delete Run check"]')
+    wait_titles(["One", "Two"])
+    draft = page.locator("queue-panel .modal textarea.code").input_value()
+    assert "Run check" not in draft
+    assert "echo hi" not in draft
+    assert "[action:" not in draft

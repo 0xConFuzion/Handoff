@@ -101,7 +101,8 @@ CREATE TABLE IF NOT EXISTS run_items (
     title       TEXT,
     model       TEXT NOT NULL DEFAULT '',
     source_start INTEGER,
-    source_end   INTEGER
+    source_end   INTEGER,
+    kind         TEXT NOT NULL DEFAULT 'task'
 );
 
 CREATE TABLE IF NOT EXISTS run_logs (
@@ -275,6 +276,7 @@ class Store:
                     "model": "TEXT NOT NULL DEFAULT ''",
                     "source_start": "INTEGER",
                     "source_end": "INTEGER",
+                    "kind": "TEXT NOT NULL DEFAULT 'task'",
                 },
             )
             # Create the indexes that depend on the sub-step columns now
@@ -932,6 +934,7 @@ class Store:
                         "model": model,
                         "source_start": None,
                         "source_end": None,
+                        "kind": "task",
                     }
                 )
             conn.commit()
@@ -961,8 +964,8 @@ class Store:
             for index, step in enumerate(steps, start=1):
                 item_cursor = conn.execute(
                     "INSERT INTO run_items(run_id, filename, position, status, parent_id, "
-                    "step_index, step_key, title, model, source_start, source_end) "
-                    "VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)",
+                    "step_index, step_key, title, model, source_start, source_end, kind) "
+                    "VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         run_id,
                         parent["filename"],
@@ -974,6 +977,7 @@ class Store:
                         step.get("model", ""),
                         step.get("source_start"),
                         step.get("source_end"),
+                        step.get("kind") or "task",
                     ),
                 )
                 items.append(
@@ -994,6 +998,7 @@ class Store:
                         "model": step.get("model", ""),
                         "source_start": step.get("source_start"),
                         "source_end": step.get("source_end"),
+                        "kind": step.get("kind") or "task",
                     }
                 )
             conn.commit()

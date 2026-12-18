@@ -178,6 +178,7 @@ IMPORTER = MyImporter()
 | `kind` | `checkbox`, `numbered`, `heading`, `document`, or a custom label |
 | `completed` | True for `[x]` tasks; completed tasks are skipped by default |
 | `section` | Optional parent section shown in the preview and provenance note |
+| `action` | Optional core-populated action config (importers normally leave this empty; a task title starting with `[action:<type>]` is extracted by the core) |
 
 The core writes one file per selected task. A plugin cannot choose an absolute
 path or overwrite an existing handoff; the core sanitizes names and adds a

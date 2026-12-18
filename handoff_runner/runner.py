@@ -24,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from handoff_runner import config, sandbox, task_import
+from handoff_runner import config, sandbox, step_actions, task_import
 from handoff_runner.llama_log_analysis import analyze_llama_logs
 from handoff_runner.envpolicy import ENV_ALLOWLIST, allowlisted_environ  # noqa: F401
 from handoff_runner.tasks import (
@@ -382,6 +382,12 @@ class RunManager:
         self._approval_reason: str | None = None
         self._effective_approval_mode = "auto_safe"
         self._last_leaf_model: str | None = None
+        #: Parsed step metadata and action specs for the active run. Actions
+        #: are kept out of the persisted run row so command text does not leak
+        #: into history; a retry reparses the markdown source again.
+        self._run_tasks_by_filename: dict[str, list[Any]] = {}
+        self._run_actions: dict[int, dict[str, Any]] = {}
+        self._run_forced_models: dict[str, dict[str, str]] = {}
         #: Latest context snapshot reported by the active provider (runner view).
         self._run_context: dict | None = None
         #: llama.cpp history capture, configured from settings at run start.
@@ -682,6 +688,8 @@ class RunManager:
         step_warnings: list[str] = []
         expansion_errors: dict[str, str] = {}
         resolved_forced: dict[str, dict[str, str]] = {}
+        run_tasks_by_filename: dict[str, list[Any]] = {}
+        run_actions: dict[int, dict[str, Any]] = {}
 
         for filename in filenames:
             entry = queue.get(filename) or {}
@@ -718,6 +726,20 @@ class RunManager:
                 continue
             if not task_import.truthy(importer_config.get("include_completed")):
                 tasks = [task for task in tasks if not task.completed]
+            action_error = ""
+            for task in tasks:
+                if getattr(task, "action", None):
+                    try:
+                        self._validate_step_action(task.action, options)
+                    except RunnerError as exc:
+                        action_error = str(exc)
+                        break
+            if action_error:
+                expansion_errors[filename] = action_error
+                continue
+            # Keep the pre-selection order so a single-step retry can replay
+            # preceding change-agent actions to recover the active engine/model.
+            run_tasks_by_filename[filename] = list(tasks)
             forced = (only_steps or {}).get(filename)
             if forced is not None:
                 selected = []
@@ -745,7 +767,11 @@ class RunManager:
                         "None of the selected steps exist in the file anymore."
                     )
                     continue
-            if len(tasks) >= 2 or forced is not None:
+            if (
+                len(tasks) >= 2
+                or forced is not None
+                or any(getattr(task, "action", None) for task in tasks)
+            ):
                 tasks_by_filename[filename] = (tasks, importer_config)
             else:
                 step_notes[filename] = (
@@ -866,14 +892,16 @@ class RunManager:
                 step_rows = []
                 for task in tasks:
                     key = task_import.step_key(task)
+                    action = getattr(task, "action", None)
                     step_model = step_models.get(filename, {}).get(key, "")
                     step_rows.append(
                         {
                             "title": task.title,
-                            "model": step_model or parent_models[filename],
+                            "model": "" if action else (step_model or parent_models[filename]),
                             "step_key": key,
                             "source_start": task.start_line,
                             "source_end": task.end_line,
+                            "kind": "action" if action else "task",
                         }
                     )
                 children = self._store.add_run_steps(
@@ -882,6 +910,10 @@ class RunManager:
                     step_rows,
                 )
                 for task, child in zip(tasks, children):
+                    action = getattr(task, "action", None)
+                    if action:
+                        run_actions[child["id"]] = action
+                        continue
                     content = task_import.render_task(
                         task,
                         filename,
@@ -927,6 +959,9 @@ class RunManager:
             self._pending_approval = None
             self._approval_event = None
             self._approval_decision = None
+            self._run_tasks_by_filename = run_tasks_by_filename
+            self._run_actions = run_actions
+            self._run_forced_models = resolved_forced
             self._logs.clear()
             self._log_buffer.clear()
             self._run_log_bytes = 0
@@ -1505,6 +1540,291 @@ class RunManager:
                 1 for item in leaves if item["status"] in terminal
             )
 
+    def _validate_step_action(self, action: dict[str, Any], options: dict[str, Any]) -> None:
+        action_type = str(action.get("type") or "")
+        if action_type == "agent":
+            engine = str(action.get("engine") or "").strip()
+            if not engine:
+                return
+            if self.registry is None:
+                raise RunnerError("Provider registry is not available.")
+            provider = self.registry.provider(engine)
+            if provider is None:
+                raise RunnerError(f"Unknown provider “{engine}” in change agent action.")
+            enabled_check = getattr(self.registry, "provider_enabled", None)
+            if callable(enabled_check) and not enabled_check(engine, options):
+                raise RunnerError(
+                    f"Provider “{engine}” is disabled; enable it in Plugins or choose another engine."
+                )
+            try:
+                provider.validate(options)
+            except ValueError as exc:
+                raise RunnerError(f"Provider “{engine}” is not ready: {exc}") from exc
+
+    def _runtime_context_for_leaf(
+        self, item: dict, options: dict[str, Any]
+    ) -> dict[str, str]:
+        """Replay earlier change-agent actions to recover engine/model context.
+
+        Replaying is deterministic and makes single-step retries use the same
+        agent context as the original run without persisting action commands.
+        """
+        engine = str(options.get("engine") or "cli")
+        agent_model = ""
+        filename = str(item.get("filename") or "")
+        key = str(item.get("step_key") or "")
+        tasks = self._run_tasks_by_filename.get(filename) or []
+        if key and tasks:
+            for task in tasks:
+                if task_import.step_key(task) == key:
+                    break
+                action = getattr(task, "action", None)
+                if not action or action.get("type") != "agent":
+                    continue
+                if action.get("engine"):
+                    engine = str(action["engine"])
+                if action.get("model"):
+                    agent_model = str(action["model"])
+                else:
+                    agent_model = ""
+        return {"engine": engine, "agent_model": agent_model}
+
+    def _resolve_runtime_model(
+        self,
+        filename: str,
+        item: dict,
+        engine: str,
+        agent_model: str,
+        provider: Any,
+        options: dict[str, Any],
+    ) -> str:
+        """Resolve the effective model for a leaf under the active engine.
+
+        Precedence: retry-forced model > per-step queue override matching the
+        active engine (when per-step overrides are enabled) > change-agent
+        action model > handoff queue override matching the active engine >
+        the active provider's configured default.
+        """
+        model_key = str(getattr(provider, "model_key", "") or "")
+        if not model_key:
+            return ""
+        forced = (self._run_forced_models.get(filename) or {}).get(
+            str(item.get("step_key") or "")
+        )
+        if forced:
+            return str(forced)
+        default_model = str(options.get(model_key) or "")
+        use_models = bool(options.get("enable_step_models"))
+        entry: dict[str, Any] | None = None
+        queue_entries = options.get("queue_entries")
+        if isinstance(queue_entries, dict):
+            candidate = queue_entries.get(filename)
+            if isinstance(candidate, dict):
+                entry = candidate
+        if entry is None:
+            try:
+                entry = self._store.get_queue_entry(filename)
+            except Exception:  # noqa: BLE001 - fall back to the provider default
+                entry = None
+
+        def usable(value: Any, owner: Any) -> str:
+            text = str(value or "")
+            owner_text = str(owner or "")
+            if not text:
+                return ""
+            if owner_text and owner_text != engine:
+                return ""
+            return text
+
+        if use_models and entry is not None:
+            saved = (entry.get("step_models") or {}).get(str(item.get("step_key") or ""))
+            if isinstance(saved, dict):
+                step_model = usable(saved.get("model"), saved.get("engine"))
+            else:
+                step_model = usable(saved, "")
+            if step_model:
+                return step_model
+        if agent_model:
+            return agent_model
+        if use_models and entry is not None:
+            handoff_model = usable(entry.get("model"), entry.get("model_engine"))
+            if handoff_model:
+                return handoff_model
+        return default_model
+
+    def _backup_for_action_leaf(
+        self,
+        item: dict,
+        run_id: int,
+        workdir: Path,
+        options: dict[str, Any],
+    ) -> tuple[Path | None, str]:
+        backups_root = self._leaf_backups_root
+        if backups_root is None:
+            backup_value = str(options.get("backups_dir") or "").strip()
+            backups_root = Path(backup_value).expanduser() if backup_value else None
+        stamp = self._leaf_backup_stamp or timestamp_slug()
+        return backups_root, stamp
+
+    def _execute_action_leaf(
+        self,
+        item: dict,
+        action: dict[str, Any],
+        handoff_dir: Path,
+        workdir: Path,
+        options: dict,
+        run_id: int,
+        *,
+        do_backup: bool,
+        runtime: dict[str, str],
+    ) -> str:
+        """Run one executable action step (backup, change agent, command)."""
+        with self._lock:
+            self._current_item_id = item["id"]
+        self._update_item(item, status="running", started_at=now_iso(), note=None)
+        title = str(item.get("title") or "Step action")
+        action_type = str(action.get("type") or "")
+        self._log(
+            item["id"],
+            f"▶ {item['filename']} · {title} ({step_actions.describe_action(action)})",
+            "system",
+        )
+
+        backup_ok = True
+        if do_backup:
+            backups_root, stamp = self._backup_for_action_leaf(
+                item, run_id, workdir, options
+            )
+            if backups_root is not None:
+                backup_ok = self._backup_before_item(
+                    item, run_id, workdir, backups_root, stamp
+                )
+
+        exit_code: int | None = None
+        if not backup_ok:
+            status, note = "failed", "Backup failed; action was not run"
+        elif self._stop_event.is_set():
+            status, note = "cancelled", "Stopped by user"
+        elif action_type == "backup":
+            backups_root, stamp = self._backup_for_action_leaf(
+                item, run_id, workdir, options
+            )
+            if not _truthy_option(options.get("backup_before_run", True)):
+                status, note = "failed", "Backups are disabled in Settings."
+            elif backups_root is None:
+                status, note = "failed", "Backups folder is not configured."
+            elif self._backup_before_item(
+                item, run_id, workdir, backups_root, stamp
+            ):
+                status, note = "success", "Backup checkpoint saved"
+            else:
+                status, note = "failed", "Backup checkpoint failed"
+        elif action_type == "agent":
+            target_engine = str(
+                action.get("engine") or runtime.get("engine") or options.get("engine") or "cli"
+            )
+            target_model = str(action.get("model") or "")
+            try:
+                self._validate_step_action(action, options)
+            except RunnerError as exc:
+                status, note = "failed", str(exc)
+            else:
+                provider = self.registry.provider(target_engine) if self.registry else None
+                agent_label = str(
+                    getattr(provider, "name", "") or target_engine
+                )
+                detail = agent_label + (f" · {target_model}" if target_model else "")
+                self._log(item["id"], f"Agent → {detail}", "system")
+                status, note = "success", f"Agent → {detail}"
+        elif action_type == "command":
+            command = str(action.get("command") or "")
+            raw_timeout = (
+                action.get("timeout")
+                if "timeout" in action
+                else options.get("per_file_timeout", 1800)
+            )
+            try:
+                timeout = max(0, int(raw_timeout or 0))
+            except (TypeError, ValueError):
+                timeout = 0
+            decision = self.request_tool_approval(
+                item,
+                {
+                    "name": "run_command",
+                    "arguments": {"command": command},
+                    "mutating": True,
+                },
+                read_only=False,
+            )
+            if decision == "stop" or self._stop_event.is_set():
+                status, note = "cancelled", "Stopped by user"
+            elif decision != "allow":
+                if decision == "timeout":
+                    status, note = "failed", "Command approval timed out"
+                elif decision.startswith("deny:"):
+                    reason = decision[5:].strip()
+                    status, note = (
+                        "failed",
+                        f"Command denied: {reason}" if reason else "Command denied",
+                    )
+                else:
+                    status, note = "failed", "Command denied"
+            else:
+                exec_options = dict(options)
+                runtime_engine = str(
+                    runtime.get("engine") or options.get("engine") or "cli"
+                )
+                provider = (
+                    self.registry.provider(runtime_engine) if self.registry else None
+                )
+                if provider is not None:
+                    effective = self._resolve_runtime_model(
+                        item["filename"],
+                        item,
+                        runtime_engine,
+                        str(runtime.get("agent_model") or ""),
+                        provider,
+                        options,
+                    )
+                    if effective:
+                        exec_options["_effective_model"] = effective
+                self._log(item["id"], f"$ {command}", "system")
+                status, exit_code, note = self._execute_process(
+                    item,
+                    command,
+                    workdir,
+                    timeout,
+                    handoff_dir / item["filename"],
+                    engine="cli",
+                    options=exec_options,
+                    read_only=False,
+                )
+        else:
+            status, note = "failed", f"Unknown step action: {action_type or 'missing'}"
+
+        if self._stop_event.is_set() and status == "success":
+            status, note = "cancelled", "Stopped by user"
+
+        with self._lock:
+            self._current_item_id = None
+        self._update_item(
+            item,
+            status=status,
+            exit_code=exit_code,
+            note=note,
+            finished_at=now_iso(),
+        )
+        if status == "success":
+            self._log(item["id"], f"✓ {title} completed", "system")
+        else:
+            self._log(
+                item["id"],
+                f"✕ {title} {note or status}",
+                "error" if status != "cancelled" else "system",
+            )
+        self._set_completed()
+        return status
+
     def _execute_leaf(
         self,
         item: dict,
@@ -1514,6 +1834,8 @@ class RunManager:
         run_id: int,
         *,
         do_backup: bool,
+        action: dict[str, Any] | None = None,
+        runtime: dict[str, str] | None = None,
     ) -> str:
         """Run one leaf item. Returns success | failed | cancelled."""
         with self._lock:
@@ -1531,6 +1853,18 @@ class RunManager:
         if others:
             raise RunnerError(
                 f"Overlapping steps: {others[0]['filename']} is still running."
+            )
+
+        if action is not None:
+            return self._execute_action_leaf(
+                item,
+                action,
+                handoff_dir,
+                workdir,
+                options,
+                run_id,
+                do_backup=do_backup,
+                runtime=runtime or {},
             )
 
         path = self._leaf_path(item, handoff_dir, run_id)
@@ -1568,14 +1902,40 @@ class RunManager:
                     item, run_id, workdir, backups_root, backup_stamp
                 )
 
-        engine = str(options.get("engine") or "cli")
+        runtime = runtime or {}
+        engine = str(runtime.get("engine") or options.get("engine") or "cli")
         provider = self.registry.provider(engine) if self.registry else None
+        provider_enabled = getattr(self.registry, "provider_enabled", None)
+        if provider is None or (
+            callable(provider_enabled) and not provider_enabled(engine, options)
+        ):
+            note = f"Provider “{engine}” is not available."
+            self._log(item["id"], note, "error")
+            with self._lock:
+                self._current_item_id = None
+            self._update_item(
+                item,
+                status="failed",
+                note=note,
+                finished_at=now_iso(),
+            )
+            self._set_completed()
+            return "failed"
         exec_item = item
         exec_path = path
         plan_error: str | None = None
 
         provider_options = dict(options)
-        model = str(item.get("model") or "")
+        model = self._resolve_runtime_model(
+            item["filename"],
+            item,
+            engine,
+            str(runtime.get("agent_model") or ""),
+            provider,
+            options,
+        )
+        if str(item.get("model") or "") != model:
+            self._update_item(item, model=model)
         model_key = str(getattr(provider, "model_key", "") or "")
         if model and model_key:
             if len(model) > MAX_MODEL_LENGTH:
@@ -1586,6 +1946,7 @@ class RunManager:
                 )
             else:
                 provider_options[model_key] = model
+                provider_options["_effective_model"] = model
                 with self._lock:
                     previous_model = self._last_leaf_model
                     self._last_leaf_model = model
@@ -1778,7 +2139,10 @@ class RunManager:
             backup_per_substep = bool(options.get("backup_per_substep", False))
             self._leaf_backups_root = backups_root
             self._leaf_backup_stamp = backup_stamp
-            if backup_enabled and backups_root is not None:
+            if backups_root is not None:
+                # Explicit backup-checkpoint actions can create snapshots even
+                # when automatic pre-run backups are off; never prune them
+                # during the run that created them.
                 prune_protect = (
                     backups_root / f"run-{run_id:06d}-{backup_stamp}",
                 )
@@ -1830,14 +2194,23 @@ class RunManager:
 
                 if not backup_failed:
                     for leaf_index, leaf in enumerate(leaves):
+                        action = self._run_actions.get(leaf.get("id"))
+                        runtime = self._runtime_context_for_leaf(leaf, options)
+                        leaf_backup = backup_enabled and (
+                            not is_container or backup_per_substep
+                        )
+                        if action and action.get("type") == "backup":
+                            # The explicit action snapshots on its own.
+                            leaf_backup = False
                         status = self._execute_leaf(
                             leaf,
                             handoff_dir,
                             workdir,
                             options,
                             run_id,
-                            do_backup=backup_enabled
-                            and (not is_container or backup_per_substep),
+                            do_backup=leaf_backup,
+                            action=action,
+                            runtime=runtime,
                         )
                         remaining = leaves[leaf_index + 1:]
                         if status == "failed":

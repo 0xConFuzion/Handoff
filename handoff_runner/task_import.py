@@ -25,6 +25,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 
 from handoff_runner.file_names import sanitize_filename, write_text_unique
 from handoff_runner.plugin_api import ParsedTask
+from handoff_runner import step_actions
 
 MAX_SOURCE_BYTES = 5 * 1024 * 1024
 MAX_SOURCE_LINES = 20_000
@@ -543,9 +544,14 @@ def parse_tasks(
 
 
 def step_key(task: ParsedTask) -> str:
-    """Stable 16-char key for a task: sha256(title + '\\0' + body)[:16]."""
-    payload = f"{task.title}\0{task.body}".encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()[:16]
+    """Stable 16-char key for a task: sha256(title + '\0' + body)[:16]."""
+    text = f"{task.title}\0{task.body}"
+    action = getattr(task, "action", None)
+    if action:
+        text += "\0" + json.dumps(
+            action, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        )
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def _parse(
@@ -583,7 +589,22 @@ def _parse(
         task.index = index
         cleaned_title = re.sub(r"[\x00-\x1f\x7f\s]+", " ", title).strip()
         task.title = (cleaned_title or f"Task {index + 1}")[:200]
-        task.body = body
+        # Pull an executable action directive out of the visible title. The
+        # markdown importer still saw a normal list/heading task, so action
+        # syntax works in checkbox, numbered, and heading step documents.
+        try:
+            parsed_action = step_actions.parse_task_action(task.title, body)
+        except step_actions.StepActionError as exc:
+            raise TaskImportError(str(exc)) from exc
+        if parsed_action is not None:
+            action_title, action = parsed_action
+            task.title = action_title
+            task.action = action
+            task.kind = "action"
+            task.body = ""
+        else:
+            task.action = None
+            task.body = body
         task.start_line = start
         task.end_line = end
         task.kind = str(task.kind or "task")[:40]
@@ -628,6 +649,7 @@ def preview(
                 "end_line": task.end_line,
                 "section": task.section,
                 "excerpt": _excerpt(task.body),
+                **({"action": task.action} if getattr(task, "action", None) else {}),
             }
             for task in tasks
         ],
@@ -643,7 +665,8 @@ def _render_task(
     total: int,
     options: dict[str, Any],
 ) -> str:
-    lines = [f"# {task.title}", ""]
+    action = getattr(task, "action", None)
+    lines = [f"# {step_actions.markdown_title(task.title, action)}", ""]
     include_source = options.get("include_source")
     if include_source is None or str(include_source).strip() == "":
         include_source = "1"
@@ -655,7 +678,11 @@ def _render_task(
         if task.section:
             meta += f"\n> Section: {task.section}"
         lines.extend([meta, ""])
-    if task.body:
+    if action:
+        action_body = step_actions.action_markdown_body(action)
+        if action_body:
+            lines.extend([action_body, ""])
+    elif task.body:
         lines.extend([task.body, ""])
     return "\n".join(lines).rstrip() + "\n"
 
@@ -746,8 +773,14 @@ def render_substeps_document(tasks: list[ParsedTask], source_name: str) -> str:
     lines = [f"# {source_name} · {len(tasks)} tasks", ""]
     for task in tasks:
         mark = "x" if task.completed else " "
-        lines.append(f"- [{mark}] {task.title}")
-        body = str(task.body or "").strip("\n")
+        action = getattr(task, "action", None)
+        title = step_actions.markdown_title(task.title, action) if action else task.title
+        lines.append(f"- [{mark}] {title}")
+        body = (
+            step_actions.action_markdown_body(action)
+            if action
+            else str(task.body or "").strip("\n")
+        )
         if body:
             for line in body.split("\n"):
                 lines.append(f"    {line}" if line else "    ")

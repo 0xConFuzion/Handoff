@@ -335,6 +335,7 @@ def assert_step_columns(conn: sqlite3.Connection) -> None:
     assert items["model"] == {"type": "TEXT", "notnull": 1, "default": "''", "pk": 0}
     assert items["source_start"] == {"type": "INTEGER", "notnull": 0, "default": None, "pk": 0}
     assert items["source_end"] == {"type": "INTEGER", "notnull": 0, "default": None, "pk": 0}
+    assert items["kind"] == {"type": "TEXT", "notnull": 1, "default": "'task'", "pk": 0}
 
 
 # -- fresh databases --------------------------------------------------------
@@ -508,6 +509,7 @@ class TestStepColumns:
                 assert item["model"] == ""
                 assert item["source_start"] is None
                 assert item["source_end"] is None
+                assert item["kind"] == "task"
         finally:
             conn.close()
 
@@ -619,6 +621,7 @@ class TestStepColumns:
                 "model",
                 "source_start",
                 "source_end",
+                "kind",
             ]
             assert EXPECTED_INDEXES <= _index_names(conn)
             assert conn.execute("SELECT COUNT(*) FROM queue").fetchone()[0] == 1

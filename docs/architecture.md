@@ -181,17 +181,25 @@ queue row: plan.md (mode = steps)
 - At start, the row's `steps_importer` and `steps_mode` parse the source file. Two
   or more tasks produce children; zero or one stays a single leaf. Completed
   tasks follow the importer's **Include completed** setting.
-- Each child gets a rendered prompt file under
+- Each prompt child gets a rendered prompt file under
   `data/substeps/run-<run_id>/item-<item_id>.md`. This is transient scratch data,
   removed when the run ends and on the next startup after a crash. Generated
   child plans live under `data/substeps/run-<run_id>/plans/` and never enter the
   queue.
+- Action children (`kind = "action"`) come from `[action:<type>]` task markers
+  and do not get a prompt file. The runner executes `backup` (checkpoint),
+  `agent` (switch engine/model for following steps), and `command` (approved,
+  sandboxed shell command) in source order. Action command text stays out of
+  the run database; retries reparse the markdown source.
 - Child commands read that prompt through `HANDOFF_FILE` and also receive
   `HANDOFF_PARENT_FILE`, `HANDOFF_STEP_INDEX`, and `HANDOFF_STEP_TITLE`.
-- Model resolution is layered: a child override wins, then the parent row's
-  override, then the model from Settings. Overrides apply only when
-  **Per-step model overrides** is on and the provider exposes a model option.
-  The effective model is recorded on every `run_item`.
+- Model resolution is layered: a retry-forced model, then a child override
+  matching the active engine, then a preceding `[action:agent]` model, then the
+  parent row's override matching the active engine, then the provider's
+  Settings default. Queue overrides apply only when **Per-step model
+  overrides** is on and the provider exposes a model option; explicit
+  change-agent actions always apply. The effective model is recorded on every
+  prompt `run_item`.
 - `runs.total_items` / `completed_items` count top-level handoffs;
   `runs.total_steps` / `completed_steps` count executable leaves.
 - **One active leaf invariant.** Children run sequentially under their parent.

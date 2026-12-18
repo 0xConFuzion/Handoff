@@ -42,6 +42,8 @@ class ParsedTask:
     kind: str = "task"
     completed: bool = False
     section: str = ""
+    # Executable action parsed from a markdown action marker, when present.
+    action: dict[str, Any] | None = None
 
 
 class ProviderContext:
