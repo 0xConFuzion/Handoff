@@ -64,7 +64,7 @@ def _service_retry_failed(run_id: int, item_ids: list[int], whole: bool = False)
         raise RuntimeError("No failed items to retry.")
     return manager.start(
         filenames,
-        helpers.run_options(),
+        helpers.run_options(str(run.get("runner_id") or "default")),
         only_steps=only_steps or None,
     )
 

@@ -1,0 +1,357 @@
+import { LitElement, html, css, nothing } from 'lit';
+import { customElement, state } from 'lit/decorators.js';
+import { sharedStyles } from './styles/shared';
+import { api } from './services/api';
+import { setDiagnosticsEnabled, trackTab } from './services/diagnostics';
+
+type Tab = 'queue' | 'runner' | 'history' | 'models' | 'performance' | 'settings';
+type RouteTarget = { tab: Tab; section?: string; runId?: number | null };
+
+const TABS: Tab[] = ['queue', 'runner', 'history', 'models', 'performance', 'settings'];
+const SETTINGS_SECTIONS: Record<string, string> = {
+  engine: 'settings-engine',
+  workspace: 'settings-workspace',
+  data: 'settings-data',
+  performance: 'settings-performance',
+  plugins: 'settings-plugins',
+  mcps: 'settings-mcps',
+  system: 'settings-system',
+  diagnostics: 'settings-diagnostics',
+};
+const VALID_SETTINGS_SECTIONS = new Set(Object.values(SETTINGS_SECTIONS));
+
+@customElement('app-shell')
+export class AppShell extends LitElement {
+  static styles = [sharedStyles, css`
+    :host { display:block; height:100vh; }
+    .shell { display:flex; flex-direction:row; height:100%; }
+    .sidebar {
+      width:240px;
+      background:var(--surface);
+      border-right:1px solid var(--border);
+      display:flex; flex-direction:column;
+      transition:width 200ms var(--ease);
+    }
+    .sidebar.collapsed { width:72px; }
+    .sidebar-header {
+      display:flex; align-items:center; gap:12px;
+      padding:12px 16px; border-bottom:1px solid var(--border);
+    }
+    .sidebar-header .brand { font-weight:600; white-space:nowrap; }
+    .sidebar-header .logo { width:28px; height:28px; flex-shrink:0; }
+    .sidebar-header .actions { margin-left:auto; display:flex; gap:8px; }
+    .sidebar-header .actions button { background:transparent; border:1px solid var(--border); padding:4px 8px; border-radius:6px; cursor:pointer; color:inherit; font:inherit; }
+    .sidebar.collapsed .sidebar-header {
+      flex-direction:column; align-items:center; gap:8px; padding:10px 6px;
+    }
+    .sidebar.collapsed .brand { display:block; font-size:12px; }
+    .sidebar.collapsed .actions { margin-left:0; flex-direction:column; width:100%; gap:6px; }
+    .sidebar.collapsed .actions button { width:100%; padding:4px 0; font-size:11px; text-align:center; }
+    .main-col { flex:1; display:flex; flex-direction:column; min-width:0; }
+    .content { flex:1; overflow:auto; }
+    .session-backdrop {
+      position:fixed; inset:0; z-index:2000;
+      background:rgba(0,0,0,.5);
+      display:flex; align-items:center; justify-content:center; padding:24px;
+    }
+    .session-card {
+      width:min(500px, 100%);
+      background:var(--surface, var(--bg));
+      color:var(--text);
+      border:1px solid var(--border);
+      border-radius:14px;
+      padding:22px;
+      box-shadow:0 24px 80px rgba(0,0,0,.42);
+      display:grid; gap:12px;
+    }
+    .session-card h2 { margin:0; font-size:20px; }
+    .session-card p { margin:0; color:var(--text-secondary); line-height:1.55; font-size:13px; }
+    .session-card code { font-family:ui-monospace, monospace; font-size:12px; }
+    .session-actions { display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; margin-top:4px; }
+    .session-actions button {
+      padding:8px 13px; border:1px solid var(--border); border-radius:8px;
+      background:var(--bg); color:var(--text); cursor:pointer; font:inherit; font-size:13px;
+    }
+    .session-actions button.primary {
+      background:var(--accent); border-color:var(--accent); color:white;
+    }
+  `];
+  @state() tab: Tab = 'queue';
+  @state() collapsed = false;
+  @state() perfEnabled = false;
+  @state() settingsSection = 'settings-engine';
+  @state() historyRunId: number | null = null;
+  @state() sessionExpired = false;
+  @state() sessionExpiredMessage = '';
+  private lastHandledHash = '';
+  private routeReady = false;
+
+  connectedCallback() {
+    super.connectedCallback();
+    window.addEventListener('hashchange', this._onLocationChange);
+    window.addEventListener('popstate', this._onLocationChange);
+    window.addEventListener('session-expired', this._onSessionExpired as EventListener);
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    window.removeEventListener('hashchange', this._onLocationChange);
+    window.removeEventListener('popstate', this._onLocationChange);
+    window.removeEventListener('session-expired', this._onSessionExpired as EventListener);
+  }
+
+  private _parseHash(value = window.location.hash): RouteTarget {
+    let raw = String(value || '').replace(/^#\/?/, '');
+    try {
+      raw = decodeURIComponent(raw);
+    } catch {
+      /* keep raw */
+    }
+    const parts = raw.split('/').filter(Boolean);
+    let head = parts[0] || 'queue';
+    if (head === 'plugins') {
+      head = 'settings';
+      parts.splice(0, 1, 'settings', 'plugins');
+    }
+    if (!TABS.includes(head as Tab)) {
+      return { tab: 'queue' };
+    }
+    if (head === 'history') {
+      const runPart = parts[1] || '';
+      const runId = /^\d+$/.test(runPart) ? Number(runPart) : null;
+      return { tab: 'history', runId: runId && runId > 0 ? runId : null };
+    }
+    if (head === 'settings') {
+      const rawSection = (parts[1] || '').trim();
+      const section = VALID_SETTINGS_SECTIONS.has(rawSection)
+        ? rawSection
+        : SETTINGS_SECTIONS[rawSection] || 'settings-engine';
+      return { tab: 'settings', section };
+    }
+    return { tab: head as Tab };
+  }
+
+  private _targetToRoute(target: string | RouteTarget): RouteTarget {
+    if (typeof target === 'string') return this._parseHash('#' + target);
+    const rawTab = target?.tab;
+    if (!TABS.includes(rawTab as Tab)) return { tab: 'queue' };
+    const tab = rawTab as Tab;
+    if (tab === 'settings') {
+      const rawSection = String(target.section || 'settings-engine');
+      const section = VALID_SETTINGS_SECTIONS.has(rawSection)
+        ? rawSection
+        : SETTINGS_SECTIONS[rawSection] || 'settings-engine';
+      return { tab, section };
+    }
+    if (tab === 'history') {
+      const runId = Number(target.runId);
+      return { tab, runId: Number.isFinite(runId) && runId > 0 ? runId : null };
+    }
+    return { tab };
+  }
+
+  private _hashFor(route: RouteTarget): string {
+    if (route.tab === 'history' && route.runId) return `#history/${route.runId}`;
+    if (route.tab === 'settings' && route.section && route.section !== 'settings-engine') {
+      return `#settings/${route.section.replace(/^settings-/, '')}`;
+    }
+    return `#${route.tab}`;
+  }
+
+  private _applyRoute(route: RouteTarget) {
+    this.tab = route.tab;
+    trackTab(route.tab);
+    if (route.tab === 'history') this.historyRunId = route.runId ?? null;
+    else this.historyRunId = null;
+    if (route.tab === 'settings') this.settingsSection = route.section || 'settings-engine';
+    const hash = this._hashFor(route);
+    this.lastHandledHash = hash;
+  }
+
+  private async _confirmLeaveSettings(nextTab: Tab): Promise<boolean> {
+    if (this.tab !== 'settings' || nextTab === 'settings') return true;
+    const panel = this.renderRoot.querySelector('settings-panel') as any;
+    if (panel && typeof panel.confirmLeave === 'function') {
+      return Boolean(await panel.confirmLeave());
+    }
+    return true;
+  }
+
+  private _onLocationChange = () => {
+    if (!this.routeReady) return;
+    const parsed = this._parseHash();
+    const route: RouteTarget =
+      parsed.tab === 'performance' && !this.perfEnabled ? { tab: 'queue' } : parsed;
+    const targetHash = this._hashFor(route);
+    const currentHash = this._hashFor({
+      tab: this.tab,
+      section: this.settingsSection,
+      runId: this.historyRunId,
+    });
+    if (window.location.hash === targetHash && currentHash === targetHash) return;
+    void this._syncFromLocation();
+  };
+
+  private async _syncFromLocation() {
+    const parsed = this._parseHash();
+    let route: RouteTarget =
+      parsed.tab === 'performance' && !this.perfEnabled
+        ? { tab: 'queue' }
+        : parsed;
+    const hash = this._hashFor(route);
+    if (!(await this._confirmLeaveSettings(route.tab))) {
+      const current = this._hashFor({
+        tab: this.tab,
+        section: this.settingsSection,
+        runId: this.historyRunId,
+      });
+      window.history.replaceState({}, '', current);
+      this.lastHandledHash = current;
+      return;
+    }
+    if (hash !== window.location.hash) {
+      window.history.replaceState({}, '', hash);
+    }
+    this._applyRoute(route);
+  }
+
+  async firstUpdated() {
+    let settings: Record<string, any> = {};
+    try {
+      settings = await api.getSettingsValues();
+      this.perfEnabled = Boolean(settings.perf_enabled);
+      setDiagnosticsEnabled(Boolean(settings.diagnostics_enabled));
+    } catch {
+      /* Settings will be checked again once the Settings tab loads. */
+    }
+    const parsed = this._parseHash();
+    const route: RouteTarget =
+      parsed.tab === 'performance' && !this.perfEnabled
+        ? { tab: 'queue' }
+        : parsed;
+    this._applyRoute(route);
+    this.routeReady = true;
+    const hash = this._hashFor(route);
+    if (window.location.hash !== hash) {
+      window.history.replaceState({}, '', hash);
+    }
+    this.lastHandledHash = hash;
+  }
+
+  private _onPerfEnabledChanged(e: CustomEvent) {
+    const enabled = Boolean(e.detail);
+    this.perfEnabled = enabled;
+    if (!enabled && this.tab === 'performance') {
+      void this._select('queue');
+    }
+  }
+
+  private _onSessionExpired = (e: CustomEvent) => {
+    this.sessionExpired = true;
+    this.sessionExpiredMessage =
+      e.detail?.message ||
+      'The operator session is no longer valid. Open the fresh first-run URL printed in the terminal.';
+  };
+
+  private _reloadSession = () => {
+    window.location.reload();
+  };
+
+  private _openCheckin = () => {
+    window.location.assign('/');
+  };
+
+  private toggleTheme() {
+    const root = document.documentElement;
+    const current = root.getAttribute('data-theme') || 'light';
+    const next = current === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    try { localStorage.setItem('theme', next); } catch {}
+  }
+
+  private toggleSidebar() {
+    this.collapsed = !this.collapsed;
+  }
+
+  async _select(target: string | RouteTarget) {
+    let route = this._targetToRoute(target);
+    if (route.tab === 'performance' && !this.perfEnabled) route = { tab: 'queue' };
+    if (!(await this._confirmLeaveSettings(route.tab))) return;
+    const hash = this._hashFor(route);
+    const currentHash = this._hashFor({
+      tab: this.tab,
+      section: this.settingsSection,
+      runId: this.historyRunId,
+    });
+    const sameRoute =
+      route.tab === this.tab &&
+      (route.tab !== 'settings' || route.section === this.settingsSection) &&
+      (route.tab !== 'history' || (route.runId ?? null) === (this.historyRunId ?? null));
+    this._applyRoute(route);
+    if (hash !== window.location.hash) {
+      window.history.pushState({ tab: route.tab }, '', hash);
+    } else if (hash !== currentHash) {
+      window.history.replaceState({ tab: route.tab }, '', hash);
+    }
+    this.lastHandledHash = hash;
+    if (sameRoute && route.tab === 'history' && route.runId) {
+      // Clicking the same run link again should still ensure its detail is open.
+    }
+  }
+
+  render() {
+    return html`
+      <div
+        class="shell"
+        @navigate-tab=${(e: CustomEvent) => this._select(e.detail)}
+        @perf-enabled-changed=${(e: CustomEvent) => this._onPerfEnabledChanged(e)}
+      >
+        <aside class="sidebar ${this.collapsed ? 'collapsed' : ''}">
+          <div class="sidebar-header">
+            <img class="logo" src="/logo-96.png" alt="">
+            <div class="brand">Handoff</div>
+            <div class="actions">
+              <button @click=${this.toggleTheme} title="Toggle theme">Theme</button>
+              <button @click=${this.toggleSidebar} title=${this.collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-label=${this.collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded=${!this.collapsed}>≡</button>
+            </div>
+          </div>
+          <side-nav .value=${this.tab} .perfEnabled=${this.perfEnabled} ?collapsed=${this.collapsed} @select=${(e: any) => this._select(e.detail)}></side-nav>
+        </aside>
+        <div class="main-col">
+          <main class="content">
+            ${this.tab === 'queue' ? html`<queue-panel></queue-panel>` : nothing}
+            ${this.tab === 'runner' ? html`<runner-panel></runner-panel>` : nothing}
+            ${this.tab === 'history' ? html`<history-panel .initialRunId=${this.historyRunId}></history-panel>` : nothing}
+            ${this.tab === 'models' ? html`<models-panel></models-panel>` : nothing}
+            ${this.tab === 'performance' ? html`<performance-panel></performance-panel>` : nothing}
+            ${this.tab === 'settings' ? html`<settings-panel .initialSection=${this.settingsSection}></settings-panel>` : nothing}
+          </main>
+          <modal-dialog></modal-dialog>
+          <toast-notif></toast-notif>
+        </div>
+      </div>
+      ${this.sessionExpired
+        ? html`
+            <div class="session-backdrop" role="alertdialog" aria-modal="true" aria-labelledby="sessionExpiredTitle" aria-describedby="sessionExpiredBody">
+              <div class="session-card">
+                <h2 id="sessionExpiredTitle">Operator session expired</h2>
+                <p id="sessionExpiredBody">
+                  Your browser session is no longer authorized, so live updates and actions have
+                  stopped. Open the fresh first-run URL printed in the terminal where Handoff Runner
+                  is running, or restart the app to print a new one. Nothing is lost — running
+                  processes continue on the server.
+                </p>
+                ${this.sessionExpiredMessage
+                  ? html`<p><code>${this.sessionExpiredMessage}</code></p>`
+                  : nothing}
+                <div class="session-actions">
+                  <button type="button" @click=${this._reloadSession}>Reload</button>
+                  <button type="button" class="primary" @click=${this._openCheckin}>Open check-in page</button>
+                </div>
+              </div>
+            </div>
+          `
+        : nothing}
+    `;
+  }
+}

@@ -28,7 +28,13 @@ MAX_RUN_ITEMS = 500
 @bp.post("/api/run/start")
 def api_run_start():
     data = request.get_json(silent=True) or {}
-    settings = helpers.public_settings()
+    if not isinstance(data, dict):
+        return helpers.error("Expected a JSON object.")
+    runner_id = str(request.args.get("runner_id") or data.get("runner_id") or "default").strip() or "default"
+    _runner, problem = helpers.require_runner(runner_id)
+    if problem is not None:
+        return problem
+    settings = helpers.public_settings(runner_id)
     directory = helpers.resolve_dir(settings["handoff_dir"])
     deps.store.sync_queue(directory)
 
@@ -36,7 +42,7 @@ def api_run_start():
     if names is None and data.get("filename"):
         names = [data["filename"]]
     if names is None:
-        names = deps.store.enabled_filenames()
+        names = helpers.runner_enabled_filenames(runner_id)
     if not isinstance(names, list) or not names:
         return helpers.error("The queue is empty. Add or enable at least one handoff.")
     if not all(isinstance(name, str) for name in names):
@@ -72,7 +78,7 @@ def api_run_start():
     try:
         # manager.start holds the workdir operation gate, so a backup
         # restore in progress is rejected here with a 409 as before.
-        snapshot = deps.manager.start(names, helpers.run_options())
+        snapshot = deps.manager.start(names, helpers.run_options(runner_id))
     except RunnerError as exc:
         return helpers.error(str(exc), 409)
     return jsonify(snapshot), 202
@@ -113,9 +119,13 @@ def api_run_retry():
         # A restore (or a run that slipped in after the is_running check
         # above) now conflicts through the operation gate inside
         # manager.start instead of starting during archive extraction.
+        retry_runner_id = str(data.get("runner_id") or run.get("runner_id") or "default")
+        _retry_runner, problem = helpers.require_runner(retry_runner_id)
+        if problem is not None:
+            return problem
         snapshot = deps.manager.start(
             filenames,
-            helpers.run_options(),
+            helpers.run_options(retry_runner_id),
             only_steps=only_steps or None,
         )
     except RunnerConflict as exc:

@@ -442,6 +442,8 @@ class RunManager:
             "workdir": last["workdir"],
             "items": last["items"],
             "interrupted": interrupted > 0,
+            "runner_id": last.get("runner_id", "default"),
+            "runner_name": last.get("runner_name", "Default"),
             "backups": [],
         }
         for log in self._store.get_recent_logs(last["id"], 5000):
@@ -670,7 +672,11 @@ class RunManager:
         # cannot be split is reported as a failed item instead of aborting the
         # whole start; only a selection with nothing runnable is rejected.
         handoff_dir = Path(options["handoff_dir"]).expanduser()
-        queue = {row["filename"]: row for row in self._store.get_queue()}
+        queue_entries = options.get("queue_entries")
+        if isinstance(queue_entries, dict):
+            queue = dict(queue_entries)
+        else:
+            queue = {row["filename"]: row for row in self._store.get_queue()}
         tasks_by_filename: dict[str, tuple[list[Any], dict[str, Any]]] = {}
         step_notes: dict[str, str] = {}
         step_warnings: list[str] = []
@@ -848,6 +854,8 @@ class RunManager:
                 started_at=started_at,
                 engine=engine,
                 models=parent_models,
+                runner_id=str(options.get("runner_id") or "default"),
+                runner_name=str(options.get("runner_name") or "Default"),
             )
             for filename, (tasks, importer_config) in tasks_by_filename.items():
                 parent = next(
@@ -943,6 +951,8 @@ class RunManager:
                 "items": items,
                 "interrupted": False,
                 "engine": engine,
+                "runner_id": str(options.get("runner_id") or "default"),
+                "runner_name": str(options.get("runner_name") or "Default"),
                 "backups": [],
             }
             totals = self._store.recompute_run_totals(run_id)
@@ -2011,7 +2021,11 @@ class RunManager:
         tool_sources = None
         if self.registry is not None:
             tool_sources = self.registry.enabled_tool_sources(provider_options)
-            entry = self._store.get_queue_entry(str(item.get("filename") or ""))
+            queue_entries = provider_options.get("queue_entries")
+            if isinstance(queue_entries, dict):
+                entry = queue_entries.get(str(item.get("filename") or ""))
+            else:
+                entry = self._store.get_queue_entry(str(item.get("filename") or ""))
             if entry and entry.get("github_readonly"):
                 # The queue toggle can only narrow the GitHub server, never
                 # widen it: the plugin-level switch still applies too.

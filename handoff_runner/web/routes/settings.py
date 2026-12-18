@@ -14,6 +14,7 @@ from handoff_runner.web.settings_schema import (
     ALLOWED_SETTINGS,
     BOOLEAN_SETTINGS,
     NUMERIC_SETTINGS,
+    RUNNER_OVERRIDE_KEYS,
     SETTINGS_SCHEMA,
 )
 
@@ -22,14 +23,23 @@ bp = Blueprint("settings", __name__)
 
 @bp.get("/api/settings")
 def api_settings_get():
+    runner_id = str(request.args.get("runner_id") or "default").strip() or "default"
+    runner, problem = helpers.require_runner(runner_id)
+    if problem is not None:
+        return problem
     return jsonify(
         {
-            "settings": helpers.public_settings(),
+            "settings": helpers.public_settings(runner_id),
             "detected": config.detect_clis(),
             "llama": deps.manager.llama.status(),
             "sandbox": {
                 "available": sandbox.bwrap_available(),
                 "prlimit": sandbox.prlimit_available(),
+            },
+            "runner": {
+                "id": runner["id"],
+                "name": runner["name"],
+                "is_default": runner["id"] == "default",
             },
         }
     )
@@ -62,30 +72,18 @@ def _validate_helper_binary(key: str, value: str, current: dict[str, str]) -> Pa
     )
 
 
-@bp.post("/api/settings")
-def api_settings_save():
-    conflict = helpers.run_conflict()
-    if conflict:
-        return conflict
-    try:
-        data = request.get_json(silent=False)
-    except Exception:  # noqa: BLE001
-        return helpers.error("Expected a JSON object.")
-    if data is None:
-        raw = request.get_data(cache=True, as_text=True)
-        if raw.strip() == "":
-            data = {}
-        else:
-            return helpers.error("Expected a JSON object.")
-    if not isinstance(data, dict):
-        return helpers.error("Expected a settings object.")
-
-    current = helpers.raw_settings()
+def _clean_settings_payload(
+    data: dict,
+    current: dict[str, str],
+    *,
+    allowed_keys: set[str],
+    runner_scoped: bool = False,
+):
+    """Validate and coerce settings values, shared by global and runner saves."""
     updated: dict[str, str] = {}
-    allowed = set(ALLOWED_SETTINGS) | deps.registry.config_keys()
     secret_keys = deps.registry.secret_keys()
     for key, value in data.items():
-        if key not in allowed:
+        if key not in allowed_keys:
             continue
         if key in secret_keys and isinstance(value, str) and not value.strip() and current.get(key):
             continue
@@ -109,19 +107,19 @@ def api_settings_save():
             try:
                 number = float(value)
             except (TypeError, ValueError):
-                return helpers.error(f"{key} must be a number.")
+                return None, helpers.error(f"{key} must be a number.")
             if not low <= number <= high:
-                return helpers.error(f"{key} must be between {low} and {high}.")
+                return None, helpers.error(f"{key} must be between {low} and {high}.")
             updated[key] = str(int(number)) if number.is_integer() else str(number)
             continue
         if not isinstance(value, str):
-            return helpers.error(f"{key} must be text.")
+            return None, helpers.error(f"{key} must be text.")
         if len(value) > 20000:
-            return helpers.error(f"{key} is too long.")
+            return None, helpers.error(f"{key} is too long.")
         updated[key] = value.strip()
 
     if "engine" in updated and not deps.registry.provider(updated["engine"]):
-        return helpers.error("Unknown engine.")
+        return None, helpers.error("Unknown engine.")
 
     if "tool_approval_mode" in updated and updated["tool_approval_mode"] not in {
         "auto_safe",
@@ -129,7 +127,7 @@ def api_settings_save():
         "never",
         "command_review",
     }:
-        return helpers.error(
+        return None, helpers.error(
             "tool_approval_mode must be one of: auto_safe, always, never, command_review."
         )
 
@@ -138,7 +136,7 @@ def api_settings_save():
         "normal",
         "verbose",
     }:
-        return helpers.error(
+        return None, helpers.error(
             "live_output_detail must be one of: quiet, normal, verbose."
         )
 
@@ -147,7 +145,7 @@ def api_settings_save():
         "plan_only",
         "all_runs",
     }:
-        return helpers.error(
+        return None, helpers.error(
             "sandbox_unshare_net must be one of: off, plan_only, all_runs."
         )
 
@@ -156,13 +154,13 @@ def api_settings_save():
         "on",
         "off",
     }:
-        return helpers.error("llama_flash_attn must be one of: auto, on, off.")
+        return None, helpers.error("llama_flash_attn must be one of: auto, on, off.")
     if "llama_jinja" in updated and updated["llama_jinja"] not in {
         "auto",
         "on",
         "off",
     }:
-        return helpers.error("llama_jinja must be one of: auto, on, off.")
+        return None, helpers.error("llama_jinja must be one of: auto, on, off.")
     for _kv_key in ("llama_kv_type_k", "llama_kv_type_v"):
         if _kv_key in updated and updated[_kv_key] not in {
             "default",
@@ -174,7 +172,7 @@ def api_settings_save():
             "q5_0",
             "q5_1",
         }:
-            return helpers.error(f"{_kv_key} is not a supported KV cache type.")
+            return None, helpers.error(f"{_kv_key} is not a supported KV cache type.")
     if "llama_split_mode" in updated and updated["llama_split_mode"] not in {
         "default",
         "none",
@@ -182,7 +180,7 @@ def api_settings_save():
         "row",
         "tensor",
     }:
-        return helpers.error(
+        return None, helpers.error(
             "llama_split_mode must be one of: default, none, layer, row, tensor."
         )
     if "llama_tensor_split" in updated and updated["llama_tensor_split"]:
@@ -197,7 +195,7 @@ def api_settings_save():
                 if float(part) < 0:
                     raise ValueError("negative share")
         except (TypeError, ValueError):
-            return helpers.error(
+            return None, helpers.error(
                 "llama_tensor_split must be a comma-separated list of non-negative numbers, e.g. 3,1."
             )
 
@@ -205,25 +203,25 @@ def api_settings_save():
         try:
             updated["handoff_dir"] = str(helpers.resolve_dir(updated["handoff_dir"]))
         except OSError as exc:
-            return helpers.safe_error(exc, message="Could not use that handoff folder.")
+            return None, helpers.safe_error(exc, message="Could not use that handoff folder.")
         if Path(updated["handoff_dir"]) == Path(Path(updated["handoff_dir"]).anchor):
-            return helpers.error("The filesystem root cannot be used as a handoff folder.")
+            return None, helpers.error("The filesystem root cannot be used as a handoff folder.")
     if "models_dir" in updated:
         try:
             updated["models_dir"] = str(helpers.resolve_dir(updated["models_dir"]))
         except OSError as exc:
-            return helpers.safe_error(exc, message="Could not use that models folder.")
+            return None, helpers.safe_error(exc, message="Could not use that models folder.")
         if Path(updated["models_dir"]) == Path(Path(updated["models_dir"]).anchor):
-            return helpers.error("The filesystem root cannot be used as a models folder.")
+            return None, helpers.error("The filesystem root cannot be used as a models folder.")
     if "workdir" in updated:
         workdir = Path(updated["workdir"]).expanduser()
         if not workdir.is_absolute():
             workdir = config.BASE_DIR / workdir
         workdir = workdir.resolve()
         if not workdir.is_dir():
-            return helpers.error(f"Working directory does not exist: {workdir}")
+            return None, helpers.error(f"Working directory does not exist: {workdir}")
         if workdir == Path(workdir.anchor):
-            return helpers.error("The filesystem root cannot be used as a working directory.")
+            return None, helpers.error("The filesystem root cannot be used as a working directory.")
         updated["workdir"] = str(workdir)
 
     # Helper binaries are executed by this privileged process, so a value
@@ -237,16 +235,16 @@ def api_settings_save():
         except binary_policy.UntrustedBinaryError as exc:
             logging.error("Untrusted binary error: %s", exc)
             logging.error("Traceback: %s", traceback.format_exc())
-            return helpers.error("Could not validate helper binary.")
+            return None, helpers.error("Could not validate helper binary.")
         if resolved is None:
             continue  # stays as typed; runtime fails with "not found"
         if key == "llama_binary" and not resolved.is_file():
-            return helpers.error(f"llama-server not found at: {resolved}")
+            return None, helpers.error(f"llama-server not found at: {resolved}")
         updated[key] = str(resolved)
     if "model_path" in updated and updated["model_path"]:
         model = Path(updated["model_path"]).expanduser()
         if not model.is_file():
-            return helpers.error(f"Model file not found: {model}")
+            return None, helpers.error(f"Model file not found: {model}")
         updated["model_path"] = str(model.resolve())
     if "llama_extra_args" in updated and updated["llama_extra_args"]:
         import shlex as _shlex
@@ -254,49 +252,126 @@ def api_settings_save():
         try:
             tokens = _shlex.split(updated["llama_extra_args"])
         except ValueError as exc:
-            return helpers.safe_error(exc, message="Could not parse extra llama.cpp arguments.")
+            return None, helpers.safe_error(exc, message="Could not parse extra llama.cpp arguments.")
         blocked = validate_extra_args(tokens)
         if blocked:
-            return helpers.error(
+            return None, helpers.error(
                 "These extra arguments are not allowed: " + ", ".join(blocked)
             )
 
     if "opencode_model" in updated:
         model = updated["opencode_model"]
         if model and "/" not in model:
-            return helpers.error("OpenCode models use the form provider/model.")
+            return None, helpers.error("OpenCode models use the form provider/model.")
     if "api_base_url" in updated and updated["api_base_url"]:
         try:
             updated["api_base_url"] = openai_api.normalize_base_url(updated["api_base_url"])
         except openai_api.LlamaError as exc:
-            return helpers.safe_error(exc, message="Could not normalize API base URL.")
+            return None, helpers.safe_error(exc, message="Could not normalize API base URL.")
 
-    retention_mode = updated.get(
-        "backup_retention_mode", current.get("backup_retention_mode") or "keep_all"
-    )
-    if retention_mode not in {"keep_all", "keep_last", "keep_days"}:
-        return helpers.error("Unknown backup retention mode.")
-    if retention_mode == "keep_last":
-        try:
-            max_backups = int(updated.get("max_backups", current.get("max_backups") or 0))
-        except (TypeError, ValueError):
-            max_backups = 0
-        if max_backups < 1:
-            return helpers.error("Keep last N runs requires max_backups of at least 1.")
-    if retention_mode == "keep_days":
-        try:
-            max_days = int(
-                updated.get(
-                    "backup_retention_days",
-                    current.get("backup_retention_days") or 0,
+    if not runner_scoped:
+        retention_mode = updated.get(
+            "backup_retention_mode", current.get("backup_retention_mode") or "keep_all"
+        )
+        if retention_mode not in {"keep_all", "keep_last", "keep_days"}:
+            return None, helpers.error("Unknown backup retention mode.")
+        if retention_mode == "keep_last":
+            try:
+                max_backups = int(updated.get("max_backups", current.get("max_backups") or 0))
+            except (TypeError, ValueError):
+                max_backups = 0
+            if max_backups < 1:
+                return None, helpers.error("Keep last N runs requires max_backups of at least 1.")
+        if retention_mode == "keep_days":
+            try:
+                max_days = int(
+                    updated.get(
+                        "backup_retention_days",
+                        current.get("backup_retention_days") or 0,
+                    )
                 )
-            )
-        except (TypeError, ValueError):
-            max_days = 0
-        if max_days < 1:
-            return helpers.error(
-                "Keep snapshots for N days requires backup_retention_days of at least 1."
-            )
+            except (TypeError, ValueError):
+                max_days = 0
+            if max_days < 1:
+                return None, helpers.error(
+                    "Keep snapshots for N days requires backup_retention_days of at least 1."
+                )
+    return updated, None
+
+
+def _settings_response(runner_id: str = "default"):
+    runner = helpers.get_runner(runner_id)
+    payload: dict = {
+        "settings": helpers.public_settings(runner_id),
+        "files": helpers.queue_payload(runner_id),
+        "detected": config.detect_clis(),
+        "llama": deps.manager.llama.status(),
+        "sandbox": {
+            "available": sandbox.bwrap_available(),
+            "prlimit": sandbox.prlimit_available(),
+        },
+    }
+    if runner is not None:
+        payload["runner"] = {
+            "id": runner["id"],
+            "name": runner["name"],
+            "is_default": runner["id"] == "default",
+        }
+    return jsonify(payload)
+
+
+@bp.post("/api/settings")
+def api_settings_save():
+    conflict = helpers.run_conflict()
+    if conflict:
+        return conflict
+    try:
+        data = request.get_json(silent=False)
+    except Exception:  # noqa: BLE001
+        return helpers.error("Expected a JSON object.")
+    if data is None:
+        raw = request.get_data(cache=True, as_text=True)
+        if raw.strip() == "":
+            data = {}
+        else:
+            return helpers.error("Expected a JSON object.")
+    if not isinstance(data, dict):
+        return helpers.error("Expected a settings object.")
+
+    requested_runner = request.args.get("runner_id") or data.get("runner_id") or "default"
+    runner_id = str(requested_runner).strip() or "default"
+    runner, problem = helpers.require_runner(runner_id)
+    if problem is not None:
+        return problem
+
+    if runner_id != "default":
+        current = helpers.raw_settings(runner_id)
+        updated, problem = _clean_settings_payload(
+            data,
+            current,
+            allowed_keys=set(RUNNER_OVERRIDE_KEYS),
+            runner_scoped=True,
+        )
+        if problem is not None:
+            return problem
+        merged = dict(runner.get("settings") or {})
+        merged.update(updated)
+        merged = {
+            key: value
+            for key, value in merged.items()
+            if key in RUNNER_OVERRIDE_KEYS and value is not None
+        }
+        deps.store.update_runner(runner_id, settings=merged)
+        return _settings_response(runner_id)
+
+    current = helpers.raw_settings()
+    updated, problem = _clean_settings_payload(
+        data,
+        current,
+        allowed_keys=set(ALLOWED_SETTINGS) | deps.registry.config_keys(),
+    )
+    if problem is not None:
+        return problem
 
     llama_changed = any(
         key in updated
@@ -342,15 +417,4 @@ def api_settings_save():
         except Exception:  # noqa: BLE001 - retention must not fail a save
             pass
 
-    return jsonify(
-        {
-            "settings": helpers.public_settings(),
-            "files": helpers.queue_payload(),
-            "detected": config.detect_clis(),
-            "llama": deps.manager.llama.status(),
-            "sandbox": {
-                "available": sandbox.bwrap_available(),
-                "prlimit": sandbox.prlimit_available(),
-            },
-        }
-    )
+    return _settings_response("default")

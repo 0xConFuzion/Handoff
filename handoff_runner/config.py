@@ -238,6 +238,8 @@ def default_settings() -> dict[str, str]:
         "backup_retention_mode": "keep_all",
         "max_backups": "0",
         "backup_retention_days": "0",
+        # Local diagnostics (opt-in, local-only)
+        "diagnostics_enabled": "0",
         # Performance tracking (opt-in)
         "perf_enabled": "0",
         "perf_sample_seconds": "5",

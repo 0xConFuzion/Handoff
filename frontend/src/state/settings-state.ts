@@ -1,0 +1,1 @@
+export const settingsState = { dirty:false };

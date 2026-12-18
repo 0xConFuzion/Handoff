@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shlex
 import threading
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,12 @@ from flask import Blueprint, jsonify, request
 
 from handoff_runner import binary_policy, config
 from handoff_runner.engines import opencode, openai_api
-from handoff_runner.engines.llamacpp import LlamaError, scan_models
+from handoff_runner.engines.llamacpp import (
+    LlamaError,
+    build_server_args,
+    cached_server_capabilities,
+    scan_models,
+)
 from handoff_runner.web import deps, helpers
 
 bp = Blueprint("models", __name__)
@@ -115,6 +121,82 @@ def llama_config() -> dict[str, Any]:
 @bp.get("/api/llama/status")
 def api_llama_status():
     return jsonify(deps.manager.llama.status())
+
+
+_LLAMA_PREVIEW_KEYS = {
+    "llama_binary": "binary",
+    "model_path": "model_path",
+    "llama_port": "port",
+    "llama_ctx": "ctx",
+    "llama_gpu_layers": "gpu_layers",
+    "llama_threads": "threads",
+    "llama_extra_args": "extra_args",
+    "llama_flash_attn": "flash_attn",
+    "llama_kv_type_k": "kv_type_k",
+    "llama_kv_type_v": "kv_type_v",
+    "llama_batch_size": "batch_size",
+    "llama_ubatch_size": "ubatch_size",
+    "llama_parallel": "parallel",
+    "llama_jinja": "jinja",
+    "llama_mmap": "mmap",
+    "llama_mlock": "mlock",
+    "llama_split_mode": "split_mode",
+    "llama_tensor_split": "tensor_split",
+    "llama_main_gpu": "main_gpu",
+    "llama_cache_reuse": "cache_reuse",
+}
+
+
+@bp.post("/api/llama/preview")
+def api_llama_preview():
+    """Build the llama-server command from the current Settings form values.
+
+    This never spawns a process: capability detection comes from the existing
+    cache, and missing binary/model paths are shown as placeholders so the
+    preview also works before llama.cpp is installed.
+    """
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return helpers.error("Expected a JSON object.")
+    cfg = llama_config()
+    for form_key, cfg_key in _LLAMA_PREVIEW_KEYS.items():
+        if form_key not in data or data[form_key] is None:
+            continue
+        value = data[form_key]
+        if isinstance(value, (dict, list)):
+            return helpers.error(f"{form_key} must be text or a number.")
+        cfg[cfg_key] = value
+    missing_binary = not str(cfg.get("binary") or "").strip()
+    missing_model = not str(cfg.get("model_path") or "").strip()
+    if missing_binary:
+        cfg["binary"] = "llama-server"
+    if missing_model:
+        cfg["model_path"] = "model.gguf"
+    caps = None if missing_binary else cached_server_capabilities(str(cfg["binary"]))
+    work_config = {**cfg, "capabilities": caps}
+    jinja_mode = str(cfg.get("jinja") or "auto").strip().lower()
+    if jinja_mode == "off":
+        use_jinja = False
+    elif jinja_mode == "on":
+        use_jinja = True
+    elif caps is not None and not caps.supports("--jinja"):
+        use_jinja = False
+    else:
+        use_jinja = True
+    try:
+        args, _binary, _model, _port, skipped = build_server_args(
+            work_config, jinja=use_jinja, require_files=False
+        )
+    except LlamaError as exc:
+        return helpers.error(str(exc))
+    return jsonify(
+        {
+            "command": shlex.join(args),
+            "args": args,
+            "skipped": skipped,
+            "missing": {"binary": missing_binary, "model": missing_model},
+        }
+    )
 
 
 def resolve_confined_model_path(model_path: str, models_dir: str) -> Path:

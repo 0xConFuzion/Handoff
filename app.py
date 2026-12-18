@@ -17,6 +17,7 @@ from handoff_runner.web.helpers import raw_settings, resolve_dir
 
 from handoff_runner.web.routes import (
     backups,
+    diagnostics,
     files,
     history,
     importers,
@@ -28,6 +29,7 @@ from handoff_runner.web.routes import (
     performance,
     plugins,
     queue,
+    runners,
     runs,
     settings,
     system,
@@ -40,6 +42,7 @@ BLUEPRINTS = (
     system,
     files,
     queue,
+    runners,
     runs,
     history,
     settings,
@@ -49,6 +52,7 @@ BLUEPRINTS = (
     models,
     installer,
     backups,
+    diagnostics,
     model_profiles,
     workspace,
 )

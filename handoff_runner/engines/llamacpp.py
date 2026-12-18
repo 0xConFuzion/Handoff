@@ -222,7 +222,7 @@ def _positive_int(config: dict, key: str) -> int:
 
 
 def build_server_args(
-    config: dict, *, jinja: bool = False
+    config: dict, *, jinja: bool = False, require_files: bool = True
 ) -> tuple[list[str], Path, Path, int, list[str]]:
     """Build the ``llama-server`` argv for *config*.
 
@@ -234,6 +234,9 @@ def build_server_args(
     value omits the flag entirely so older server builds keep working.
     Raises :class:`LlamaError` for values that can never launch (missing
     binary/model, bad numbers, blocked or unsupported extra flags).
+
+    Pass ``require_files=False`` to build the same argv for display when the
+    configured binary/model files are not present yet (command previews).
     """
     binary = str(config.get("binary") or "").strip()
     if not binary:
@@ -242,14 +245,14 @@ def build_server_args(
             "install llama.cpp first."
         )
     binary_path = Path(binary).expanduser()
-    if not binary_path.is_file():
+    if require_files and not binary_path.is_file():
         raise LlamaError(f"llama-server not found at: {binary_path}")
 
     model = str(config.get("model_path") or "").strip()
     if not model:
         raise LlamaError("Choose a GGUF model file in Settings.")
     model_path = Path(model).expanduser()
-    if not model_path.is_file():
+    if require_files and not model_path.is_file():
         raise LlamaError(f"Model file not found: {model_path}")
 
     try:
@@ -512,6 +515,18 @@ def probe_capabilities(binary: Path) -> ServerCapabilities | None:
     with _capabilities_lock:
         _capabilities_cache[key] = caps
     return caps
+
+
+def cached_server_capabilities(binary: str) -> ServerCapabilities | None:
+    """Cache-only capabilities lookup (never spawns the binary)."""
+    if not binary:
+        return None
+    path = Path(binary).expanduser()
+    key = _capabilities_key(path)
+    if key is None:
+        return None
+    with _capabilities_lock:
+        return _capabilities_cache.get(key)
 
 
 def cached_capabilities(binary: str) -> list[str] | None:

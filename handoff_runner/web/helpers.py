@@ -15,21 +15,60 @@ from handoff_runner.plugin_registry import is_secret_field
 from handoff_runner.store import iso_from_mtime
 from handoff_runner.web import deps
 from handoff_runner.web.installer_state import _installer_snapshot
-from handoff_runner.web.settings_schema import BOOLEAN_SETTINGS, NUMERIC_SETTINGS
+from handoff_runner.web.settings_schema import (
+    BOOLEAN_SETTINGS,
+    NUMERIC_SETTINGS,
+    RUNNER_OVERRIDE_KEYS,
+)
 
 
-def raw_settings() -> dict[str, str]:
+def is_default_runner(runner_id: str | None) -> bool:
+    return not runner_id or str(runner_id) == "default"
+
+
+def get_runner(runner_id: str | None) -> dict[str, Any] | None:
+    rid = str(runner_id or "default")
+    runner = deps.store.get_runner(rid)
+    if runner is None and rid == "default":
+        # Normally seeded by Store; recover if an old DB was opened read-only
+        # before the seed ran.
+        return {
+            "id": "default",
+            "name": "Default",
+            "position": 0,
+            "settings": {},
+            "queue": [],
+        }
+    return runner
+
+
+def require_runner(runner_id: str | None) -> tuple[dict[str, Any] | None, Any]:
+    rid = str(runner_id or "default")
+    runner = get_runner(rid)
+    if runner is None:
+        return None, error("Runner not found.", 404)
+    return runner, None
+
+
+def raw_settings(runner_id: str | None = None) -> dict[str, str]:
     values = config.default_settings()
     values.update(deps.store.get_settings())
     if not values.get("llama_binary"):
         detected = config.find_llama_binary()
         if detected:
             values["llama_binary"] = detected
+    if not is_default_runner(runner_id):
+        runner = deps.store.get_runner(str(runner_id))
+        if runner is not None:
+            overrides = runner.get("settings") or {}
+            for key, value in overrides.items():
+                if key in RUNNER_OVERRIDE_KEYS and value is not None:
+                    values[str(key)] = str(value)
     return values
 
 
-def public_settings() -> dict[str, Any]:
-    raw = raw_settings()
+def public_settings(runner_id: str | None = None) -> dict[str, Any]:
+    raw = raw_settings(runner_id)
     result: dict[str, Any] = dict(raw)
     result["api_key_set"] = bool(raw.get("api_key"))
     result["api_key"] = ""
@@ -92,10 +131,106 @@ def file_title(path: Path) -> str:
     return title
 
 
-def queue_payload() -> list[dict]:
+def _normalise_runner_queue_entry(
+    entry: dict[str, Any], fallback: dict[str, Any]
+) -> dict[str, Any]:
+    """Merge one saved runner-queue entry with a known disk/global row."""
+    step_models = entry.get("step_models")
+    if not isinstance(step_models, dict):
+        step_models = fallback.get("step_models") if isinstance(fallback.get("step_models"), dict) else {}
+    return {
+        "filename": str(entry.get("filename") or fallback.get("filename") or ""),
+        "position": 0,
+        "enabled": bool(entry.get("enabled", fallback.get("enabled", True))),
+        "mode": str(entry.get("mode") or fallback.get("mode") or "single"),
+        "steps_importer": str(
+            entry.get("steps_importer")
+            or fallback.get("steps_importer")
+            or "markdown-tasks"
+        ),
+        "steps_mode": str(entry.get("steps_mode") or fallback.get("steps_mode") or "auto"),
+        "model": str(entry.get("model") or fallback.get("model") or ""),
+        "model_engine": str(
+            entry.get("model_engine") or fallback.get("model_engine") or ""
+        ),
+        "step_models": step_models,
+        "github_readonly": bool(
+            entry.get("github_readonly", fallback.get("github_readonly", False))
+        ),
+    }
+
+
+def runner_queue_rows(runner_id: str | None = None) -> list[dict]:
+    """Return queue rows for a runner, reconciled with files currently on disk.
+
+    The default runner reads the core ``queue`` table. Every saved runner has
+    its own ordered queue in the runners table; new handoff files discovered
+    on disk are appended automatically and deleted files are dropped.
+    """
+    rid = str(runner_id or "default")
     settings = raw_settings()
     directory = resolve_dir(settings["handoff_dir"])
-    rows = deps.store.sync_queue(directory)
+    disk_rows = deps.store.sync_queue(directory)
+    if rid == "default":
+        return disk_rows
+    runner = deps.store.get_runner(rid)
+    if runner is None:
+        return []
+    disk_by_name = {row["filename"]: row for row in disk_rows}
+    entries: list[dict] = []
+    seen: set[str] = set()
+    for raw_entry in runner.get("queue") or []:
+        if not isinstance(raw_entry, dict):
+            continue
+        name = str(raw_entry.get("filename") or "")
+        if not name or name in seen or name not in disk_by_name:
+            continue
+        row = _normalise_runner_queue_entry(raw_entry, disk_by_name[name])
+        row["position"] = len(entries)
+        entries.append(row)
+        seen.add(name)
+    for disk_row in disk_rows:
+        if disk_row["filename"] in seen:
+            continue
+        row = _normalise_runner_queue_entry(disk_row, disk_row)
+        row["position"] = len(entries)
+        entries.append(row)
+        seen.add(disk_row["filename"])
+    if entries != (runner.get("queue") or []):
+        deps.store.update_runner(rid, queue=entries)
+    return entries
+
+
+def save_runner_queue_rows(runner_id: str, rows: list[dict]) -> list[dict]:
+    cleaned: list[dict] = []
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict) or not row.get("filename"):
+            continue
+        entry = _normalise_runner_queue_entry(row, row)
+        entry["position"] = index
+        cleaned.append(entry)
+    deps.store.update_runner(str(runner_id), queue=cleaned)
+    return cleaned
+
+
+def runner_enabled_filenames(runner_id: str | None = None) -> list[str]:
+    return [
+        row["filename"]
+        for row in runner_queue_rows(runner_id)
+        if row.get("enabled")
+    ]
+
+
+def runner_config_snapshot(runner_id: str | None = None) -> dict[str, str]:
+    """Effective overridable settings for seeding a new runner config."""
+    source = raw_settings(runner_id)
+    return {key: str(source.get(key, "")) for key in sorted(RUNNER_OVERRIDE_KEYS)}
+
+
+def queue_payload(runner_id: str | None = None) -> list[dict]:
+    settings = raw_settings()
+    directory = resolve_dir(settings["handoff_dir"])
+    rows = runner_queue_rows(runner_id)
     latest = deps.store.latest_item_by_filename()
     entries: list[dict] = []
     for row in rows:
@@ -148,9 +283,11 @@ def queue_payload() -> list[dict]:
     return entries
 
 
-def run_options() -> dict[str, Any]:
-    settings = public_settings()
-    raw = raw_settings()
+def run_options(runner_id: str | None = None) -> dict[str, Any]:
+    rid = str(runner_id or "default")
+    runner = get_runner(rid)
+    settings = public_settings(rid)
+    raw = raw_settings(rid)
     models_dir = str(raw.get("models_dir") or "").strip()
     models_path = Path(models_dir).expanduser() if models_dir else config.MODELS_DIR
     if models_dir and not models_path.is_absolute():
@@ -230,14 +367,37 @@ def run_options() -> dict[str, Any]:
             descriptor["id"]: deps.registry.is_enabled(descriptor["id"], raw)
             for descriptor in deps.registry.descriptors
         },
+        "runner_id": rid,
+        "runner_name": str((runner or {}).get("name") or "Default"),
+        "queue_entries": {
+            row["filename"]: row for row in runner_queue_rows(rid)
+        },
     }
 
 
-def state_payload() -> dict[str, Any]:
-    settings = public_settings()
+def runner_payload(runner: dict[str, Any]) -> dict[str, Any]:
+    rows = queue_payload(runner["id"])
+    return {
+        "id": runner["id"],
+        "name": runner["name"],
+        "position": runner.get("position", 0),
+        "is_default": runner["id"] == "default",
+        "queue_count": len(rows),
+        "enabled_count": sum(1 for row in rows if row.get("enabled")),
+        "has_settings": bool(runner.get("settings")),
+        "created_at": runner.get("created_at"),
+        "updated_at": runner.get("updated_at"),
+    }
+
+
+def state_payload(runner_id: str | None = None) -> dict[str, Any]:
+    settings = public_settings(runner_id)
     return {
         "version": config.VERSION,
-        "files": queue_payload(),
+        "files": queue_payload(runner_id),
+        "runners": [
+            runner_payload(runner) for runner in deps.store.list_runners()
+        ],
         "runner": deps.manager.snapshot(),
         "settings": settings,
         "detected": config.detect_clis(),

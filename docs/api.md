@@ -134,6 +134,11 @@ Returns the complete initial screen state.
 file has never run. `changed_since_run` compares the file's mtime with the
 latest item's `finished_at`; it is `null` when not computable.
 
+The payload also includes `runners`, a list of saved runner summaries. Pass
+`?runner_id=<id>` to get `files` and `settings` for a saved runner instead of
+the default runner. `runner_id` falls back to `default` and unknown ids return
+`404`.
+
 `mode` is `single` or `steps`. In steps mode, `steps_importer` and `steps_mode`
 select the parser, and `model` / `step_models` hold optional model overrides
 (possibly empty). Only parent run items count for `last_run`, so a child step
@@ -226,6 +231,45 @@ Downloads the stored samples, run summaries, and model aggregates as JSON
 ### `POST /api/performance/reset`
 
 Deletes every sample, timing, and run summary. Returns `{ "ok": true, "summary": … }`.
+
+## Diagnostics
+
+Local, opt-in diagnostics are disabled by default (`diagnostics_enabled=0`).
+No `data/diagnostics.db` is created until the operator enables them in
+Settings → Diagnostics. Events are stored only on this machine and contain
+allow-listed metadata only: no prompts, handoff/file contents, request bodies,
+query strings, cookies, or model data. Turning diagnostics off stops collection
+and hides the summary.
+
+### `GET /api/diagnostics/summary`
+
+When disabled:
+
+```json
+{ "enabled": false, "privacy": "Stored only on this machine in data/diagnostics.db..." }
+```
+
+When enabled, returns aggregates for JS errors/unhandled rejections, API error
+counts by status (including 401/404/409/500), tab/session usage, action
+success/failure counts, client/API/page-load timing summaries, and a compact
+performance sampler summary when `perf_enabled` is also on.
+
+### `POST /api/diagnostics/events`
+
+Accepts `{ "events": [...] }` (up to 100 events per batch). Accepted kinds:
+`js_error`, `unhandled_rejection`, `api_request`, `tab_view`, `tab_time`,
+`session`, `action`, and `page_load`. Unknown kinds and malformed events are
+ignored. Returns `{ "enabled": true, "accepted": 3 }`, or
+`{ "enabled": false, "accepted": 0 }` when diagnostics are off.
+
+### `POST /api/diagnostics/reset`
+
+Delete all locally stored diagnostic events. Returns the refreshed summary.
+
+### `GET /api/diagnostics/export`
+
+Return stored events as JSON with the privacy note. Returns `409` while local
+diagnostics are disabled.
 
 ## Backups
 
@@ -554,7 +598,67 @@ Deletes the markdown file from disk. History is retained.
 { "files": [] }
 ```
 
+## Runners
+
+Saved runners are named execution configurations, each with its own settings
+overrides and ordered queue. Only one run executes at a time; the built-in
+`default` runner maps to the global settings and queue tables.
+
+### `GET /api/runners`
+
+Returns saved runners in display order:
+
+```json
+{
+  "runners": [
+    {
+      "id": "default",
+      "name": "Default",
+      "position": 0,
+      "is_default": true,
+      "queue_count": 2,
+      "enabled_count": 2,
+      "has_settings": false
+    }
+  ]
+}
+```
+
+### `POST /api/runners`
+
+Create a saved runner by copying settings and queue from `copy_from` (defaults
+to `default`):
+
+```json
+{ "name": "Fast local", "copy_from": "default" }
+```
+
+Returns `201` with `{ "runner": ..., "runners": [...] }`. Names are required,
+unique, and limited to 64 characters.
+
+### `PATCH /api/runners/<id>`
+
+Rename a saved runner. `{"name": "New name"}`. The default runner cannot be
+renamed.
+
+### `DELETE /api/runners/<id>`
+
+Remove a saved runner. The default runner cannot be removed, and a runner with
+the active run returns `409`.
+
 ## Queue
+
+Every queue endpoint accepts `runner_id` in the JSON body (or query string on
+GET). Omitting it targets the default runner. Runner-scoped queues reconcile
+new files from the handoff folder and drop deleted files automatically.
+
+### `GET /api/queue?runner_id=<id>`
+
+Return one runner's queue and summary:
+
+```json
+{ "files": [], "runner": { "id": "default", "name": "Default", "is_default": true } }
+```
 
 ### `POST /api/queue/rescan`
 
@@ -654,11 +758,14 @@ Start the enabled queue:
 {}
 ```
 
-Start specific files:
+Start specific files, optionally for a saved runner:
 
 ```json
-{ "filenames": ["01.md", "03.md"] }
+{ "filenames": ["01.md", "03.md"], "runner_id": "fast-local" }
 ```
+
+`runner_id` selects the runner's settings overrides and queue; omitted, it uses
+the default runner. Runs record `runner_id` and `runner_name` in history.
 
 Response is a runner snapshot (HTTP 202):
 
@@ -835,6 +942,11 @@ Clear all history. Returns 409 while any run is active.
 
 ## Settings
 
+Runner-scoped settings use `?runner_id=<id>` on `GET`, `POST /api/settings`,
+and `GET /api/settings/schema`. A runner save only updates execution settings;
+workspace import, backups, plugins, MCPs, performance, and system paths stay
+global.
+
 ### `GET /api/settings`
 
 ```json
@@ -963,6 +1075,24 @@ The model loads in a background thread; poll status or use SSE.
 ### `POST /api/llama/stop`
 
 Stop the managed server.
+
+### `POST /api/llama/preview`
+
+Build the `llama-server` command line from the current Local llama.cpp form
+fields without launching anything.
+
+```json
+{
+  "command": "llama-server -m /path/model.gguf --host 127.0.0.1 --port 8090 --alias handoff-local --no-webui",
+  "args": ["llama-server", "-m", "/path/model.gguf", "..."],
+  "skipped": [],
+  "missing": { "binary": false, "model": false }
+}
+```
+
+Missing binary/model values are shown as placeholders (`llama-server`,
+`model.gguf`) and flagged in `missing`. Invalid or blocked extra arguments
+return a 400 error.
 
 ### `GET /api/models`
 

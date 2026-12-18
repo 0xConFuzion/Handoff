@@ -1,7 +1,7 @@
 """Global state, system information, and request-size errors."""
 from __future__ import annotations
 
-from flask import Blueprint, jsonify
+from flask import Blueprint, jsonify, request
 
 from handoff_runner import backup, config, sandbox
 from handoff_runner.integrations import llama_installer
@@ -13,7 +13,11 @@ bp = Blueprint("system", __name__)
 
 @bp.get("/api/state")
 def api_state():
-    return jsonify(helpers.state_payload())
+    runner_id = str(request.args.get("runner_id") or "default").strip() or "default"
+    runner, problem = helpers.require_runner(runner_id)
+    if problem is not None:
+        return problem
+    return jsonify(helpers.state_payload(runner_id))
 
 
 @bp.get("/api/system")

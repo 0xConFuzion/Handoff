@@ -32,3 +32,13 @@ data/model-profiles.json
 
 # Local browser automation artifacts
 .playwright-mcp/
+
+# Local tooling / caches
+.npm/
+.cache/
+.config/
+.local/
+Downloads/
+frontend/node_modules/
+frontend/.vite/
+frontend/vite.log

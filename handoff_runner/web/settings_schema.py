@@ -1173,6 +1173,21 @@ SETTINGS_SCHEMA = [
         "placeholder": "30"
     },
     {
+        "key": "diagnostics_enabled",
+        "type": "boolean",
+        "section": "performance",
+        "label": "Local Diagnostics",
+        "hint": "Store local-only opt-in diagnostics for JS errors, API error counts, tab/session usage, and action failures",
+        "advanced": True,
+        "show_if": None,
+        "options": None,
+        "min": None,
+        "max": None,
+        "step": None,
+        "unit": None,
+        "placeholder": None
+    },
+    {
         "key": "perf_enabled",
         "type": "boolean",
         "section": "performance",
@@ -1326,3 +1341,34 @@ BOOLEAN_SETTINGS = {
     setting["key"] for setting in SETTINGS_SCHEMA 
     if setting["type"] == "boolean"
 }
+
+# Settings that stay global when editing a saved runner's configuration.
+# Everything else in ALLOWED_SETTINGS is an execution setting that a runner
+# may override (engine, model paths, timeouts, safety switches, workdir).
+RUNNER_GLOBAL_ONLY_KEYS = frozenset(
+    {
+        "handoff_dir",
+        "workspace_root",
+        "history_retention_runs",
+        "llama_log_history",
+        "llama_log_max_lines",
+        "backup_before_run",
+        "backup_per_substep",
+        "backup_retention_mode",
+        "max_backups",
+        "backup_retention_days",
+        "diagnostics_enabled",
+        "perf_enabled",
+        "perf_sample_seconds",
+        "perf_history_days",
+        "perf_max_mb",
+        "perf_track_ai",
+        "perf_track_gpu",
+        "perf_track_power",
+        "perf_track_temps",
+        "perf_track_disk_io",
+        "llama_variant",
+        "llama_tag",
+    }
+)
+RUNNER_OVERRIDE_KEYS = frozenset(ALLOWED_SETTINGS - RUNNER_GLOBAL_ONLY_KEYS)

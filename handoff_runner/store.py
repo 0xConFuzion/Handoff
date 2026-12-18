@@ -141,6 +141,22 @@ CREATE INDEX IF NOT EXISTS idx_run_logs_run ON run_logs(run_id, id);
 CREATE INDEX IF NOT EXISTS idx_run_tasks_run_status
     ON run_tasks(run_id, status, created_at);
 CREATE INDEX IF NOT EXISTS idx_run_tasks_item ON run_tasks(item_id);
+
+CREATE TABLE IF NOT EXISTS runners (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    position   INTEGER NOT NULL DEFAULT 0,
+    settings   TEXT NOT NULL DEFAULT '{}',
+    queue      TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS run_runners (
+    run_id      INTEGER PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+    runner_id   TEXT NOT NULL DEFAULT 'default',
+    runner_name TEXT NOT NULL DEFAULT 'Default'
+);
 """
 
 # Indexes that depend on the sub-step columns. They are created after the
@@ -276,6 +292,7 @@ class Store:
                 "UPDATE runs SET completed_steps = completed_items "
                 "WHERE completed_steps = 0 AND completed_items > 0"
             )
+            self._ensure_default_runner(conn)
             conn.commit()
         finally:
             conn.close()
@@ -698,6 +715,163 @@ class Store:
             for row in rows
         }
 
+    # -- runners ----------------------------------------------------------
+    @staticmethod
+    def _ensure_default_runner(conn: sqlite3.Connection) -> None:
+        row = conn.execute("SELECT id FROM runners WHERE id = 'default'").fetchone()
+        if row is None:
+            now = now_iso()
+            conn.execute(
+                "INSERT INTO runners(id, name, position, settings, queue, created_at, updated_at) "
+                "VALUES ('default', 'Default', 0, '{}', '[]', ?, ?)",
+                (now, now),
+            )
+
+    @staticmethod
+    def _decode_runner_row(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+        data = dict(row)
+        try:
+            settings = json.loads(data.get("settings") or "{}")
+            if not isinstance(settings, dict):
+                settings = {}
+        except (TypeError, ValueError):
+            settings = {}
+        try:
+            queue = json.loads(data.get("queue") or "[]")
+            if not isinstance(queue, list):
+                queue = []
+        except (TypeError, ValueError):
+            queue = []
+        data["settings"] = {str(k): str(v) for k, v in settings.items() if v is not None}
+        data["queue"] = [entry for entry in queue if isinstance(entry, dict)]
+        return data
+
+    def list_runners(self) -> list[dict[str, Any]]:
+        conn = self.connect()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM runners ORDER BY position, id"
+            ).fetchall()
+        finally:
+            conn.close()
+        return [self._decode_runner_row(row) for row in rows]
+
+    def get_runner(self, runner_id: str) -> dict[str, Any] | None:
+        if not runner_id:
+            return None
+        conn = self.connect()
+        try:
+            row = conn.execute(
+                "SELECT * FROM runners WHERE id = ?", (str(runner_id),)
+            ).fetchone()
+        finally:
+            conn.close()
+        return self._decode_runner_row(row) if row is not None else None
+
+    def _next_runner_id(self, conn: sqlite3.Connection, name: str) -> str:
+        slug = re.sub(r"[^a-z0-9]+", "-", str(name or "").lower()).strip("-") or "runner"
+        slug = slug[:32].strip("-") or "runner"
+        existing = {
+            row["id"] for row in conn.execute("SELECT id FROM runners").fetchall()
+        }
+        candidate = slug
+        if candidate == "default" or candidate in existing:
+            base = slug or "runner"
+            suffix = 2
+            while True:
+                candidate = f"{base}-{suffix}"[:64]
+                if candidate != "default" and candidate not in existing:
+                    break
+                suffix += 1
+        return candidate
+
+    def create_runner(
+        self,
+        name: str,
+        *,
+        settings: dict[str, Any] | None = None,
+        queue: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        clean_name = str(name or "").strip()
+        if not clean_name:
+            raise ValueError("Runner name is required.")
+        if len(clean_name) > 64:
+            raise ValueError("Runner names are limited to 64 characters.")
+        now = now_iso()
+        conn = self.connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            runner_id = self._next_runner_id(conn, clean_name)
+            position = conn.execute(
+                "SELECT COALESCE(MAX(position), -1) + 1 FROM runners"
+            ).fetchone()[0]
+            conn.execute(
+                "INSERT INTO runners(id, name, position, settings, queue, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    runner_id,
+                    clean_name,
+                    int(position),
+                    json.dumps(settings or {}, sort_keys=True),
+                    json.dumps(queue or []),
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        runner = self.get_runner(runner_id)
+        assert runner is not None
+        return runner
+
+    def update_runner(
+        self,
+        runner_id: str,
+        *,
+        name: str | None = None,
+        settings: dict[str, Any] | None = None,
+        queue: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any] | None:
+        runner = self.get_runner(runner_id)
+        if runner is None:
+            return None
+        clean_name = runner["name"] if name is None else str(name or "").strip()
+        if not clean_name:
+            raise ValueError("Runner name is required.")
+        if len(clean_name) > 64:
+            raise ValueError("Runner names are limited to 64 characters.")
+        next_settings = runner["settings"] if settings is None else settings
+        next_queue = runner["queue"] if queue is None else queue
+        conn = self.connect()
+        try:
+            conn.execute(
+                "UPDATE runners SET name = ?, settings = ?, queue = ?, updated_at = ? "
+                "WHERE id = ?",
+                (
+                    clean_name,
+                    json.dumps(next_settings or {}, sort_keys=True),
+                    json.dumps(next_queue or []),
+                    now_iso(),
+                    runner_id,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        return self.get_runner(runner_id)
+
+    def delete_runner(self, runner_id: str) -> bool:
+        if not runner_id or runner_id == "default":
+            return False
+        conn = self.connect()
+        try:
+            cursor = conn.execute("DELETE FROM runners WHERE id = ?", (runner_id,))
+            conn.commit()
+            return cursor.rowcount > 0
+        finally:
+            conn.close()
+
     # -- runs -------------------------------------------------------------
     def create_run(
         self,
@@ -707,6 +881,8 @@ class Store:
         started_at: str | None = None,
         engine: str = "",
         models: dict[str, str] | None = None,
+        runner_id: str = "default",
+        runner_name: str = "Default",
     ) -> tuple[int, list[dict]]:
         """Create a run with one parent item per filename.
 
@@ -725,6 +901,11 @@ class Store:
                 (started_at, len(filenames), len(filenames), template, workdir, engine),
             )
             run_id = int(cursor.lastrowid)
+            conn.execute(
+                "INSERT OR REPLACE INTO run_runners(run_id, runner_id, runner_name) "
+                "VALUES (?, ?, ?)",
+                (run_id, str(runner_id or "default"), str(runner_name or "Default")),
+            )
             items = []
             for position, filename in enumerate(filenames):
                 model = (models or {}).get(filename, "")
@@ -928,8 +1109,20 @@ class Store:
             run_ids = [row["id"] for row in rows]
             counts: dict[int, sqlite3.Row] = {}
             items: dict[int, list[dict]] = {}
+            runner_meta: dict[int, dict[str, str]] = {}
             if run_ids:
                 placeholders = ",".join("?" for _ in run_ids)
+                runner_meta = {
+                    int(meta["run_id"]): {
+                        "runner_id": str(meta["runner_id"] or "default"),
+                        "runner_name": str(meta["runner_name"] or "Default"),
+                    }
+                    for meta in conn.execute(
+                        f"SELECT run_id, runner_id, runner_name FROM run_runners "
+                        f"WHERE run_id IN ({placeholders})",
+                        run_ids,
+                    ).fetchall()
+                }
                 counts = {
                     row["run_id"]: row
                     for row in conn.execute(
@@ -972,6 +1165,8 @@ class Store:
                     "skipped_count": int(stats["skipped"] or 0) if stats else 0,
                     "item_count": len(items.get(row["id"], [])),
                     "items": items.get(row["id"], []),
+                    "runner_id": runner_meta.get(row["id"], {}).get("runner_id", "default"),
+                    "runner_name": runner_meta.get(row["id"], {}).get("runner_name", "Default"),
                 }
             )
         return runs
@@ -998,6 +1193,10 @@ class Store:
                     "WHERE run_id = ? ORDER BY id",
                     (run_id,),
                 ).fetchall()
+            runner_row = conn.execute(
+                "SELECT runner_id, runner_name FROM run_runners WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
         finally:
             conn.close()
         return {
@@ -1005,6 +1204,8 @@ class Store:
             "items": [dict(item) for item in items],
             "tasks": [public_task(dict(task)) for task in tasks],
             "logs": [dict(log) for log in logs],
+            "runner_id": str(runner_row["runner_id"]) if runner_row else "default",
+            "runner_name": str(runner_row["runner_name"]) if runner_row else "Default",
         }
 
     def get_item_logs(self, run_id: int, item_id: int) -> list[dict]:

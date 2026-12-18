@@ -408,6 +408,23 @@ snapshots, webhook pushes, and thermal/memory alerts, enable the bundled
 [Performance tracking](performance.md) for the metrics, Docker mounts for
 sensors, and `/healthz`.
 
+## Diagnostics
+
+The **Diagnostics** card is an explicit, local-only, opt-in diagnostics view.
+
+- **Save local diagnostics** (`diagnostics_enabled`) is off by default. No
+  database is created until enabled.
+- When enabled, the app records JavaScript errors and unhandled rejections,
+  API response/error counts (including 401/404/409/500), tab views and session
+  duration, action success/failure counts with timings, page-load/API timing
+  summaries, and a compact performance sampler summary when performance
+  tracking is also enabled.
+- Data lives only in `data/diagnostics.db` on this machine. It never includes
+  prompts, handoff or file contents, request bodies, query strings, cookies, or
+  model payloads.
+- The card provides **Refresh**, **Export JSON**, and **Reset**. Turning the
+  switch off stops collection and discards unsent client diagnostics.
+
 ## Plugins
 
 The **Plugins** view lists providers, workflows, model sources, services, and

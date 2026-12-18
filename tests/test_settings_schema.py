@@ -106,6 +106,7 @@ LEGACY_BOOLEAN = {
     "llama_log_history",
     "llama_mmap",
     "llama_mlock",
+    "diagnostics_enabled",
     "perf_enabled",
     "perf_track_ai",
     "perf_track_gpu",
