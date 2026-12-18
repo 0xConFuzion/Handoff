@@ -16,7 +16,7 @@ Handoff Runner: a local Flask + SQLite app that runs ordered markdown handoffs t
 
 - The Lit app in `frontend/src/` is the only UI. Flask serves `frontend/dist/` via `handoff_runner/web/routes/pages.py`; there is no legacy `templates/index.html` or `static/js/app.js` UI anymore.
 - `frontend/dist/` is committed build output. After changing the Lit frontend, run `npm run typecheck && npm run build` and commit `dist/`.
-- `tests/test_e2e_lit_smoke.py` is the Playwright smoke test for the Lit shell; it uses the shared fixtures in `tests/conftest.py`.
+- Lit Playwright tests: `tests/test_e2e_lit_smoke.py` is the CI smoke suite; focused specs cover workspace import/restore, runner/history/approval, models/layout/theme, and settings panels. All use the shared fixtures in `tests/conftest.py` and the legacy `tests/test_e2e_workspace.py`/`tests/test_e2e_settings_schema.py` files are gone.
 
 ## Tests
 

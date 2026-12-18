@@ -70,9 +70,20 @@ partial path. Planned follow-ups:
      retires the old duplicate confinement control from Workspace.
    - Settings panel deep-link section changes now stay in sync when the
      route hash changes while the panel is mounted.
-7. **Browser E2E coverage port**
-   - Legacy `tests/test_e2e_*.py` tests were removed with the legacy UI. Port
-     the useful workflows to Lit selectors in focused Playwright specs
-     (queue, runner/approval, history, models/downloads, settings/plugins,
-     backups/workspace, sandbox limits, mobile/theme) and expand
-     `tests/test_e2e_lit_smoke.py` into the CI smoke set.
+7. **Browser E2E coverage port — implemented**
+   - Deleted the remaining legacy `tests/test_e2e_workspace.py` and the
+     redundant `tests/test_e2e_settings_schema.py` duplicate (the schema is
+     covered by `tests/test_settings_schema.py`).
+   - Lit Playwright coverage now spans focused specs:
+     - `tests/test_e2e_lit_smoke.py` — shell/navigation, deep links, queue
+       step editing and model overrides, executable actions, models download
+       polling fallback, runner task fallback, ranged performance endpoints,
+       logout, and Sandbox & limits settings (CI PR smoke set).
+     - `tests/test_e2e_lit_workspace.py` — repository import/restore round trip
+       through Lit Settings and confirmation dialog.
+     - `tests/test_e2e_lit_runner_history.py` — real CLI streaming/cancel,
+       tool approval allow flow, and History detail lazy logs.
+     - `tests/test_e2e_lit_models_layout.py` — local model selection, mocked
+       source browse/detail, narrow viewport rendering, and theme persistence.
+     - `tests/test_e2e_lit_settings_panels.py` — backups browser selection and
+       deletion, and plugin workflow toggle persistence.
