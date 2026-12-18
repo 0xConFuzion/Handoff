@@ -60,14 +60,16 @@ partial path. Planned follow-ups:
      server session, disconnects SSE, clears the client queue/runner/history/
      models/runners/settings stores (and the saved active-runner key), then
      navigates to the first-run check-in page.
-6. **Sandbox & limits settings parity**
-   - Upstream `main` added sandbox limit settings fields in the schema/config,
-     but the Lit Settings panel does not yet render a **Sandbox & limits**
-     category. Add that Settings sub-page for:
-     `sandbox_runs`, `sandbox_unshare_net`, `sandbox_unshare_pid`,
+6. **Sandbox & limits settings parity — implemented**
+   - Added the **Sandbox & limits** Settings category (`#settings/sandbox`)
+     covering `sandbox_runs`, `sandbox_unshare_net`, `sandbox_unshare_pid`,
      `sandbox_memory_limit_mb`, `sandbox_max_file_size_mb`,
      `sandbox_cpu_seconds`, `sandbox_max_procs`, `sandbox_max_open_files`,
-     `sandbox_tmpfs_size_mb`.
+     and `sandbox_tmpfs_size_mb` (plus `per_file_timeout`, moved from
+     Workspace). The panel shows bubblewrap/prlimit availability notes and
+     retires the old duplicate confinement control from Workspace.
+   - Settings panel deep-link section changes now stay in sync when the
+     route hash changes while the panel is mounted.
 7. **Browser E2E coverage port**
    - Legacy `tests/test_e2e_*.py` tests were removed with the legacy UI. Port
      the useful workflows to Lit selectors in focused Playwright specs

@@ -1106,7 +1106,7 @@ export class SettingsPanel extends LitElement {
   @state() savedValues: Record<string, string> = {};
   @state() detected: any[] = [];
   @state() llama: any = {};
-  @state() sandbox: { available?: boolean; container?: boolean } | null = null;
+  @state() sandbox: { available?: boolean; prlimit?: boolean; container?: boolean } | null = null;
   @state() gpu: any = null;
   @state() pluginList: PluginDescriptor[] = [];
   @state() pluginErrors: any[] = [];
@@ -1174,6 +1174,17 @@ export class SettingsPanel extends LitElement {
       const resolve = this.dirtyLeaveResolver;
       this.dirtyLeaveResolver = undefined;
       resolve(false);
+    }
+  }
+
+  protected updated(changed: Map<string, unknown>) {
+    if (
+      changed.has('initialSection') &&
+      this.initialSection &&
+      this.activeSection !== this.initialSection
+    ) {
+      this.activeSection = this.initialSection;
+      if (this.activeSection === 'settings-diagnostics') void this._loadDiagnostics();
     }
   }
 
@@ -3713,14 +3724,6 @@ export class SettingsPanel extends LitElement {
         ' days.';
     }
     const showProgress = active && state.percent != null;
-    const available = this.sandbox ? this.sandbox.available !== false : true;
-    const sandboxOn = this._checked('sandbox_runs');
-    const sandboxClass = 'safety-note ' + (available ? 'is-ok' : 'is-warning');
-    const sandboxText = available
-      ? sandboxOn
-        ? 'bubblewrap detected. Commands are confined to the working directory.'
-        : 'bubblewrap detected. Turn this on to confine agents.'
-      : 'bubblewrap was not found. Runs continue without confinement, even when this is on.';
     return html`
       <section class="card settings-card" id="settings-workspace">
         <div class="card-head">
@@ -3824,21 +3827,12 @@ export class SettingsPanel extends LitElement {
           </div>
         </div>
 
-        <div class="field-grid two">
-          ${this._renderField('per_file_timeout', 'Per-file timeout', {
-            optional: 'seconds',
-            type: 'number',
-            min: 0,
-            step: 30,
-            fieldHint: '0 = no timeout',
-          })}
-          ${this._renderSwitch(
-            'stop_on_failure',
-            'Stop on failure',
-            "Don't continue the queue after a failed handoff.",
-            { compact: true }
-          )}
-        </div>
+        ${this._renderSwitch(
+          'stop_on_failure',
+          'Stop on failure',
+          "Don't continue the queue after a failed handoff.",
+          { compact: true }
+        )}
 
         ${this._renderSwitch(
           'plan_then_code',
@@ -3894,14 +3888,137 @@ export class SettingsPanel extends LitElement {
           ${icon('alert')}<span>Tool approval is off. The local model can write files and run commands without asking.</span>
         </div>
 
-        <div id="sandboxRow">
-          ${this._renderSwitch(
-            'sandbox_runs',
-            'Confine agents to the working directory',
-            'Uses bubblewrap when installed so commands can only write inside the working directory (and their own config folders).'
-          )}
+        <div class="note">Confinement and resource limits live in <strong>Sandbox &amp; limits</strong>.</div>
+      </section>
+    `;
+  }
+
+  private _renderSandboxSection() {
+    const available = this.sandbox ? this.sandbox.available !== false : true;
+    const prlimit = this.sandbox ? this.sandbox.prlimit !== false : true;
+    const sandboxOn = this._checked('sandbox_runs');
+    const noteClass = 'safety-note ' + (available ? 'is-ok' : 'is-warning');
+    const noteText = available
+      ? sandboxOn
+        ? 'bubblewrap detected. Agent commands and custom actions are confined to the working directory.'
+        : 'bubblewrap detected. Turn this on to confine agent commands and custom actions.'
+      : 'bubblewrap was not found. Runs continue without confinement, even when this is on.';
+    const limitKeys = [
+      'sandbox_memory_limit_mb',
+      'sandbox_max_file_size_mb',
+      'sandbox_cpu_seconds',
+      'sandbox_max_procs',
+      'sandbox_max_open_files',
+      'sandbox_tmpfs_size_mb',
+    ];
+    const limitsConfigured = limitKeys.some((key) => Number(this._val(key) || 0) > 0);
+    return html`
+      <section class="card settings-card" id="settings-sandbox">
+        <div class="card-head">
+          <div>
+            <h2>Sandbox &amp; limits</h2>
+            <p class="muted">Confinement and resource limits for agent commands and custom actions.</p>
+          </div>
         </div>
-        <div class=${sandboxClass} id="sandboxNote">${sandboxText}</div>
+
+        ${this._renderSwitch(
+          'sandbox_runs',
+          'Confine agents to the working directory',
+          'Uses bubblewrap when installed so commands can only write inside the working directory (and their own config folders).'
+        )}
+        <div class=${noteClass} id="sandboxNote">${noteText}</div>
+
+        <h3 class="settings-subhead">Network, processes &amp; timeouts</h3>
+        <div class="field-grid two">
+          ${this._renderSelect(
+            'sandbox_unshare_net',
+            'Network isolation',
+            [
+              { value: 'off', label: 'Off — network allowed' },
+              { value: 'plan_only', label: 'Read-only planning passes only' },
+              { value: 'all_runs', label: 'Every run — no network' },
+            ],
+            {
+              fieldHint:
+                'Give the sandbox its own network namespace so it cannot reach the network.',
+            }
+          )}
+          ${this._renderField('per_file_timeout', 'Per-file timeout', {
+            optional: 'seconds',
+            type: 'number',
+            min: 0,
+            step: 30,
+            fieldHint: 'Wall-clock seconds one handoff or custom action may run. 0 = no timeout.',
+          })}
+        </div>
+        ${this._renderSwitch(
+          'sandbox_unshare_pid',
+          'Isolate process IDs',
+          'Give the sandbox its own PID namespace so agent processes only see themselves. Needs bubblewrap and may confuse tools that inspect host processes.'
+        )}
+
+        <h3 class="settings-subhead">Resource limits <em>0 = off</em></h3>
+        <div class="field-grid two">
+          ${this._renderField('sandbox_memory_limit_mb', 'Memory limit', {
+            optional: 'MB',
+            type: 'number',
+            min: 0,
+            max: 524288,
+            step: 64,
+            placeholder: '0',
+            fieldHint: 'Address space per process in MB (RLIMIT_AS). Too low a value can break memory-mapped tools.',
+          })}
+          ${this._renderField('sandbox_max_file_size_mb', 'Max file size', {
+            optional: 'MB',
+            type: 'number',
+            min: 0,
+            max: 102400,
+            step: 16,
+            placeholder: '0',
+            fieldHint: 'Largest single file an agent may write (RLIMIT_FSIZE).',
+          })}
+          ${this._renderField('sandbox_cpu_seconds', 'CPU time limit', {
+            optional: 'seconds',
+            type: 'number',
+            min: 0,
+            max: 86400,
+            step: 30,
+            placeholder: '0',
+            fieldHint: 'CPU-seconds one process may consume (RLIMIT_CPU), not wall-clock time.',
+          })}
+          ${this._renderField('sandbox_max_procs', 'Max processes', {
+            optional: 'processes',
+            type: 'number',
+            min: 0,
+            max: 16384,
+            step: 1,
+            placeholder: '0',
+            fieldHint: 'Processes/threads one agent may create (RLIMIT_NPROC); stops fork bombs.',
+          })}
+          ${this._renderField('sandbox_max_open_files', 'Max open files', {
+            optional: 'files',
+            type: 'number',
+            min: 0,
+            max: 1048576,
+            step: 64,
+            placeholder: '0',
+            fieldHint: 'Open file descriptors one agent may hold (RLIMIT_NOFILE); 0 keeps the server default.',
+          })}
+          ${this._renderField('sandbox_tmpfs_size_mb', 'Scratch space size', {
+            optional: 'MB',
+            type: 'number',
+            min: 0,
+            max: 32768,
+            step: 64,
+            placeholder: '0',
+            fieldHint: 'Private /tmp inside the sandbox; 0 uses the system default. Thrown away when the command ends.',
+          })}
+        </div>
+        ${!prlimit && limitsConfigured
+          ? html`<div class="safety-note is-warning" id="sandboxLimitsNote">
+              ${icon('alert')}<span>Resource limits are configured but prlimit is missing; runs will be refused until it is installed.</span>
+            </div>`
+          : nothing}
       </section>
     `;
   }
@@ -5124,6 +5241,7 @@ export class SettingsPanel extends LitElement {
     const navItems = [
       { id: 'settings-engine', label: 'Engine' },
       { id: 'settings-workspace', label: 'Workspace' },
+      { id: 'settings-sandbox', label: 'Sandbox & limits' },
       { id: 'settings-data', label: 'Data & backups' },
       { id: 'settings-performance', label: 'Performance' },
       { id: 'settings-diagnostics', label: 'Diagnostics' },
@@ -5201,6 +5319,7 @@ export class SettingsPanel extends LitElement {
                 ? this._renderEngineSection(engines, resolved)
                 : nothing}
               ${this.activeSection === 'settings-workspace' ? this._renderWorkspaceSection() : nothing}
+              ${this.activeSection === 'settings-sandbox' ? this._renderSandboxSection() : nothing}
               ${this.activeSection === 'settings-data' ? this._renderDataSection() : nothing}
               ${this.activeSection === 'settings-performance'
                 ? this._renderPerformanceSection()

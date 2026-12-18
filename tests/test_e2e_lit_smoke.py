@@ -652,3 +652,48 @@ def test_lit_session_menu_logout_clears_session_and_shows_checkin(e2e_page):
     assert "operator check-in" in page.locator("#main").inner_text()
     assert page.evaluate("localStorage.getItem('hr-active-runner')") is None
     assert page.evaluate("fetch('/api/state').then((r) => r.status)") == 401
+
+
+def test_lit_settings_sandbox_limits_category_renders_and_saves(e2e_page):
+    page, app = e2e_page.page, e2e_page.app
+    page.goto(e2e_page.base + "/#settings/sandbox")
+    page.wait_for_selector("settings-panel")
+    page.wait_for_selector('[name="sandbox_memory_limit_mb"]')
+    active = page.locator("settings-panel .settings-nav button.is-active").inner_text()
+    assert "Sandbox & limits" in active
+
+    for field in (
+        "sandbox_runs",
+        "sandbox_unshare_net",
+        "sandbox_unshare_pid",
+        "sandbox_memory_limit_mb",
+        "sandbox_max_file_size_mb",
+        "sandbox_cpu_seconds",
+        "sandbox_max_procs",
+        "sandbox_max_open_files",
+        "sandbox_tmpfs_size_mb",
+    ):
+        assert page.locator(f'[name="{field}"]').count() == 1, field
+    # The old Workspace section no longer duplicates confinement controls.
+    page.goto(e2e_page.base + "/#settings/workspace")
+    page.wait_for_selector("settings-panel")
+    page.wait_for_timeout(200)
+    assert page.locator('[name="sandbox_runs"]').count() == 0
+    page.goto(e2e_page.base + "/#settings/sandbox")
+    page.wait_for_selector('[name="sandbox_memory_limit_mb"]')
+
+    page.fill('[name="sandbox_memory_limit_mb"]', "512")
+    page.select_option('[name="sandbox_unshare_net"]', "all_runs")
+    page.check('[name="sandbox_unshare_pid"]')
+    page.click("#saveBtn")
+    for _ in range(60):
+        values = page.evaluate("fetch('/api/settings').then((r) => r.json()).then((d) => d.settings)")
+        if (
+            values.get("sandbox_memory_limit_mb") == 512
+            and values.get("sandbox_unshare_net") == "all_runs"
+            and values.get("sandbox_unshare_pid") is True
+        ):
+            break
+        page.wait_for_timeout(100)
+    else:
+        raise AssertionError(f"sandbox limits were not saved: {values}")

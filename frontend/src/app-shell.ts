@@ -13,6 +13,7 @@ const TABS: Tab[] = ['queue', 'runner', 'history', 'models', 'performance', 'set
 const SETTINGS_SECTIONS: Record<string, string> = {
   engine: 'settings-engine',
   workspace: 'settings-workspace',
+  sandbox: 'settings-sandbox',
   data: 'settings-data',
   performance: 'settings-performance',
   plugins: 'settings-plugins',
