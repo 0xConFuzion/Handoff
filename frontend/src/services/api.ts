@@ -1,4 +1,4 @@
-import type { QueueItem, QueueFile, RunnerRun, RunnerSummary, HistoryEntry, ModelInfo, SettingsSchema, Step } from '../types/api';
+import type { QueueItem, QueueFile, RunTask, RunnerRun, RunnerSummary, HistoryEntry, ModelInfo, SettingsSchema, Step } from '../types/api';
 import { notifySessionExpired, SessionExpiredError } from './session';
 import { trackApiRequest } from './diagnostics';
 
@@ -177,6 +177,9 @@ export const api = {
       method: 'POST',
       body: { id, decision },
     });
+  },
+  async getRunTasks(runId: number): Promise<{ run_id: number; tasks: RunTask[] }> {
+    return requestJson(`/api/runs/${runId}/tasks`);
   },
   async getTaskOutput(runId: number, taskId: string, offset = 0, limit = 200 * 1024) {
     const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });

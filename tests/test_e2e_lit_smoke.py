@@ -530,3 +530,65 @@ def test_lit_models_download_status_polls_after_visibility_return(e2e_page):
         assert any(url.split("?")[0].endswith("/api/model-sources/huggingface/download/status") for url in status_requests)
     finally:
         app.model_downloads.status = original_status
+
+
+def test_lit_runner_tab_recovers_tasks_from_run_tasks_endpoint(e2e_page):
+    import time
+    from handoff_runner.web import helpers
+
+    page, app = e2e_page.page, e2e_page.app
+    app.store.set_settings(
+        {
+            "handoff_dir": str(e2e_page.handoffs),
+            "workdir": str(e2e_page.tmp),
+            "engine": "preview",
+            "backups_dir": str(e2e_page.tmp / "backups"),
+        }
+    )
+    (e2e_page.handoffs / "task-fallback.md").write_text("# Fallback\n", encoding="utf-8")
+    app.store.sync_queue(e2e_page.handoffs)
+    app.manager.start(["task-fallback.md"], helpers.run_options("default"))
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if app.manager.snapshot()["state"] == "idle":
+            break
+        time.sleep(0.02)
+    run = app.manager.snapshot()["run"]
+    assert run and run["id"]
+
+    original_list_tasks = app.manager.list_background_tasks
+    calls: list[int | None] = []
+
+    def fake_list_tasks(run_id=None):
+        calls.append(run_id)
+        return [
+            {
+                "id": "task-fallback",
+                "run_id": run["id"],
+                "item_id": None,
+                "title": "Recovered background task",
+                "status": "running",
+                "detached": False,
+                "created_at": "2026-12-18T00:00:00+00:00",
+                "started_at": "2026-12-18T00:00:00+00:00",
+                "finished_at": None,
+                "exit_code": None,
+                "last_activity": None,
+                "output_bytes": 0,
+                "note": None,
+            }
+        ]
+
+    app.manager.list_background_tasks = fake_list_tasks
+    try:
+        page.goto(e2e_page.base)
+        page.wait_for_selector("queue-panel")
+        page.wait_for_timeout(300)
+        page.click('side-nav button[title="Runner"]')
+        page.wait_for_selector("runner-panel")
+        page.wait_for_selector(
+            'runner-panel .run-task:has-text("Recovered background task")'
+        )
+        assert run["id"] in calls
+    finally:
+        app.manager.list_background_tasks = original_list_tasks

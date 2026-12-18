@@ -650,7 +650,8 @@ export class RunnerPanel extends LitElement {
     if (pluginsRes.status === 'fulfilled') {
       this.plugins = Array.isArray(pluginsRes.value?.plugins) ? pluginsRes.value.plugins : [];
     }
-    if (!runnerState.get().seenSnapshot) void runnerActions.refreshSnapshot();
+    if (!runnerState.get().seenSnapshot) await runnerActions.refreshSnapshot();
+    await runnerActions.refreshTasks();
   }
 
   protected updated() {

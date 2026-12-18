@@ -268,9 +268,22 @@ export function bindRunnerEvents(client: SSEClient = appEvents): () => void {
   if (boundEvents && boundEvents.client === client) return unbindRunnerEvents;
   unbindRunnerEvents();
   const offs: Array<() => void> = [];
+  let sawConnected = false;
+  let reconnectPending = false;
   offs.push(
     client.onStatus((status) => {
       runnerStore.patch({ connection: status });
+      if (status === 'disconnected') {
+        if (sawConnected) reconnectPending = true;
+      } else if (status === 'connected') {
+        sawConnected = true;
+        if (reconnectPending) {
+          reconnectPending = false;
+          // Background-task events may have been missed while the stream was
+          // down; reconcile the active run's task list from its own endpoint.
+          void refreshTasks();
+        }
+      }
     })
   );
   offs.push(
@@ -550,6 +563,24 @@ async function refreshSnapshot(): Promise<RunnerSnapshot | null> {
   }
 }
 
+async function refreshTasks(): Promise<RunTask[] | null> {
+  const run = runnerStore.get().run;
+  if (!run) return null;
+  const runId = run.id;
+  try {
+    const data = await api.getRunTasks(runId);
+    const tasks = Array.isArray(data?.tasks) ? (data.tasks as RunTask[]) : [];
+    const current = runnerStore.get();
+    // Ignore a late response from a previous run.
+    if (!current.run || current.run.id !== runId) return null;
+    runnerStore.patch({ tasks });
+    return tasks;
+  } catch {
+    // Fallback only: keep the last known task list and let SSE recover.
+    return null;
+  }
+}
+
 export const runnerActions = {
   startRun,
   stopRun,
@@ -559,4 +590,5 @@ export const runnerActions = {
   loadTaskOutput,
   stopTask,
   refreshSnapshot,
+  refreshTasks,
 };

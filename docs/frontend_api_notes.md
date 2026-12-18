@@ -40,10 +40,11 @@ partial path. Planned follow-ups:
      hidden tab, the Models store reconciles `/api/downloads` manifests and
      polls the active download status once per second until it reaches a
      terminal state, with stale-response protection against late SSE updates.
-3. **Runner task-list fallback**
-   - Endpoint: `GET /api/runs/<id>/tasks`.
-   - Add `api.getRunTasks(runId)` and refresh active tasks when the Runner tab
-     opens or SSE reconnects, so tasks are recoverable without a new snapshot.
+3. **Runner task-list fallback — implemented**
+   - Endpoint: `GET /api/runs/<id>/tasks` via `api.getRunTasks(runId)`.
+   - The Runner tab refreshes the task list from that endpoint after loading
+     its snapshot, and the Runner store refreshes it again after an SSE
+     reconnect so background tasks are recoverable without a new snapshot.
 4. **Dedicated Performance history/models/series**
    - Endpoints: `GET /api/performance/series`, `/history`, `/models`.
    - Current Performance panel uses the combined `/api/performance/summary`.
