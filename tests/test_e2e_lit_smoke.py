@@ -17,7 +17,7 @@ TABS = [
 
 def test_lit_shell_tabs_render_without_console_errors(e2e_page):
     page, app = e2e_page.page, e2e_page.app
-    app.store.set_settings({"perf_enabled": "1"})
+    app.store.set_settings({"perf_enabled": "1", "engine": "preview"})
     app.deps.apply_performance_state()
     (e2e_page.handoffs / "smoke.md").write_text("# Smoke handoff\n", encoding="utf-8")
     errors: list[str] = []

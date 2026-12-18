@@ -1443,7 +1443,7 @@ export class SettingsPanel extends LitElement {
     ]);
     this._startPolling();
     await this.updateComplete;
-    this._loadOpenCodeModels(false);
+    if (this._val('engine') === 'opencode') this._loadOpenCodeModels(false);
     this._loadGgufModels(false);
     this._loadLlamaInstallOptions(false);
   }
@@ -2553,7 +2553,7 @@ export class SettingsPanel extends LitElement {
       if (this.activeSection === 'settings-diagnostics' || 'diagnostics_enabled' in payload) {
         void this._loadDiagnostics();
       }
-      this._loadOpenCodeModels(false);
+      if (this._val('engine') === 'opencode') this._loadOpenCodeModels(false);
       this._loadSystem();
       trackAction('save_settings', { ok: true, duration_ms: Date.now() - started });
       return true;
