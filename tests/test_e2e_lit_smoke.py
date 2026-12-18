@@ -134,3 +134,162 @@ def test_lit_model_overrides_and_edit_modal_key_migration(e2e_page):
     assert item["step_models"][new_key] == {"model": "second-model", "engine": ""}
     saved = page.evaluate("fetch('/api/files/a.md/content').then((r) => r.json())")
     assert "More detail for second." in saved["content"]
+
+
+def test_lit_edit_handoff_add_reorder_delete_steps_rewrites_markdown(e2e_page):
+    page, app = e2e_page.page, e2e_page.app
+    app.store.set_settings(
+        {
+            "engine": "cli",
+            "command_template": "echo {file}",
+            "cli_model": "base-model",
+            "enable_step_models": "1",
+        }
+    )
+    content = "# Plan\n\n- [ ] First task\n  detail one\n\n- [ ] Second task\n\nFooter note.\n"
+    (e2e_page.handoffs / "steps.md").write_text(content, encoding="utf-8")
+    app.store.sync_queue(e2e_page.handoffs)
+
+    page.goto(e2e_page.base)
+    page.wait_for_selector("queue-row")
+    first_key = page.evaluate(
+        """async () => {
+            const data = await fetch('/api/files/steps.md/steps').then((r) => r.json());
+            return data.tasks.find((task) => task.title === 'First task').key;
+        }"""
+    )
+    response = page.evaluate(
+        """async (key) => {
+            const res = await fetch('/api/queue/step-model', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ filename: 'steps.md', step_key: key, model: 'step-model' }),
+            });
+            return res.status;
+        }""",
+        first_key,
+    )
+    assert response == 200
+    page.reload()
+    page.wait_for_selector("queue-row")
+
+    page.click('queue-row button[title="Tasks & models"]')
+    page.click('queue-row .preview button:has-text("Edit handoff")')
+    page.wait_for_selector('queue-panel .modal:has-text("Edit steps.md")')
+    page.wait_for_selector("queue-panel .modal .edit-step-add")
+    assert page.locator("queue-panel .modal .edit-step-row").count() == 2
+
+    page.fill('queue-panel .modal .edit-step-add input[placeholder*="changelog"]', "Custom step")
+    page.fill("queue-panel .modal .edit-step-add textarea", "Do custom work")
+    page.select_option("queue-panel .modal .edit-step-add select", "after:0")
+    def wait_for_titles(expected):
+        for _ in range(60):
+            titles = page.locator("queue-panel").evaluate(
+                "el => (el.editDialog?.parsedSteps || []).map((step) => step.title)"
+            )
+            if titles == expected:
+                return titles
+            page.wait_for_timeout(100)
+        raise AssertionError(f"Timed out waiting for step titles {expected}; got {titles}")
+
+    page.click('queue-panel .modal button:has-text("Add step")')
+    wait_for_titles(["First task", "Custom step", "Second task"])
+    assert page.locator("queue-panel .modal .edit-step-row").count() == 3
+    draft = page.locator("queue-panel .modal textarea.code").input_value()
+    assert "- [ ] Custom step\n  Do custom work" in draft
+    assert draft.index("First task") < draft.index("Custom step") < draft.index("Second task")
+
+    page.click('queue-panel .modal button[aria-label="Move Custom step down"]')
+    wait_for_titles(["First task", "Second task", "Custom step"])
+    draft = page.locator("queue-panel .modal textarea.code").input_value()
+    assert draft.index("First task") < draft.index("Second task") < draft.index("Custom step")
+
+    page.click('queue-panel .modal button[aria-label="Move Custom step up"]')
+    wait_for_titles(["First task", "Custom step", "Second task"])
+    page.click('queue-panel .modal button[aria-label="Delete Custom step"]')
+    wait_for_titles(["First task", "Second task"])
+    page.click('queue-panel .modal button[aria-label="Delete Second task"]')
+    wait_for_titles(["First task"])
+    draft = page.locator("queue-panel .modal textarea.code").input_value()
+    assert "Second task" not in draft
+    assert "Custom step" not in draft
+    assert "Footer note." in draft
+    assert "detail one" in draft
+
+    page.click('queue-panel .modal button:has-text("Save changes")')
+    page.wait_for_selector('queue-panel .modal:has-text("Edit steps.md")', state="detached")
+    saved = page.evaluate("fetch('/api/files/steps.md/content').then((r) => r.json())")
+    assert "Second task" not in saved["content"]
+    assert "Footer note." in saved["content"]
+    assert "detail one" in saved["content"]
+    queue_item = page.evaluate(
+        """async () => {
+            const d = await fetch('/api/queue').then((r) => r.json());
+            return d.files.find((f) => f.filename === 'steps.md');
+        }"""
+    )
+    # The parser is the source of truth: with the later task removed, the
+    # trailing footer becomes part of the remaining task's body, changing its
+    # step key. The saved override migrates by title and stays attached.
+    assert len(queue_item["step_models"]) == 1
+    assert list(queue_item["step_models"].values()) == [
+        {"model": "step-model", "engine": ""}
+    ]
+
+
+def test_lit_edit_handoff_adds_steps_for_numbered_and_section_parsers(e2e_page):
+    page, app = e2e_page.page, e2e_page.app
+    cases = [
+        (
+            "numbered.md",
+            "# Plan\n\n1. First\n2. Second\n",
+            "2. Custom",
+        ),
+        (
+            "sections.md",
+            "# Doc\n\n## One\n\nbody one\n\n## Two\n\nbody two\n",
+            "## Custom",
+        ),
+    ]
+    for filename, content, expected_line in cases:
+        (e2e_page.handoffs / filename).write_text(content, encoding="utf-8")
+    app.store.sync_queue(e2e_page.handoffs)
+
+    for filename, _content, expected_line in cases:
+        page.goto(e2e_page.base)
+        page.wait_for_selector("queue-row")
+        row = page.locator("queue-row").filter(has_text=filename)
+        row.locator('button[title="Tasks & models"]').click()
+        row.locator('.preview button:has-text("Edit handoff")').click()
+        page.wait_for_selector(f'queue-panel .modal:has-text("Edit {filename}")')
+        page.wait_for_selector("queue-panel .modal .edit-step-add")
+
+        page.fill('queue-panel .modal .edit-step-add input[placeholder*="changelog"]', "Custom")
+        page.select_option("queue-panel .modal .edit-step-add select", "after:0")
+        page.click('queue-panel .modal button:has-text("Add step")')
+        for _ in range(60):
+            titles = page.locator("queue-panel").evaluate(
+                "el => (el.editDialog?.parsedSteps || []).map((step) => step.title)"
+            )
+            if titles == ["First" if filename == "numbered.md" else "One", "Custom", "Second" if filename == "numbered.md" else "Two"]:
+                break
+            page.wait_for_timeout(100)
+        else:
+            raise AssertionError(f"Timed out adding step to {filename}: {titles}")
+        page.click('queue-panel .modal button:has-text("Save changes")')
+        page.wait_for_selector(
+            f'queue-panel .modal:has-text("Edit {filename}")', state="detached"
+        )
+        saved = page.evaluate(
+            f"fetch('/api/files/{filename}/content').then((r) => r.json())"
+        )
+        assert expected_line in saved["content"]
+        steps = page.evaluate(
+            f"fetch('/api/files/{filename}/steps').then((r) => r.json())"
+        )
+        expected_titles = (
+            ["First", "Custom", "Second"]
+            if filename == "numbered.md"
+            else ["One", "Custom", "Two"]
+        )
+        assert [task["title"] for task in steps["tasks"]] == expected_titles

@@ -52,6 +52,7 @@ type EditDialog = {
   reparsing: boolean;
   parseError: string;
   droppedOverrides: string[];
+  stepDraft: { title: string; body: string; placement: string };
 };
 type ImportTaskRow = {
   index: number;
@@ -137,6 +138,68 @@ function importKindLabel(kind: string): string {
   if (kind === 'heading' || kind === 'sections') return 'Section';
   if (kind === 'document') return 'Document';
   return kind || 'Task';
+}
+
+type StepBlock = { step: Step; start: number; end: number };
+
+function markdownLineState(content: string): { lines: string[]; trailingNewline: boolean } {
+  const normalized = content.replace(/\r\n?/g, '\n');
+  const trailingNewline = normalized.endsWith('\n');
+  const lines = normalized.split('\n');
+  if (trailingNewline) lines.pop();
+  return { lines, trailingNewline };
+}
+
+function joinMarkdownLines(lines: string[], trailingNewline: boolean): string {
+  if (!lines.length) return '';
+  return lines.join('\n') + (trailingNewline ? '\n' : '');
+}
+
+function markdownProtectedLines(lines: string[]): Set<number> {
+  const protectedLines = new Set<number>();
+  let index = 0;
+  if (lines.length && /^(---|\.\.\.)[ \t]*$/.test(lines[0])) {
+    for (let candidate = 1; candidate < lines.length; candidate += 1) {
+      if (/^(---|\.\.\.)[ \t]*$/.test(lines[candidate])) {
+        for (let i = 0; i <= candidate; i += 1) protectedLines.add(i);
+        index = candidate + 1;
+        break;
+      }
+    }
+  }
+  let fence = '';
+  let fenceLength = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    const match = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      protectedLines.add(index);
+      if (
+        match &&
+        match[1][0] === fence &&
+        match[1].length >= fenceLength &&
+        !match[2].trim()
+      ) {
+        fence = '';
+        fenceLength = 0;
+      }
+      index += 1;
+      continue;
+    }
+    if (match) {
+      fence = match[1][0];
+      fenceLength = match[1].length;
+      protectedLines.add(index);
+    }
+    index += 1;
+  }
+  return protectedLines;
+}
+
+function headingLevelAt(lines: string[], index: number, protectedLines: Set<number>): number {
+  if (index < 0 || index >= lines.length || protectedLines.has(index)) return 0;
+  const match = /^(#{1,6})[ \t]+\S/.exec(lines[index]);
+  return match ? match[1].length : 0;
 }
 
 @customElement('queue-panel')
@@ -234,8 +297,17 @@ export class QueuePanel extends LitElement {
     .edit-step-main { min-width:0; display:grid; gap:2px; }
     .edit-step-main strong { font-size:12px; font-weight:600; }
     .edit-step-main span { font-size:11px; color:var(--text-secondary); }
+    .edit-step-side { flex:none; display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
     .edit-step-model { flex:none; display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--text-secondary); }
     .edit-step-model input { width:210px; max-width:100%; }
+    .edit-step-actions { display:flex; align-items:center; gap:4px; }
+    .step-mini { padding:4px 7px; min-width:28px; font-size:11.5px; line-height:1.2; }
+    .edit-step-add { border:1px dashed var(--border-strong, var(--border)); border-radius:9px; padding:10px; display:grid; gap:8px; background:var(--surface, var(--bg)); }
+    .edit-step-add-head { display:flex; align-items:baseline; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+    .edit-step-add-head strong { font-size:12px; }
+    .edit-step-add-grid { display:grid; grid-template-columns:minmax(0, 1fr) 200px; gap:8px; }
+    .edit-step-add textarea { min-height:54px; font-family:var(--mono, ui-monospace, monospace); font-size:12px; }
+    .edit-step-add-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
     .filter { display:none; }
     @media (max-width: 760px) {
       :host { padding:0 14px 64px; }
@@ -249,7 +321,9 @@ export class QueuePanel extends LitElement {
       .search { max-width:none; }
       .edit-state-grid { grid-template-columns:1fr; }
       .edit-step-row { align-items:flex-start; flex-direction:column; }
+      .edit-step-side { width:100%; justify-content:flex-start; }
       .edit-step-model, .edit-step-model input { width:100%; }
+      .edit-step-add-grid { grid-template-columns:1fr; }
     }
   `;
   @state() loading = true;
@@ -716,6 +790,197 @@ export class QueuePanel extends LitElement {
     }));
   }
 
+  private editStepBlocks(dialog: EditDialog): StepBlock[] {
+    const { lines } = markdownLineState(dialog.content);
+    const protectedLines = markdownProtectedLines(lines);
+    const starts = dialog.parsedSteps
+      .map((step) => Math.max(0, step.start_line - 1))
+      .filter((start) => start < lines.length)
+      .sort((a, b) => a - b);
+    const nextStartAfter = (position: number) => {
+      const next = starts.find((start) => start > position);
+      return next === undefined ? lines.length : next;
+    };
+    return dialog.parsedSteps.map((step) => {
+      const start = Math.max(0, step.start_line - 1);
+      if (start >= lines.length) return { step, start, end: start };
+      if (step.kind === 'document') {
+        return { step, start, end: lines.length };
+      }
+      if (step.kind === 'heading' || step.kind === 'sections') {
+        const nextStart = nextStartAfter(start);
+        const parsedEnd = Math.max(start + 1, Number(step.end_line) || start + 1);
+        let end = Math.min(lines.length, parsedEnd);
+        if (nextStart < end) end = nextStart;
+        return { step, start, end: Math.max(start + 1, end) };
+      }
+      // Checkbox/numbered tasks: keep the task line and its indented body,
+      // but do not swallow adjacent section headings or trailing prose.
+      const nextStart = nextStartAfter(start);
+      let lastContentEnd = start + 1;
+      let index = start + 1;
+      while (index < lines.length && index < nextStart) {
+        const line = lines[index];
+        if (!line.trim()) {
+          index += 1;
+          continue;
+        }
+        if (headingLevelAt(lines, index, protectedLines) > 0) break;
+        if (/^[ \t]+/.test(line)) {
+          lastContentEnd = index + 1;
+          index += 1;
+          continue;
+        }
+        break;
+      }
+      return { step, start, end: lastContentEnd };
+    });
+  }
+
+  private editStepFormat(dialog: EditDialog): 'checkbox' | 'numbered' | 'heading' | null {
+    if (dialog.parser === 'document') return null;
+    const firstKind = dialog.parsedSteps[0]?.kind;
+    if (firstKind === 'document') return null;
+    if (firstKind === 'numbered') return 'numbered';
+    if (firstKind === 'heading' || firstKind === 'sections') return 'heading';
+    if (firstKind === 'checkbox') return 'checkbox';
+    if (dialog.parser === 'numbered') return 'numbered';
+    if (dialog.parser === 'sections') return 'heading';
+    return 'checkbox';
+  }
+
+  private updateStepDraft(partial: Partial<EditDialog['stepDraft']>) {
+    if (!this.editDialog) return;
+    this.updateEdit({ stepDraft: { ...this.editDialog.stepDraft, ...partial } });
+  }
+
+  private async applyEditMarkdown(nextContent: string, extra: Partial<EditDialog> = {}) {
+    if (!this.editDialog) return;
+    this.editDialog = {
+      ...this.editDialog,
+      ...extra,
+      content: nextContent,
+      parseError: '',
+      stepDraft: {
+        ...(extra.stepDraft || this.editDialog.stepDraft),
+        placement: (extra.stepDraft?.placement ?? 'end'),
+      },
+    };
+    await this.reparseEditTasks();
+  }
+
+  private moveEditStep(index: number, direction: -1 | 1) {
+    const dialog = this.editDialog;
+    if (!dialog || dialog.loading || dialog.saving || dialog.reparsing) return;
+    const blocks = this.editStepBlocks(dialog);
+    const target = index + direction;
+    if (index < 0 || target < 0 || index >= blocks.length || target >= blocks.length) return;
+    const firstIndex = Math.min(index, target);
+    const secondIndex = Math.max(index, target);
+    const first = blocks[firstIndex];
+    const second = blocks[secondIndex];
+    if (first.end > second.start) return;
+    const { lines, trailingNewline } = markdownLineState(dialog.content);
+    const firstBlock = lines.slice(first.start, first.end);
+    const secondBlock = lines.slice(second.start, second.end);
+    const between = lines.slice(first.end, second.start);
+    const nextLines = [
+      ...lines.slice(0, first.start),
+      ...secondBlock,
+      ...between,
+      ...firstBlock,
+      ...lines.slice(second.end),
+    ];
+    void this.applyEditMarkdown(joinMarkdownLines(nextLines, trailingNewline));
+  }
+
+  private deleteEditStep(index: number) {
+    const dialog = this.editDialog;
+    if (!dialog || dialog.loading || dialog.saving || dialog.reparsing) return;
+    const block = this.editStepBlocks(dialog)[index];
+    if (!block || block.end <= block.start) return;
+    const { lines, trailingNewline } = markdownLineState(dialog.content);
+    const nextLines = [...lines.slice(0, block.start), ...lines.slice(block.end)];
+    void this.applyEditMarkdown(joinMarkdownLines(nextLines, trailingNewline));
+  }
+
+  private addEditStep() {
+    const dialog = this.editDialog;
+    if (!dialog || dialog.loading || dialog.saving || dialog.reparsing) return;
+    const title = dialog.stepDraft.title.trim();
+    if (!title) {
+      this.updateEdit({ parseError: 'Enter a title for the new step.' });
+      return;
+    }
+    const format = this.editStepFormat(dialog);
+    if (!format) {
+      this.updateEdit({
+        parseError: 'Whole-document mode runs this file as one step. Choose another step parser to add steps.',
+      });
+      return;
+    }
+    const { lines, trailingNewline } = markdownLineState(dialog.content);
+    const blocks = this.editStepBlocks(dialog);
+    const requestedPlacement = dialog.stepDraft.placement || 'end';
+    const placementMatch = /^after:(\d+)$/.exec(requestedPlacement);
+    const targetIndex = placementMatch ? Number(placementMatch[1]) : -1;
+    const targetBlock = targetIndex >= 0 ? blocks[targetIndex] : undefined;
+    const body = dialog.stepDraft.body.replace(/\r\n?/g, '\n').trim();
+
+    let blockLines: string[];
+    if (format === 'heading') {
+      let level = 2;
+      if (targetBlock) {
+        const targetLine = lines[targetBlock.start] || '';
+        const match = /^(#{1,6})[ \t]+/.exec(targetLine);
+        if (match) level = match[1].length;
+      } else if (dialog.parsedSteps.length) {
+        const firstLine = lines[Math.max(0, dialog.parsedSteps[0].start_line - 1)] || '';
+        const match = /^(#{1,6})[ \t]+/.exec(firstLine);
+        if (match) level = match[1].length;
+      }
+      blockLines = [`${'#'.repeat(level)} ${title}`];
+      if (body) blockLines.push('', ...body.split('\n'));
+    } else if (format === 'numbered') {
+      let number = dialog.parsedSteps.length + 1;
+      if (targetBlock) {
+        const match = /^[ \t]*(\d{1,3})[.)][ \t]+/.exec(lines[targetBlock.start] || '');
+        if (match) number = Number(match[1]) + 1;
+      }
+      blockLines = [`${number}. ${title}`];
+      if (body) {
+        blockLines.push(...body.split('\n').map((line) => (line ? `  ${line}` : '')));
+      }
+    } else {
+      blockLines = [`- [ ] ${title}`];
+      if (body) {
+        blockLines.push(...body.split('\n').map((line) => (line ? `  ${line}` : '')));
+      }
+    }
+
+    let insertAt: number;
+    if (targetBlock) {
+      insertAt = targetBlock.end;
+    } else {
+      insertAt = lines.length;
+      while (insertAt > 0 && !lines[insertAt - 1].trim()) insertAt -= 1;
+    }
+    const insertion: string[] = [];
+    if (format === 'heading') {
+      if (insertAt > 0 && lines[insertAt - 1]?.trim()) insertion.push('');
+      insertion.push(...blockLines);
+      if (insertAt < lines.length && lines[insertAt]?.trim()) insertion.push('');
+    } else if (!targetBlock && insertAt > 0 && lines[insertAt - 1]?.trim()) {
+      insertion.push('');
+      insertion.push(...blockLines);
+    } else {
+      insertion.push(...blockLines);
+    }
+    const nextLines = [...lines.slice(0, insertAt), ...insertion, ...lines.slice(insertAt)];
+    const resetDraft = { title: '', body: '', placement: 'end' };
+    void this.applyEditMarkdown(joinMarkdownLines(nextLines, trailingNewline), { stepDraft: resetDraft });
+  }
+
   private async openEditHandoff(filename: string) {
     const runnerId = this.currentRunnerId();
     const file = queueState.getFiles(runnerId).find((entry) => entry.filename === filename);
@@ -744,6 +1009,7 @@ export class QueuePanel extends LitElement {
       reparsing: false,
       parseError: '',
       droppedOverrides: [],
+      stepDraft: { title: '', body: '', placement: 'end' },
     };
     try {
       const [contentData, tasks] = await Promise.all([
@@ -1690,39 +1956,131 @@ export class QueuePanel extends LitElement {
                             const engine = trimmed && saved && saved.model === trimmed
                               ? (saved.engine || '')
                               : this.engineForModel(trimmed);
+                            const structureBusy = dialog.loading || dialog.saving || dialog.reparsing;
                             return html`
                               <div class="edit-step-row">
                                 <div class="edit-step-main">
                                   <strong>${step.index + 1}. ${step.title}${step.completed ? ' ✓' : ''}</strong>
                                   <span>${step.kind} · lines ${step.start_line}–${step.end_line}${step.section ? ` · ${step.section}` : ''}</span>
                                 </div>
-                                ${canEditModels
-                                  ? html`
-                                      <label class="edit-step-model">
-                                        <span>Model</span>
-                                        <input
-                                          type="text"
-                                          list=${listId}
-                                          spellcheck="false"
-                                          placeholder=${`Default · ${dialog.model.trim() || fallback}`}
-                                          .value=${value}
-                                          ?disabled=${dialog.saving}
-                                          @input=${(e: Event) =>
-                                            this.updateEdit({
-                                              stepInputs: {
-                                                ...dialog.stepInputs,
-                                                [step.key]: (e.target as HTMLInputElement).value,
-                                              },
-                                            })}
-                                        >
-                                        ${this.ignoredEngineBadge(engine || '')}
-                                      </label>
-                                    `
-                                  : nothing}
+                                <div class="edit-step-side">
+                                  ${canEditModels
+                                    ? html`
+                                        <label class="edit-step-model">
+                                          <span>Model</span>
+                                          <input
+                                            type="text"
+                                            list=${listId}
+                                            spellcheck="false"
+                                            placeholder=${`Default · ${dialog.model.trim() || fallback}`}
+                                            .value=${value}
+                                            ?disabled=${dialog.saving}
+                                            @input=${(e: Event) =>
+                                              this.updateEdit({
+                                                stepInputs: {
+                                                  ...dialog.stepInputs,
+                                                  [step.key]: (e.target as HTMLInputElement).value,
+                                                },
+                                              })}
+                                          >
+                                          ${this.ignoredEngineBadge(engine || '')}
+                                        </label>
+                                      `
+                                    : nothing}
+                                  ${this.editStepFormat(dialog)
+                                    ? html`
+                                        <div class="edit-step-actions">
+                                          <button
+                                            class="btn step-mini"
+                                            type="button"
+                                            title="Move step up"
+                                            aria-label=${`Move ${step.title} up`}
+                                            ?disabled=${structureBusy || step.index === 0}
+                                            @click=${() => this.moveEditStep(step.index, -1)}
+                                          >↑</button>
+                                          <button
+                                            class="btn step-mini"
+                                            type="button"
+                                            title="Move step down"
+                                            aria-label=${`Move ${step.title} down`}
+                                            ?disabled=${structureBusy || step.index === dialog.parsedSteps.length - 1}
+                                            @click=${() => this.moveEditStep(step.index, 1)}
+                                          >↓</button>
+                                          <button
+                                            class="btn btn-small btn-danger"
+                                            type="button"
+                                            title="Delete step from markdown"
+                                            aria-label=${`Delete ${step.title}`}
+                                            ?disabled=${structureBusy}
+                                            @click=${() => this.deleteEditStep(step.index)}
+                                          >Delete</button>
+                                        </div>
+                                      `
+                                    : nothing}
+                                </div>
                               </div>
                             `;
                           })
                         : html`<p class="hint">No tasks detected. In single mode this handoff still runs as one step.</p>`}
+                    ${this.editStepFormat(dialog)
+                      ? html`
+                          <div class="edit-step-add">
+                            <div class="edit-step-add-head">
+                              <strong>Add custom step</strong>
+                              <span class="hint">Writes a new task into the markdown; the parser stays the source of truth.</span>
+                            </div>
+                            <div class="edit-step-add-grid">
+                              <label class="field">
+                                <span>Step title</span>
+                                <input
+                                  type="text"
+                                  spellcheck="false"
+                                  placeholder="e.g. Update the changelog"
+                                  .value=${dialog.stepDraft.title}
+                                  ?disabled=${dialog.saving || dialog.reparsing}
+                                  @input=${(e: Event) =>
+                                    this.updateStepDraft({ title: (e.target as HTMLInputElement).value })}
+                                >
+                              </label>
+                              <label class="field">
+                                <span>Insert after</span>
+                                <select
+                                  .value=${dialog.stepDraft.placement}
+                                  ?disabled=${dialog.saving || dialog.reparsing}
+                                  @change=${(e: Event) =>
+                                    this.updateStepDraft({ placement: (e.target as HTMLSelectElement).value })}
+                                >
+                                  <option value="end">End of handoff</option>
+                                  ${dialog.parsedSteps.map(
+                                    (step) => html`<option value=${`after:${step.index}`}>Step ${step.index + 1}: ${step.title}</option>`
+                                  )}
+                                </select>
+                              </label>
+                            </div>
+                            <label class="field">
+                              <span>Step body (optional)</span>
+                              <textarea
+                                rows="3"
+                                spellcheck="false"
+                                placeholder="Extra instructions for this step"
+                                .value=${dialog.stepDraft.body}
+                                ?disabled=${dialog.saving || dialog.reparsing}
+                                @input=${(e: Event) =>
+                                  this.updateStepDraft({ body: (e.target as HTMLTextAreaElement).value })}
+                              ></textarea>
+                            </label>
+                            <div class="edit-step-add-actions">
+                              <button
+                                class="btn btn-small"
+                                type="button"
+                                ?disabled=${dialog.saving || dialog.reparsing}
+                                @click=${this.addEditStep}
+                              >+ Add step</button>
+                              <span class="hint">Reordering and deleting also rewrite the markdown task lines.</span>
+                            </div>
+                          </div>
+                        `
+                      : html`<p class="hint">Whole-document mode runs the file as one step. Choose another step parser to add, reorder, or delete steps.</p>`}
                   </div>
                   <datalist id=${listId}>
                     ${this.modelSuggestions.map(

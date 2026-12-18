@@ -17,15 +17,21 @@ in the Lit UI branch. The branch also adds 12 Lit-specific routes:
 These backend endpoints exist, but the Lit UI currently only uses a related or
 partial path. Planned follow-ups:
 
-1. **Per-handoff and per-step model overrides — Phase 1 implemented**
+1. **Per-handoff and per-step model overrides + structural step editing — implemented**
    - Endpoints: `POST /api/queue/model`, `POST /api/queue/step-model`,
      `PATCH /api/queue/files/<filename>` (including `replace_step_models`).
-   - Lit now maps queue model/step-model fields, provides inline handoff and
+   - Lit maps queue model/step-model fields, provides inline handoff and
      per-step model overrides in the row's Tasks & models panel, and a full
      Edit handoff modal for markdown, run mode, parser, enabled, handoff model,
      and step models with key migration on content reparse.
-   - Remaining Phase 2: document-safe structural step editing
-     (insert/reorder/delete markdown tasks) if needed.
+   - The Edit handoff modal also supports document-safe structural step editing:
+     add a custom step (with optional body and insertion point), reorder steps,
+     and delete steps by rewriting task blocks in the markdown source and
+     reparsing. Step-model overrides migrate with the resulting step keys.
+   - Note: the former local-only “Insert actions” palette (Backup checkpoint,
+     Change agent, Custom action) was mock UI with no runner or parser support.
+     Only markdown-backed tasks are executable steps; runtime action steps would
+     need a new parser/runner contract.
 2. **Download polling fallback**
    - Endpoint: `GET /api/model-sources/<id>/download/status`.
    - Keep SSE as primary, but poll while a download is active after reconnect

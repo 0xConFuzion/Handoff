@@ -90,6 +90,9 @@ A queue row can run as one handoff or as a sequence of sub-steps.
 - Press the chevron to preview the detected tasks. The panel is read-only and
   shows each task's title, source line range, and (when enabled) its model
   override. Nothing is written during a preview.
+- Open **Edit handoff** to add a custom step, reorder steps, or delete a step.
+  The editor rewrites the markdown task lines, reparses with the selected
+  parser, and keeps matching step-model overrides attached.
 - When the run starts, the file is parsed again with the row's step parser
   (`auto` by default). Two or more tasks become a parent run item with one child
   step per task, in source order.

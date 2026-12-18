@@ -438,7 +438,7 @@ export class QueueRow extends LitElement {
             <span class="subpanel-meta">${steps.length} task${steps.length === 1 ? '' : 's'}</span>
           </div>
           <button class="btn-small" type="button" @click=${this.editFile} ?disabled=${this.isRunning}>
-            ${icon('edit')}Edit handoff…
+            ${icon('edit')}Edit handoff &amp; steps…
           </button>
         </div>
         ${canEditModels
@@ -555,7 +555,7 @@ export class QueueRow extends LitElement {
                 ? html`
                     <div class="row-menu" role="menu">
                       <button role="menuitem" type="button" @click=${() => this.menuAction('preview')}>Preview content</button>
-                      <button role="menuitem" type="button" @click=${() => this.menuAction('edit')} ?disabled=${this.isRunning}>Edit handoff &amp; models…</button>
+                      <button role="menuitem" type="button" @click=${() => this.menuAction('edit')} ?disabled=${this.isRunning}>Edit handoff, steps &amp; models…</button>
                       <button role="menuitem" type="button" @click=${() => this.menuAction('mode')} ?disabled=${this.isRunning}>
                         ${this.file.mode === 'steps' ? 'Run as single handoff' : 'Run as steps'}
                       </button>
