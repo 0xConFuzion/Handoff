@@ -585,6 +585,7 @@ export class RunnerPanel extends LitElement {
 
   @state() private now = Date.now();
   @state() private settings: Record<string, any> = {};
+  @state() private showLlamaLogs = true;
   @state() private llama: Record<string, any> = {};
   @state() private llamaLastLog = '';
   @state() private plugins: PluginDescriptor[] = [];
@@ -645,7 +646,14 @@ export class RunnerPanel extends LitElement {
       api.getLlamaStatus(),
       api.getPlugins(),
     ]);
-    if (settingsRes.status === 'fulfilled') this.settings = settingsRes.value || {};
+    if (settingsRes.status === 'fulfilled') {
+      this.settings = settingsRes.value || {};
+      const raw = this.settings.llama_log_window;
+      this.showLlamaLogs =
+        raw === undefined || raw === null
+          ? true
+          : !['0', '', 'false', 'no', 'off'].includes(String(raw).trim().toLowerCase());
+    }
     if (llamaRes.status === 'fulfilled') this.llama = llamaRes.value || {};
     if (pluginsRes.status === 'fulfilled') {
       this.plugins = Array.isArray(pluginsRes.value?.plugins) ? pluginsRes.value.plugins : [];
@@ -1334,7 +1342,10 @@ export class RunnerPanel extends LitElement {
         </section>
 
         <section class="card terminal-card">
-          <terminal-view .engineLabel=${engineLabel}></terminal-view>
+          <terminal-view
+            .engineLabel=${engineLabel}
+            .showLlamaLogs=${this.showLlamaLogs}
+          ></terminal-view>
         </section>
       </div>
     `;

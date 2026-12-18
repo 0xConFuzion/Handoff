@@ -352,6 +352,11 @@ delete generated handoffs you no longer need.
 
 ## System
 
+**Data & backups** also controls run history and llama.cpp output: **Show
+llama.cpp log window** toggles the separate llama.cpp log window below Live
+output. llama-server logs are always saved in the background with the run
+(up to **llama.cpp log lines**), whether or not that window is shown.
+
 The System card shows:
 
 - App version

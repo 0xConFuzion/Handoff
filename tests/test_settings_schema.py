@@ -103,7 +103,7 @@ LEGACY_BOOLEAN = {
     "plan_then_code",
     "enable_step_models",
     "step_models_all_engines",
-    "llama_log_history",
+    "llama_log_window",
     "llama_mmap",
     "llama_mlock",
     "diagnostics_enabled",

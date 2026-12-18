@@ -1098,11 +1098,11 @@ SETTINGS_SCHEMA = [
         "placeholder": "100"
     },
     {
-        "key": "llama_log_history",
+        "key": "llama_log_window",
         "type": "boolean",
         "section": "backup",
-        "label": "Keep llama.cpp Logs",
-        "hint": "Store llama-server output in each run's history",
+        "label": "Show llama.cpp Log Window",
+        "hint": "Show the llama.cpp log window below Live output; logs are always saved in the background",
         "advanced": True,
         "show_if": None,
         "options": None,
@@ -1350,7 +1350,7 @@ RUNNER_GLOBAL_ONLY_KEYS = frozenset(
         "handoff_dir",
         "workspace_root",
         "history_retention_runs",
-        "llama_log_history",
+        "llama_log_window",
         "llama_log_max_lines",
         "backup_before_run",
         "backup_per_substep",

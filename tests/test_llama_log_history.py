@@ -193,12 +193,20 @@ def test_run_history_keeps_llama_server_lines(env) -> None:
     assert all(log["item_id"] is not None for log in logs)
 
 
-def test_history_capture_can_be_disabled(env) -> None:
-    env["store"].set_settings({"llama_log_history": "0"})
+def test_history_capture_is_always_enabled(env) -> None:
+    # The Live output window can be hidden, and legacy installs may still have
+    # the old llama_log_history toggle stored; history capture must keep going.
+    env["store"].set_settings({"llama_log_history": "0", "llama_log_window": "0"})
 
     run_id = _run(env)
 
-    assert env["store"].get_stream_logs(run_id, "llama") == []
+    logs = env["store"].get_stream_logs(run_id, "llama")
+    assert [log["text"] for log in logs] == [
+        "llama_model_loader: loaded meta data",
+        "CUDA error: out of memory",
+        "failed to allocate KV cache",
+        "main: server is listening on 127.0.0.1:8090",
+    ]
 
 
 def test_history_capture_respects_the_line_cap(env) -> None:
@@ -216,6 +224,7 @@ def test_history_capture_respects_the_line_cap(env) -> None:
 def test_cap_setting_is_clamped_to_schema_bounds() -> None:
     from handoff_runner.runner import _llama_log_settings
 
+    assert _llama_log_settings({"llama_log_history": "0"})[0] is True
     assert _llama_log_settings({"llama_log_max_lines": "2"})[1] == 100
     assert _llama_log_settings({"llama_log_max_lines": "0"})[1] == 100
     assert _llama_log_settings({"llama_log_max_lines": "-5"})[1] == 100

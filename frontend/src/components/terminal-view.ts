@@ -69,6 +69,13 @@ export class TerminalView extends LitElement {
       min-height: 0;
       position: relative;
     }
+    .terminal-pane {
+      display: flex;
+      flex-direction: column;
+      flex: 1 1 58%;
+      min-height: 0;
+      position: relative;
+    }
     *, *::before, *::after { box-sizing: border-box; }
     button { font: inherit; cursor: pointer; }
     .terminal-head {
@@ -147,6 +154,36 @@ export class TerminalView extends LitElement {
       color: var(--terminal-text);
       scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
     }
+    .llama-window {
+      display: flex;
+      flex-direction: column;
+      flex: 1 1 34%;
+      min-height: 150px;
+      border-top: 1px solid var(--terminal-line);
+      background: var(--terminal-bg);
+    }
+    .llama-window[hidden] { display: none; }
+    .llama-head {
+      min-height: 36px;
+      padding: 5px 12px;
+      background: rgba(255, 255, 255, 0.025);
+    }
+    .llama-meta {
+      font-size: 10px;
+      color: #7f8794;
+      font-variant-numeric: tabular-nums;
+    }
+    .llama-terminal {
+      padding: 10px 17px 14px;
+      font-size: 11.5px;
+    }
+    .llama-window .terminal-empty {
+      min-height: 0;
+      padding: 10px;
+      gap: 4px;
+      font-size: 11.5px;
+    }
+    .llama-window .terminal-empty svg { display: none; }
     .terminal-empty {
       height: 100%;
       min-height: 360px;
@@ -204,7 +241,7 @@ export class TerminalView extends LitElement {
     .jump-latest {
       position: absolute;
       right: 18px;
-      bottom: 50px;
+      bottom: 12px;
       z-index: 2;
       height: 30px;
       padding: 0 12px;
@@ -278,6 +315,7 @@ export class TerminalView extends LitElement {
   `;
 
   @property({ type: String }) engineLabel = '—';
+  @property({ type: Boolean }) showLlamaLogs = true;
 
   @state() private logs: RunLogEntry[] = [];
   @state() private partialLines: Record<string, string> = {};
@@ -291,6 +329,9 @@ export class TerminalView extends LitElement {
   @state() private unseen = 0;
   @state() private clearedCount = 0;
   @state() private hiddenPartials: Record<string, string> = {};
+  @state() private llamaPinned = true;
+  @state() private llamaUnseen = 0;
+  @state() private llamaScrollPending = true;
   @state() private now = Date.now();
 
   private unsubscribe?: () => void;
@@ -322,6 +363,10 @@ export class TerminalView extends LitElement {
   private _sync(state: RunnerState) {
     const prevLogs = this.logs;
     const nextLogs = state.logs || [];
+    const prevMain = prevLogs.filter((entry) => entry.stream !== 'llama');
+    const nextMain = nextLogs.filter((entry) => entry.stream !== 'llama');
+    const prevLlama = prevLogs.filter((entry) => entry.stream === 'llama');
+    const nextLlama = nextLogs.filter((entry) => entry.stream === 'llama');
     const nextRun = state.run;
     const nextRunId = nextRun ? nextRun.id : null;
     const runChanged = nextRunId !== this.previousRunId;
@@ -330,6 +375,9 @@ export class TerminalView extends LitElement {
     let unseen = this.unseen;
     let pinned = this.pinned;
     let hiddenPartials = this.hiddenPartials;
+    let llamaPinned = this.llamaPinned;
+    let llamaUnseen = this.llamaUnseen;
+    let llamaScrollPending = this.llamaScrollPending;
 
     if (runChanged) {
       cleared = 0;
@@ -337,29 +385,58 @@ export class TerminalView extends LitElement {
       pinned = true;
       hiddenPartials = {};
       this.scrollPending = true;
+      llamaPinned = true;
+      llamaUnseen = 0;
+      llamaScrollPending = true;
     } else if (nextLogs.length < prevLogs.length) {
       cleared = 0;
       unseen = 0;
       pinned = true;
       hiddenPartials = {};
       this.scrollPending = true;
-    } else if (nextLogs.length > prevLogs.length) {
-      const added = nextLogs.length - prevLogs.length;
-      if (this.autoScroll && pinned) {
+      llamaPinned = true;
+      llamaUnseen = 0;
+      llamaScrollPending = true;
+    } else {
+      if (nextMain.length < prevMain.length) {
+        cleared = 0;
+        unseen = 0;
+        pinned = true;
+        hiddenPartials = {};
         this.scrollPending = true;
-      } else {
-        unseen += added;
+      } else if (nextMain.length > prevMain.length) {
+        const added = nextMain.length - prevMain.length;
+        if (this.autoScroll && pinned) this.scrollPending = true;
+        else unseen += added;
+      } else if (
+        prevMain.length > 0 &&
+        nextMain.length > 0 &&
+        nextMain[0] !== prevMain[0]
+      ) {
+        cleared = 0;
+        unseen = 0;
+        pinned = true;
+        hiddenPartials = {};
+        this.scrollPending = true;
       }
-    } else if (
-      prevLogs.length > 0 &&
-      nextLogs.length > 0 &&
-      nextLogs[0] !== prevLogs[0]
-    ) {
-      cleared = 0;
-      unseen = 0;
-      pinned = true;
-      hiddenPartials = {};
-      this.scrollPending = true;
+
+      if (nextLlama.length < prevLlama.length) {
+        llamaPinned = true;
+        llamaUnseen = 0;
+        llamaScrollPending = true;
+      } else if (nextLlama.length > prevLlama.length) {
+        const added = nextLlama.length - prevLlama.length;
+        if (llamaPinned) llamaScrollPending = true;
+        else llamaUnseen += added;
+      } else if (
+        prevLlama.length > 0 &&
+        nextLlama.length > 0 &&
+        nextLlama[0] !== prevLlama[0]
+      ) {
+        llamaPinned = true;
+        llamaUnseen = 0;
+        llamaScrollPending = true;
+      }
     }
 
     if (state.partialLines !== prevPartialRef && this.autoScroll && pinned) {
@@ -376,14 +453,26 @@ export class TerminalView extends LitElement {
     this.unseen = unseen;
     this.pinned = pinned;
     this.hiddenPartials = hiddenPartials;
+    this.llamaPinned = llamaPinned;
+    this.llamaUnseen = llamaUnseen;
+    this.llamaScrollPending = llamaScrollPending;
   }
 
   protected updated() {
-    if (!this.scrollPending) return;
-    const container = this.shadowRoot?.querySelector('#terminal') as HTMLElement | null;
-    if (!container) return;
-    container.scrollTop = container.scrollHeight;
-    this.scrollPending = false;
+    if (this.scrollPending) {
+      const container = this.shadowRoot?.querySelector('#terminal') as HTMLElement | null;
+      if (container) {
+        container.scrollTop = container.scrollHeight;
+        this.scrollPending = false;
+      }
+    }
+    if (this.llamaScrollPending) {
+      const container = this.shadowRoot?.querySelector('#llamaTerminal') as HTMLElement | null;
+      if (container) {
+        container.scrollTop = container.scrollHeight;
+        this.llamaScrollPending = false;
+      }
+    }
   }
 
   private _visibleLogs(): RunLogEntry[] {
@@ -391,14 +480,24 @@ export class TerminalView extends LitElement {
     return this.logs.slice(start);
   }
 
-  private _visiblePartials(): Array<[string, string]> {
-    return Object.entries(this.partialLines || {}).filter(
-      ([key, text]) => this.hiddenPartials[key] !== text
-    );
+  private _visibleMainLogs(): RunLogEntry[] {
+    return this._visibleLogs().filter((entry) => entry.stream !== 'llama');
+  }
+
+  private _visibleLlamaLogs(): RunLogEntry[] {
+    return this._visibleLogs().filter((entry) => entry.stream === 'llama');
+  }
+
+  private _visiblePartials(llama = false): Array<[string, string]> {
+    return Object.entries(this.partialLines || {}).filter(([key, text]) => {
+      if (this.hiddenPartials[key] === text) return false;
+      const stream = key.split(':').slice(1).join(':') || 'stdout';
+      return (stream === 'llama') === llama;
+    });
   }
 
   private _terminalText(): string {
-    return this._visibleLogs()
+    return this._visibleMainLogs()
       .map((entry) => (entry.ts ? `[${clock(entry.ts)}] ` : '') + entry.text)
       .join('\n');
   }
@@ -421,6 +520,23 @@ export class TerminalView extends LitElement {
     } else {
       this.pinned = false;
     }
+  }
+
+  private _onLlamaScroll(e: Event) {
+    const el = e.currentTarget as HTMLElement;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    if (nearBottom) {
+      this.llamaPinned = true;
+      this.llamaUnseen = 0;
+    } else {
+      this.llamaPinned = false;
+    }
+  }
+
+  private _jumpLlamaLatest() {
+    this.llamaPinned = true;
+    this.llamaUnseen = 0;
+    this.llamaScrollPending = true;
   }
 
   private _toggleTime() {
@@ -488,6 +604,8 @@ export class TerminalView extends LitElement {
     this.clearedCount = this.logs.length;
     this.hiddenPartials = { ...this.partialLines };
     this.unseen = 0;
+    this.llamaUnseen = 0;
+    this.llamaPinned = true;
     toast('Visible output cleared. New output will keep streaming.', 'info');
   }
 
@@ -557,8 +675,10 @@ export class TerminalView extends LitElement {
 
   render() {
     const title = this.run ? `Live output · Run #${this.run.id}` : 'Live output';
-    const logs = this._visibleLogs();
-    const partials = this._visiblePartials();
+    const logs = this._visibleMainLogs();
+    const llamaLogs = this._visibleLlamaLogs();
+    const partials = this._visiblePartials(false);
+    const llamaPartials = this._visiblePartials(true);
     const running = this.runState === 'running' || this.runState === 'stopping';
     const item = currentItemOf(this.run);
     let emptyTitle = 'Waiting for a run';
@@ -568,87 +688,139 @@ export class TerminalView extends LitElement {
       emptySub = 'Output will appear as soon as the engine writes to the log.';
     }
     const truncated = this.logs.length >= MAX_LIVE_LOGS && this.clearedCount === 0;
+    const terminalClasses = `${this.showTime ? '' : 'hide-time'} ${this.wrap ? '' : 'nowrap'}`;
     return html`
-      <div class="terminal-head">
-        <div class="terminal-dots" aria-hidden="true"><span></span><span></span><span></span></div>
-        <span class="terminal-title" id="termTitle">${title}</span>
-        <div class="terminal-tools">
-          <button
-            class="term-tool"
-            id="termTimeBtn"
-            type="button"
-            title="Show timestamps"
-            aria-pressed=${this.showTime ? 'true' : 'false'}
-            @click=${this._toggleTime}
-          >12:00</button>
-          <button
-            class="term-tool"
-            id="termWrapBtn"
-            type="button"
-            title="Toggle line wrapping"
-            aria-pressed=${this.wrap ? 'true' : 'false'}
-            @click=${this._toggleWrap}
-          >Wrap</button>
-          <button class="term-tool" id="termCopyBtn" type="button" title="Copy all output" @click=${this._copy}>Copy</button>
-          <button class="term-tool" id="termDownloadBtn" type="button" title="Download output" @click=${this._download}>Save</button>
-          <button class="term-tool" id="termClearBtn" type="button" title="Clear the visible output" @click=${this._clear}>Clear</button>
-          <label class="mini-check">
-            <input
-              type="checkbox"
-              id="autoScroll"
-              .checked=${this.autoScroll}
-              @change=${this._onAutoScroll}
-            ><span>Auto-scroll</span>
-          </label>
+      <div class="terminal-pane main-pane">
+        <div class="terminal-head">
+          <div class="terminal-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+          <span class="terminal-title" id="termTitle">${title}</span>
+          <div class="terminal-tools">
+            <button
+              class="term-tool"
+              id="termTimeBtn"
+              type="button"
+              title="Show timestamps"
+              aria-pressed=${this.showTime ? 'true' : 'false'}
+              @click=${this._toggleTime}
+            >12:00</button>
+            <button
+              class="term-tool"
+              id="termWrapBtn"
+              type="button"
+              title="Toggle line wrapping"
+              aria-pressed=${this.wrap ? 'true' : 'false'}
+              @click=${this._toggleWrap}
+            >Wrap</button>
+            <button class="term-tool" id="termCopyBtn" type="button" title="Copy all output" @click=${this._copy}>Copy</button>
+            <button class="term-tool" id="termDownloadBtn" type="button" title="Download output" @click=${this._download}>Save</button>
+            <button class="term-tool" id="termClearBtn" type="button" title="Clear the visible output" @click=${this._clear}>Clear</button>
+            <label class="mini-check">
+              <input
+                type="checkbox"
+                id="autoScroll"
+                .checked=${this.autoScroll}
+                @change=${this._onAutoScroll}
+              ><span>Auto-scroll</span>
+            </label>
+          </div>
         </div>
+
+        <div
+          class="terminal ${terminalClasses}"
+          id="terminal"
+          role="log"
+          aria-live="off"
+          aria-relevant="additions"
+          @scroll=${this._onScroll}
+        >
+          ${logs.length === 0 && partials.length === 0
+            ? html`
+                <div class="terminal-empty">
+                  ${icon('terminal')}
+                  <strong>${emptyTitle}</strong>
+                  <span>${emptySub}</span>
+                </div>
+              `
+            : html`
+                ${truncated
+                  ? html`<div class="log-line log-meta log-more">
+                      <span class="log-time"></span>
+                      <span class="log-text">Earlier output omitted — open History for the full log.</span>
+                    </div>`
+                  : nothing}
+                ${logs.map(
+                  (entry) => html`<div class=${this._streamClass(entry)}>
+                    <span class="log-time" ?hidden=${!entry.ts}>${entry.ts ? clock(entry.ts) : ''}</span>
+                    <span class="log-text">${entry.text}</span>
+                  </div>`
+                )}
+                ${partials.map(([key, text]) => {
+                  const stream = key.split(':').slice(1).join(':') || 'stdout';
+                  return html`<div class="log-line log-${stream} log-partial" data-partial=${key}>
+                    <span class="log-time"></span>
+                    <span class="log-text">${text}</span>
+                  </div>`;
+                })}
+              `}
+        </div>
+
+        <button
+          class="jump-latest"
+          id="jumpLatestBtn"
+          type="button"
+          ?hidden=${this.unseen <= 0}
+          @click=${this._jumpLatest}
+        >Jump to latest <span id="jumpLatestCount">${this.unseen}</span></button>
       </div>
 
-      <div
-        class="terminal ${this.showTime ? '' : 'hide-time'} ${this.wrap ? '' : 'nowrap'}"
-        id="terminal"
-        role="log"
-        aria-live="off"
-        aria-relevant="additions"
-        @scroll=${this._onScroll}
-      >
-        ${logs.length === 0 && partials.length === 0
-          ? html`
-              <div class="terminal-empty">
-                ${icon('terminal')}
-                <strong>${emptyTitle}</strong>
-                <span>${emptySub}</span>
-              </div>
-            `
-          : html`
-              ${truncated
-                ? html`<div class="log-line log-meta log-more">
-                    <span class="log-time"></span>
-                    <span class="log-text">Earlier output omitted — open History for the full log.</span>
+      <div class="llama-window" id="llamaLogWindow" ?hidden=${!this.showLlamaLogs}>
+        <div class="terminal-head llama-head">
+          <div class="terminal-dots" aria-hidden="true"><span></span><span></span></div>
+          <span class="terminal-title" id="llamaTitle">llama.cpp logs</span>
+          <div class="terminal-tools">
+            <span class="llama-meta" id="llamaLogCount">
+              ${llamaLogs.length} line${llamaLogs.length === 1 ? '' : 's'}
+            </span>
+            ${this.llamaUnseen > 0
+              ? html`<button
+                  class="term-tool"
+                  id="llamaJumpLatestBtn"
+                  type="button"
+                  @click=${this._jumpLlamaLatest}
+                >Latest (${this.llamaUnseen})</button>`
+              : nothing}
+          </div>
+        </div>
+        <div
+          class="terminal llama-terminal ${terminalClasses}"
+          id="llamaTerminal"
+          role="log"
+          aria-live="off"
+          aria-relevant="additions"
+          aria-label="llama.cpp logs"
+          @scroll=${this._onLlamaScroll}
+        >
+          ${llamaLogs.length === 0 && llamaPartials.length === 0
+            ? html`
+                <div class="terminal-empty">
+                  <strong>No llama.cpp output yet</strong>
+                  <span>llama-server logs will stream here during local model runs.</span>
+                </div>
+              `
+            : html`
+                ${llamaLogs.map(
+                  (entry) => html`<div class=${this._streamClass(entry)}>
+                    <span class="log-time" ?hidden=${!entry.ts}>${entry.ts ? clock(entry.ts) : ''}</span>
+                    <span class="log-text">${entry.text}</span>
                   </div>`
-                : nothing}
-              ${logs.map(
-                (entry) => html`<div class=${this._streamClass(entry)}>
-                  <span class="log-time" ?hidden=${!entry.ts}>${entry.ts ? clock(entry.ts) : ''}</span>
-                  <span class="log-text">${entry.text}</span>
-                </div>`
-              )}
-              ${partials.map(([key, text]) => {
-                const stream = key.split(':').slice(1).join(':') || 'stdout';
-                return html`<div class="log-line log-${stream} log-partial" data-partial=${key}>
+                )}
+                ${llamaPartials.map(([key, text]) => html`<div class="log-line log-llama log-partial" data-partial=${key}>
                   <span class="log-time"></span>
                   <span class="log-text">${text}</span>
-                </div>`;
-              })}
-            `}
+                </div>`)}
+              `}
+        </div>
       </div>
-
-      <button
-        class="jump-latest"
-        id="jumpLatestBtn"
-        type="button"
-        ?hidden=${this.unseen <= 0}
-        @click=${this._jumpLatest}
-      >Jump to latest <span id="jumpLatestCount">${this.unseen}</span></button>
 
       ${this._renderStatusBar()}
     `;

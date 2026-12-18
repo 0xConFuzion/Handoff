@@ -4051,9 +4051,9 @@ export class SettingsPanel extends LitElement {
           fieldHint: '0 = keep every run. Older runs are pruned at startup.',
         })}
         ${this._renderSwitch(
-          'llama_log_history',
-          'Keep llama.cpp server logs',
-          html`Store <code>llama-server</code> output as part of each run, so load errors, OOM, and GPU failures can be inspected later.`
+          'llama_log_window',
+          'Show llama.cpp log window',
+          html`Stream <code>llama-server</code> output in a separate window below Live output. Logs are always saved in the background so load errors, OOM, and GPU failures can be inspected later.`
         )}
         ${this._renderField('llama_log_max_lines', 'llama.cpp log lines', {
           optional: 'per run',

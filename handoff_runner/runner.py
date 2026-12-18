@@ -279,17 +279,12 @@ def _redact(text: str, secrets: tuple[str, ...]) -> str:
 
 
 def _llama_log_settings(settings: dict[str, Any]) -> tuple[bool, int]:
-    """Return (enabled, per-run line cap) for llama.cpp history capture."""
-    raw_enabled = settings.get("llama_log_history")
-    enabled = True
-    if raw_enabled is not None:
-        enabled = str(raw_enabled).strip().lower() not in {
-            "0",
-            "",
-            "false",
-            "no",
-            "off",
-        }
+    """Return (always enabled, per-run line cap) for llama.cpp history capture.
+
+    llama-server output is always persisted with the active run; hiding the
+    Live output log window is a display preference only. Older installs may
+    still have a ``llama_log_history`` toggle stored, which is ignored.
+    """
     try:
         cap = int(str(settings.get("llama_log_max_lines") or 5000))
     except (TypeError, ValueError):
@@ -297,7 +292,7 @@ def _llama_log_settings(settings: dict[str, Any]) -> tuple[bool, int]:
     # The settings API enforces these bounds, but imported or migrated values
     # can bypass it: never let a stored value disable capture or blow up the
     # per-run history.
-    return enabled, max(100, min(cap, 100_000))
+    return True, max(100, min(cap, 100_000))
 
 
 def _tool_name(command: str) -> str:

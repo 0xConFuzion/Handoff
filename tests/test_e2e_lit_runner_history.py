@@ -162,3 +162,45 @@ def test_lit_approval_allow_runs_write_file_tool(e2e_page):
     assert (workdir / "out.txt").read_text(encoding="utf-8") == "hello from the model"
     run = app.store.last_run()
     assert run is not None and run["status"] == "success"
+
+
+def test_lit_live_output_separates_llama_logs_and_respects_window_setting(e2e_page):
+    page, app = e2e_page.page, e2e_page.app
+    app.store.set_settings({"engine": "preview", "llama_log_window": "1"})
+    page.goto(e2e_page.base + "/#runner")
+    page.wait_for_selector("runner-panel")
+    page.wait_for_selector("terminal-view #llamaLogWindow")
+    page.wait_for_timeout(400)
+
+    app.deps.manager.publish(
+        "log",
+        {
+            "ts": "2026-12-18T12:00:00",
+            "text": "main terminal line",
+            "stream": "stdout",
+            "item_id": 1,
+        },
+    )
+    app.deps.manager.publish(
+        "log",
+        {
+            "ts": "2026-12-18T12:00:01",
+            "text": "llama_model_loader: loaded meta data",
+            "stream": "llama",
+            "item_id": 1,
+        },
+    )
+
+    main_terminal = page.locator("terminal-view #terminal")
+    llama_terminal = page.locator("terminal-view #llamaTerminal")
+    _wait_contains(page, main_terminal, "main terminal line")
+    _wait_contains(page, llama_terminal, "llama_model_loader: loaded meta data")
+    assert "llama_model_loader" not in main_terminal.inner_text()
+    assert "main terminal line" not in llama_terminal.inner_text()
+    assert page.locator("terminal-view #llamaLogWindow").is_visible()
+
+    app.store.set_settings({"llama_log_window": "0"})
+    page.reload()
+    page.wait_for_selector("runner-panel")
+    page.wait_for_selector("terminal-view #llamaLogWindow", state="hidden")
+    assert not page.locator("terminal-view #llamaLogWindow").is_visible()

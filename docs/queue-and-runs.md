@@ -230,6 +230,12 @@ latest** pill counts new lines. Scroll to the bottom or press the pill to resume
 The terminal keeps at most 4,000 lines in memory. If output is omitted, open
 **History** for the full run.
 
+llama-server output streams in its own **llama.cpp logs** window below Live
+output instead of mixing into the main terminal. Toggle it in **Settings → Data
+& backups → Show llama.cpp log window**. Hiding the window is display-only:
+llama.cpp logs are always stored in the background with the run (bounded by
+**llama.cpp log lines**) and remain available in History.
+
 ### Completion
 
 When a run finishes:
@@ -257,8 +263,8 @@ History stores every run with:
 - working directory
 - per-file status, exit code, note, and timestamps
 - full stdout/stderr/system logs
-- llama.cpp server output from managed local runs (stream `llama`), when
-  **Keep llama.cpp server logs** is enabled in Data & backups
+- llama.cpp server output from managed local runs (stream `llama`), always
+  saved in the background
 
 ### Search and filters
 
