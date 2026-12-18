@@ -62,8 +62,37 @@ jobs:
       # parallel.
       - run: pytest -m "not e2e" -q -n auto --dist loadscope
 
-  # Fast PR coverage for the views that regressed recently; the full suite
-  # still runs on main, nightly, and dispatch.
+  frontend:
+    name: frontend · lit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Typecheck Lit/TypeScript source
+        working-directory: frontend
+        run: npm run typecheck
+      - name: Build Lit frontend
+        working-directory: frontend
+        run: npm run build
+      - name: Verify committed frontend/dist matches source
+        working-directory: frontend
+        run: |
+          if [ -n "$(git status --porcelain -- dist)" ]; then
+            git status --short -- dist
+            echo "frontend/dist is stale; run npm run build in frontend/ and commit dist/." >&2
+            exit 1
+          fi
+
+  # Fast PR coverage for the Lit frontend; the full e2e suite (including
+  # container tests) still runs on main, nightly, and dispatch.
   smoke:
     name: smoke · playwright
     runs-on: ubuntu-latest
@@ -77,7 +106,7 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - run: python -m playwright install --with-deps chromium
-      - run: pytest -q tests/test_e2e_lit_smoke.py
+      - run: pytest -q tests/test_e2e_lit_*.py
 
   e2e:
     name: e2e · playwright + containers

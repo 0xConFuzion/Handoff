@@ -22,7 +22,7 @@ Handoff Runner: a local Flask + SQLite app that runs ordered markdown handoffs t
 
 - Run pytest from the repo root. There is no packaging/install step; the root `conftest.py` puts the repo on `sys.path`.
 - `tests/conftest.py` patches `config` paths *before* importing `app`, so every test gets its own temp DB and directories. Never point tests at `./data` or `./handoffs`.
-- CI: PRs run unit tests on Python 3.10 plus a fixed Playwright smoke subset; `main`/nightly run unit on 3.10 and 3.14, the full e2e suite, and Docker builds.
+- CI: PRs run unit tests on Python 3.10, the Lit frontend typecheck/build plus committed-`dist/` check, and the Lit Playwright suites; `main`/nightly run unit on 3.10 and 3.14, the full e2e suite (Lit + containers), and Docker builds.
 
 ## Layout
 
