@@ -112,10 +112,10 @@ def _parse_mode_fields(data: dict[str, object]):
     return mode, importer, steps_mode, None
 
 
-def _merge_step_models(entry: dict, updates: object):
+def _merge_step_models(existing: object, updates: object):
     if not isinstance(updates, dict):
         return None, helpers.error("Step models must be an object.")
-    merged = dict(entry.get("step_models") or {})
+    merged = dict(existing) if isinstance(existing, dict) else {}
     for step_key, value in updates.items():
         validated_step_key, error = _validate_step_key(step_key)
         if error is not None:
@@ -188,8 +188,12 @@ def api_queue_files_patch(filename):
             deps.store.set_queue_model(filename, model or "", engine)
 
         if "step_models" in data:
+            replace_step_models = data.get("replace_step_models", False)
+            if not isinstance(replace_step_models, bool):
+                return helpers.error("replace_step_models must be a boolean.")
             refreshed = deps.store.get_queue_entry(filename) or {}
-            merged, problem = _merge_step_models(refreshed, data.get("step_models", {}))
+            existing = {} if replace_step_models else (refreshed.get("step_models") or {})
+            merged, problem = _merge_step_models(existing, data.get("step_models", {}))
             if problem is not None:
                 return problem
             deps.store.set_queue_step_models(filename, merged)
@@ -221,7 +225,11 @@ def api_queue_files_patch(filename):
         entry["model_engine"] = engine
 
     if "step_models" in data:
-        merged, problem = _merge_step_models(entry, data.get("step_models", {}))
+        replace_step_models = data.get("replace_step_models", False)
+        if not isinstance(replace_step_models, bool):
+            return helpers.error("replace_step_models must be a boolean.")
+        existing = {} if replace_step_models else (entry.get("step_models") or {})
+        merged, problem = _merge_step_models(existing, data.get("step_models", {}))
         if problem is not None:
             return problem
         entry["step_models"] = merged

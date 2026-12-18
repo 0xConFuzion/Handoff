@@ -130,3 +130,53 @@ def test_runner_validation(client):
     renamed = test_client.patch(f"/api/runners/{runner_id}", json={"name": "Renamed"})
     assert renamed.status_code == 200
     assert renamed.get_json()["runner"]["name"] == "Renamed"
+
+
+def test_patch_queue_file_replaces_step_models_scoped_by_runner(client):
+    test_client, app_module, _handoffs = client
+    test_client.post("/api/queue/rescan")
+    first = "a" * 16
+    second = "b" * 16
+    for key, model in ((first, "m1"), (second, "m2")):
+        response = test_client.post(
+            "/api/queue/step-model",
+            json={"filename": "a.md", "step_key": key, "model": model},
+        )
+        assert response.status_code == 200
+
+    response = test_client.patch(
+        "/api/queue/files/a.md",
+        json={
+            "model": "handoff-model",
+            "engine": "cli",
+            "replace_step_models": True,
+            "step_models": {second: {"model": "m2-new", "engine": "cli"}},
+        },
+    )
+    assert response.status_code == 200
+    entry = app_module.store.get_queue_entry("a.md")
+    assert entry["model"] == "handoff-model"
+    assert entry["model_engine"] == "cli"
+    assert entry["step_models"] == {second: {"model": "m2-new", "engine": "cli"}}
+
+    created = test_client.post("/api/runners", json={"name": "Scoped", "copy_from": "default"})
+    runner_id = created.get_json()["runner"]["id"]
+    response = test_client.patch(
+        f"/api/queue/files/a.md?runner_id={runner_id}",
+        json={"replace_step_models": True, "step_models": {}, "model": "runner-model"},
+    )
+    assert response.status_code == 200
+    runner_entry = next(
+        row for row in app_module.store.get_runner(runner_id)["queue"] if row["filename"] == "a.md"
+    )
+    assert runner_entry["model"] == "runner-model"
+    assert runner_entry["step_models"] == {}
+    assert app_module.store.get_queue_entry("a.md")["step_models"] == {
+        second: {"model": "m2-new", "engine": "cli"}
+    }
+
+    bad = test_client.patch(
+        "/api/queue/files/a.md",
+        json={"replace_step_models": "yes", "step_models": {}},
+    )
+    assert bad.status_code == 400

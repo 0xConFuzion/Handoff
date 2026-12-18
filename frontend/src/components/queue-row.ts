@@ -1,13 +1,13 @@
 import { LitElement, html, css, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { unsafeSVG } from 'lit/directives/unsafe-svg.js';
-import type { QueueFile, Step } from '../types/api';
+import type { ModelSuggestion, QueueFile, Step } from '../types/api';
 
 const ICONS: Record<string, string> = {
   play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/>',
-  steps: '<path d="M4 6h16M4 12h16M4 18h10"/>',
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
   more: '<path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="2.6"/>',
+  edit: '<path d="M4 20h4l10-10-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
 };
 
 function icon(name: string) {
@@ -26,6 +26,18 @@ function statusLabel(status?: string): string {
   if (status === 'running') return 'Running';
   if (status === 'skipped') return 'Skipped';
   return status || '';
+}
+
+function defaultModelForEngine(settings: Record<string, any>): string {
+  const engine = String(settings?.engine || '');
+  if (engine === 'api') return String(settings?.api_model || 'server default');
+  if (engine === 'opencode') return String(settings?.opencode_model || 'default model');
+  if (engine === 'local') {
+    const path = String(settings?.model_path || '');
+    return path ? path.split(/[\\/]/).pop() || path : 'no model selected';
+  }
+  if (engine === 'cli') return String(settings?.cli_model || 'engine default');
+  return 'not configurable';
 }
 
 @customElement('queue-row')
@@ -71,7 +83,7 @@ export class QueueRow extends LitElement {
     .icon-btn.run-btn { background:var(--accent); border-color:var(--accent); color:var(--accent-ink, #fff); }
     .icon-btn.run-btn:hover:not(:disabled) { background:var(--accent-hover, var(--accent)); }
     .icon-btn.run-btn:disabled { background:var(--surface, var(--bg)); color:var(--text-secondary); }
-    .parser-select { font-size:11.5px; padding:3px 6px; border-radius:6px; border:1px solid var(--border); background:var(--bg); color:var(--text); }
+    .parser-select, .model-input { font-size:11.5px; padding:4px 7px; border-radius:6px; border:1px solid var(--border); background:var(--bg); color:var(--text); }
     .switch { position:relative; display:inline-block; width:36px; height:20px; flex:none; }
     .switch input { opacity:0; width:0; height:0; }
     .slider { position:absolute; cursor:pointer; inset:0; background:rgba(120,120,128,.32); transition:.2s; border-radius:20px; }
@@ -80,7 +92,7 @@ export class QueueRow extends LitElement {
     input:checked + .slider:before { transform:translateX(16px); }
     .switch input:disabled + .slider { opacity:.5; cursor:not-allowed; }
     .row-menu-wrap { position:relative; display:inline-block; }
-    .row-menu { position:absolute; right:0; top:calc(100% + 5px); z-index:30; background:var(--surface, var(--bg)); border:1px solid var(--border); border-radius:10px; padding:5px 0; min-width:200px; box-shadow:var(--shadow-md, 0 8px 24px rgba(0,0,0,.18)); display:grid; }
+    .row-menu { position:absolute; right:0; top:calc(100% + 5px); z-index:30; background:var(--surface, var(--bg)); border:1px solid var(--border); border-radius:10px; padding:5px 0; min-width:205px; box-shadow:var(--shadow-md, 0 8px 24px rgba(0,0,0,.18)); display:grid; }
     .row-menu button { display:block; width:100%; text-align:left; padding:8px 12px; border:none; border-radius:0; background:transparent; color:var(--text); white-space:nowrap; font-size:12.5px; cursor:pointer; }
     .row-menu button:hover:not(:disabled) { background:var(--surface-2, rgba(120,120,128,.1)); }
     .row-menu button:disabled { opacity:.42; cursor:not-allowed; }
@@ -89,40 +101,33 @@ export class QueueRow extends LitElement {
     .subpanel-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
     .subpanel-head strong { font-size:12.5px; }
     .subpanel-meta { color:var(--text-secondary); font-size:11.5px; margin-left:6px; }
-    .btn-small { padding:4px 8px; border-radius:6px; border:1px solid var(--border); background:var(--bg); color:var(--text); cursor:pointer; font-size:11.5px; }
+    .btn-small { display:inline-flex; align-items:center; gap:5px; padding:4px 8px; border-radius:6px; border:1px solid var(--border); background:var(--bg); color:var(--text); cursor:pointer; font-size:11.5px; }
     .btn-small:hover:not(:disabled) { background:var(--surface-2); }
+    .btn-small svg { width:12px; height:12px; }
+    .model-config { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:9px 10px; border:1px solid var(--border); border-radius:9px; background:var(--surface, var(--bg)); }
+    .model-field { display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--text-secondary); min-width:0; }
+    .model-field input { width:220px; max-width:100%; }
+    .model-field.step-model input { width:190px; }
+    .model-hint { color:var(--text-tertiary); font-size:11px; }
+    .model-badge { padding:2px 6px; border-radius:5px; background:var(--amber-soft, rgba(255,149,0,.14)); color:var(--amber, #b25000); font-size:10.5px; font-weight:600; white-space:nowrap; }
     .preview-section { display:grid; gap:4px; }
     .preview-section-title { font-size:10.5px; font-weight:650; text-transform:uppercase; letter-spacing:.05em; color:var(--text-tertiary); margin-top:2px; }
-    .preview-item { display:flex; align-items:baseline; justify-content:space-between; gap:10px; padding:5px 0; border-bottom:1px solid var(--border); font-size:12px; }
+    .preview-item { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:6px 0; border-bottom:1px solid var(--border); font-size:12px; }
     .preview-item:last-child { border-bottom:none; }
+    .preview-item-main { min-width:0; display:grid; gap:2px; }
     .preview-title { font-weight:550; }
-    .preview-meta { color:var(--text-secondary); font-size:11px; white-space:nowrap; }
+    .preview-meta { color:var(--text-secondary); font-size:11px; }
+    .done-tag { color:var(--green, #248a3d); font-size:10.5px; font-weight:600; margin-left:4px; }
     .empty { color:var(--text-secondary); font-size:12px; padding:4px 0; }
     .error { color:var(--red, #d70015); font-size:12px; }
-    .steps-editor { display:grid; grid-template-columns:170px minmax(0, 1fr); gap:12px; }
-    .actions-palette { border:1px solid var(--border); border-radius:9px; padding:8px; background:var(--surface, var(--bg)); display:grid; gap:6px; align-content:start; }
-    .actions-palette-title { font-weight:650; font-size:11.5px; color:var(--text-secondary); margin-bottom:2px; }
-    .actions-palette .btn-small { width:100%; text-align:left; }
-    .edit-steps-list { border:1px dashed var(--border-strong, var(--border)); border-radius:9px; padding:8px; min-height:80px; display:grid; gap:6px; align-content:start; }
-    .step-edit-row { padding:7px 9px; border:1px solid var(--border); border-radius:7px; margin:0; background:var(--bg); cursor:grab; }
-    .step-edit-title { font-weight:600; font-size:12px; }
-    .step-edit-meta { font-size:11px; color:var(--text-secondary); margin-top:2px; }
-    .danger-zone { margin-top:4px; padding:7px 9px; border:1px dashed rgba(215,0,21,.4); border-radius:7px; background:var(--red-soft, rgba(255,59,48,.08)); color:var(--red, #d70015); font-weight:600; font-size:11.5px; text-align:center; }
-    .steps-panel { gap:12px; }
-    .steps-section { display:grid; gap:6px; }
-    .steps-section-title { font-size:10.5px; font-weight:650; text-transform:uppercase; letter-spacing:.05em; color:var(--text-tertiary); }
-    .steps-list { display:grid; gap:6px; }
-    .step-row { display:flex; align-items:flex-start; gap:9px; padding:7px 9px; border-radius:8px; background:var(--surface, var(--bg)); border:1px solid var(--border); }
-    .step-dot { width:7px; height:7px; border-radius:50%; background:var(--accent); margin-top:5px; flex:none; opacity:.8; }
-    .step-body { flex:1; min-width:0; }
-    .step-title { font-weight:600; font-size:12px; }
-    .step-meta { font-size:11px; color:var(--text-secondary); margin-top:2px; }
-    .step-excerpt { margin-top:6px; padding-left:9px; border-left:2px solid var(--border); color:var(--text-secondary); font-size:11px; display:grid; gap:2px; overflow-wrap:anywhere; }
     @media (max-width: 760px) {
       .task-head { flex-wrap:wrap; align-items:flex-start; }
       .task-main { flex-basis:calc(100% - 80px); }
       .task-actions { width:100%; justify-content:flex-end; padding-top:2px; }
-      .steps-editor { grid-template-columns:1fr; }
+      .model-config { align-items:stretch; }
+      .model-field { flex-direction:column; align-items:flex-start; }
+      .model-field input { width:100%; }
+      .preview-item { align-items:flex-start; flex-direction:column; }
     }
   `;
 
@@ -130,26 +135,25 @@ export class QueueRow extends LitElement {
   @property({ type: Number }) index = 0;
   @property({ type: Number }) total = 0;
   @property({ type: Boolean }) isRunning = false;
+  @property({ attribute: false }) modelSettings: Record<string, any> = {};
+  @property({ attribute: false }) modelSuggestions: ModelSuggestion[] = [];
 
   @state() private menuOpen = false;
-  private showSteps = false;
   private showPreview = false;
   private dragging = false;
   private dragOver = false;
-  private editStepsMode = false;
-  private stepsLocal: Step[] = [];
 
   private relTime(ts?: string) {
     if (!ts) return '';
     const d = new Date(ts);
     const diff = Date.now() - d.getTime();
-    const s = Math.floor(diff/1000);
+    const s = Math.floor(diff / 1000);
     if (s < 60) return `${s}s ago`;
-    const m = Math.floor(s/60);
+    const m = Math.floor(s / 60);
     if (m < 60) return `${m}m ago`;
-    const h = Math.floor(m/60);
+    const h = Math.floor(m / 60);
     if (h < 24) return `${h}h ago`;
-    const day = Math.floor(h/24);
+    const day = Math.floor(h / 24);
     return `${day}d ago`;
   }
 
@@ -170,12 +174,6 @@ export class QueueRow extends LitElement {
     this.requestUpdate();
   };
 
-  updated(changedProperties: Map<string, unknown>) {
-    if (changedProperties.has('file')) {
-      this.stepsLocal = (this.file.steps || []).map((s) => ({ ...s }));
-    }
-  }
-
   private move(dir: 'up' | 'down') {
     this.dispatchEvent(new CustomEvent('queue-row-move', { detail: { dir, filename: this.file.filename }, bubbles: true, composed: true }));
   }
@@ -193,13 +191,17 @@ export class QueueRow extends LitElement {
     this.dispatchEvent(new CustomEvent('queue-row-run', { detail: { filename: this.file.filename }, bubbles: true, composed: true }));
   }
 
+  private editFile() {
+    this.dispatchEvent(new CustomEvent('queue-row-edit', { detail: { filename: this.file.filename }, bubbles: true, composed: true }));
+  }
+
   private openMenu() {
     this.menuOpen = !this.menuOpen;
     this.requestUpdate();
     this.dispatchEvent(new CustomEvent('queue-row-menu', { detail: { filename: this.file.filename, open: this.menuOpen }, bubbles: true, composed: true }));
   }
 
-  private menuAction(action: 'preview' | 'edit' | 'github-readonly' | 'up' | 'down' | 'delete') {
+  private menuAction(action: 'preview' | 'edit' | 'mode' | 'github-readonly' | 'up' | 'down' | 'delete') {
     this.menuOpen = false;
     this.requestUpdate();
     const detail = { filename: this.file.filename };
@@ -207,6 +209,12 @@ export class QueueRow extends LitElement {
       this.dispatchEvent(new CustomEvent('queue-row-preview', { detail, bubbles: true, composed: true }));
     } else if (action === 'edit') {
       this.dispatchEvent(new CustomEvent('queue-row-edit', { detail, bubbles: true, composed: true }));
+    } else if (action === 'mode') {
+      this.dispatchEvent(new CustomEvent('queue-row-set-mode', {
+        detail: { ...detail, mode: this.file.mode === 'steps' ? 'single' : 'steps' },
+        bubbles: true,
+        composed: true,
+      }));
     } else if (action === 'github-readonly') {
       this.dispatchEvent(new CustomEvent('queue-row-github-readonly', {
         detail: { ...detail, enabled: !this.file.githubReadonly },
@@ -220,11 +228,6 @@ export class QueueRow extends LitElement {
     } else if (action === 'delete') {
       this.deleteFile();
     }
-  }
-
-  private toggleSteps() {
-    this.showSteps = !this.showSteps;
-    this.requestUpdate();
   }
 
   private togglePreview() {
@@ -283,201 +286,127 @@ export class QueueRow extends LitElement {
     this.dispatchEvent(new CustomEvent('queue-row-drag-end', { detail: { filename: this.file.filename }, bubbles: true, composed: true }));
   }
 
-  private toggleEditSteps() {
-    this.editStepsMode = !this.editStepsMode;
-    this.requestUpdate();
+  private modelEditingEnabled(): boolean {
+    return Boolean(
+      this.modelSettings?.enable_step_models &&
+      this.modelSettings?.model_supported
+    );
   }
 
-  private onStepDragStart(e: DragEvent, key: string) {
-    e.stopPropagation();
-    e.dataTransfer!.effectAllowed = 'move';
-    e.dataTransfer!.setData('text/plain', `step:${key}`);
+  private activeEngine(): string {
+    return String(this.modelSettings?.engine || '');
   }
 
-  private onStepDragOver(e: DragEvent) {
-    e.stopPropagation();
-    e.preventDefault();
-    e.dataTransfer!.dropEffect = 'move';
+  private engineForModel(value: string): string {
+    const match = this.modelSuggestions.find((entry) => entry.value === value);
+    return match ? match.engine : '';
   }
 
-  private onStepDrop(e: DragEvent, targetKey?: string, insertBefore = true) {
-    e.preventDefault();
-    e.stopPropagation();
-    const data = e.dataTransfer?.getData('text/plain') || '';
-    if (data.startsWith('action:')) {
-      const actionId = data.split(':')[1];
-      this.insertAction(actionId, targetKey, insertBefore);
-    } else if (data.startsWith('step:')) {
-      const fromKey = data.split(':')[1];
-      if (targetKey && fromKey !== targetKey) {
-        this.reorderSteps(fromKey, targetKey);
-      }
-    }
-    this.requestUpdate();
+  private ignoredBadge(engine?: string) {
+    const active = this.activeEngine();
+    if (!engine || !active || engine === active) return nothing;
+    return html`<span class="model-badge" title="Saved for another engine; ignored while running the current engine">ignored · ${engine}</span>`;
   }
 
-  private onDangerDrop(e: DragEvent) {
-    e.preventDefault();
-    e.stopPropagation();
-    const data = e.dataTransfer?.getData('text/plain') || '';
-    if (data.startsWith('step:')) {
-      const key = data.split(':')[1];
-      const step = this.stepsLocal.find((s) => s.key === key);
-      const title = step?.title || 'this step';
-      if (confirm(`Remove "${title}"? This cannot be undone.`)) {
-        this.removeStep(key);
-      }
-    }
-    this.requestUpdate();
+  private changeHandoffModel(e: Event) {
+    const value = (e.target as HTMLInputElement).value.trim();
+    const engine = value && value === (this.file.model || '')
+      ? (this.file.modelEngine || '')
+      : this.engineForModel(value);
+    this.dispatchEvent(new CustomEvent('queue-row-model-change', {
+      detail: { filename: this.file.filename, model: value, engine },
+      bubbles: true,
+      composed: true,
+    }));
   }
 
-  private removeStep(key: string) {
-    const arr = this.stepsLocal.filter((s) => s.key !== key);
-    this.stepsLocal = arr;
-    this.dispatchEvent(new CustomEvent('queue-row-steps-update', { detail: { filename: this.file.filename, steps: this.stepsLocal }, bubbles: true, composed: true }));
-    window.dispatchEvent(new CustomEvent('toast', { detail: { message: 'Step removed' }, bubbles: true, composed: true }));
+  private changeStepModel(stepKey: string, e: Event) {
+    const value = (e.target as HTMLInputElement).value.trim();
+    const saved = this.file.stepModels?.[stepKey];
+    const engine = value && saved && saved.model === value
+      ? (saved.engine || '')
+      : this.engineForModel(value);
+    this.dispatchEvent(new CustomEvent('queue-row-step-model-change', {
+      detail: { filename: this.file.filename, stepKey, model: value, engine },
+      bubbles: true,
+      composed: true,
+    }));
   }
 
-  private insertAction(actionId: string, targetKey?: string, insertBefore = true) {
-    const newStep: Step = {
-      index: 0,
-      title: actionId === 'backup' ? 'Backup checkpoint' : actionId === 'agent-change' ? 'Change Agent' : 'Custom Action',
-      key: `action-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      kind: 'action',
-      completed: false,
-      start_line: 0,
-      end_line: 0,
-      section: 'Actions',
-      excerpt: '',
-      modelOverride: actionId === 'agent-change' ? 'agent' : undefined,
-    };
-    const arr = [...this.stepsLocal];
-    if (!targetKey) {
-      arr.push(newStep);
-    } else {
-      const idx = arr.findIndex((s) => s.key === targetKey);
-      const insertIdx = insertBefore ? idx : idx + 1;
-      if (idx !== -1) arr.splice(insertIdx >= 0 ? insertIdx : 0, 0, newStep);
-      else arr.push(newStep);
-    }
-    this.stepsLocal = arr;
-    this.dispatchEvent(new CustomEvent('queue-row-steps-update', { detail: { filename: this.file.filename, steps: this.stepsLocal }, bubbles: true, composed: true }));
-  }
-
-  private reorderSteps(fromKey: string, targetKey: string) {
-    const arr = [...this.stepsLocal];
-    const fromIdx = arr.findIndex((s) => s.key === fromKey);
-    const toIdx = arr.findIndex((s) => s.key === targetKey);
-    if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
-    const [moved] = arr.splice(fromIdx, 1);
-    const insertIdx = fromIdx < toIdx ? toIdx - 1 : toIdx;
-    arr.splice(insertIdx, 0, moved);
-    this.stepsLocal = arr;
-    this.dispatchEvent(new CustomEvent('queue-row-steps-update', { detail: { filename: this.file.filename, steps: this.stepsLocal }, bubbles: true, composed: true }));
-  }
-
-  private renderPreview(sections: [string, Step[]][], steps: Step[]) {
+  private modelOptionsList(listId: string) {
     return html`
-      <div class="subpanel preview">
-        <div class="subpanel-head">
-          <div>
-            <strong>Task preview</strong>
-            ${this.file.runnerId ? html`<span class="subpanel-meta">Runner: ${this.file.runnerId}</span>` : nothing}
-          </div>
-          <button class="btn-small" type="button" @click=${this.toggleEditSteps}>${this.editStepsMode ? 'Done' : 'Edit steps'}</button>
-        </div>
-        ${(this.file as any).stepsError ? html`<div class="error">Error: ${(this.file as any).stepsError}</div>` : nothing}
-        ${this.editStepsMode
-          ? html`
-              <div class="steps-editor">
-                <div class="actions-palette">
-                  <div class="actions-palette-title">Insert actions</div>
-                  ${['backup', 'agent-change', 'custom'].map((id) => html`
-                    <button
-                      class="btn-small"
-                      type="button"
-                      draggable="true"
-                      @dragstart=${(e: DragEvent) => {
-                        e.stopPropagation();
-                        e.dataTransfer!.effectAllowed = 'move';
-                        e.dataTransfer!.setData('text/plain', `action:${id}`);
-                      }}
-                      @click=${() => this.insertAction(id)}
-                    >${id === 'backup' ? 'Backup checkpoint' : id === 'agent-change' ? 'Change agent' : 'Custom action'}</button>
-                  `)}
-                </div>
-                <div class="edit-steps-list" @dragover=${this.onStepDragOver} @drop=${(e: DragEvent) => this.onStepDrop(e)}>
-                  ${this.stepsLocal.length
-                    ? this.stepsLocal.map((s) => html`
-                        <div
-                          class="step-edit-row"
-                          draggable="true"
-                          @dragstart=${(e: DragEvent) => this.onStepDragStart(e, s.key)}
-                          @dragover=${this.onStepDragOver}
-                          @drop=${(e: DragEvent) => this.onStepDrop(e, s.key, true)}
-                        >
-                          <div class="step-edit-title">${s.title}</div>
-                          <div class="step-edit-meta">${s.kind} · lines ${s.start_line}–${s.end_line}${s.modelOverride ? ` · model: ${s.modelOverride}` : ''}</div>
-                        </div>
-                      `)
-                    : html`<div class="empty">No steps detected</div>`}
-                  <div class="danger-zone" @dragover=${this.onStepDragOver} @drop=${this.onDangerDrop}>Drop a step here to remove it</div>
-                </div>
-              </div>
-            `
-          : steps.length
-            ? sections.map(([sectionName, secSteps]) => html`
-                <div class="preview-section">
-                  <div class="preview-section-title">${sectionName}</div>
-                  ${secSteps.map((s) => html`
-                    <div class="preview-item">
-                      <span class="preview-title">${s.title}</span>
-                      <span class="preview-meta">lines ${s.start_line}–${s.end_line} · ${s.kind}${s.modelOverride ? ` · model: ${s.modelOverride}` : ''}</span>
-                    </div>
-                  `)}
-                </div>
-              `)
-            : html`<div class="empty">No steps detected</div>`}
-      </div>
-    `;
-  }
-
-  private renderSteps(sections: [string, Step[]][]) {
-    return html`
-      <div class="subpanel steps">
-        <div class="subpanel-head">
-          <strong>Parsed steps</strong>
-          <span class="subpanel-meta">${this.file.stepsMode ? `Parser: ${this.file.stepParser || 'auto'}` : 'Single handoff'}</span>
-        </div>
-        ${sections.map(([sectionName, secSteps]) => html`
-          <div class="steps-section">
-            <div class="steps-section-title">${sectionName}</div>
-            <div class="steps-list">
-              ${secSteps.map((s) => {
-                const excerptLines = (s.excerpt || '').split('\n').filter((line) => line.trim());
-                return html`
-                  <div class="step-row">
-                    <span class="step-dot"></span>
-                    <div class="step-body">
-                      <div class="step-title">${s.title}${s.completed ? ' ✓' : ''}</div>
-                      <div class="step-meta">${s.kind} · lines ${s.start_line}–${s.end_line}</div>
-                      ${excerptLines.length
-                        ? html`<div class="step-excerpt">${excerptLines.map((line) => html`<div>${line}</div>`)}</div>`
-                        : nothing}
-                    </div>
-                  </div>
-                `;
-              })}
-            </div>
-          </div>
+      <datalist id=${listId}>
+        ${this.modelSuggestions.map((entry) => html`
+          <option value=${entry.value}>${entry.engine ? `${entry.engine}` : ''}</option>
         `)}
-      </div>
+      </datalist>
     `;
   }
 
-  render() {
-    if (!this.file) return html``;
-    const steps = this.file.steps || [];
+  private renderModelConfig(steps: Step[]) {
+    if (!this.modelSettings?.enable_step_models) return nothing;
+    if (!this.modelSettings?.model_supported) {
+      return html`<div class="model-hint">Model overrides are not available for this engine.</div>`;
+    }
+    const active = this.activeEngine();
+    const fallback = defaultModelForEngine(this.modelSettings);
+    const listId = `queue-row-models-${this.file.filename.replace(/[^a-zA-Z0-9_-]+/g, '-')}`;
+    const ownValue = this.file.model || '';
+    const ownEngine = this.file.modelEngine || '';
+    const stepList = steps.length
+      ? steps.map((step) => {
+          const saved = this.file.stepModels?.[step.key];
+          const value = saved?.model || '';
+          const placeholder = `Default · ${ownValue || fallback}`;
+          return html`
+            <div class="preview-item">
+              <div class="preview-item-main">
+                <span class="preview-title">${step.index + 1}. ${step.title}</span>
+                <span class="preview-meta">${step.kind} · lines ${step.start_line}–${step.end_line}${step.completed ? ' · completed' : ''}${step.modelOverride ? ` · ${step.modelOverride}` : ''}</span>
+              </div>
+              <label class="model-field step-model">
+                <span>Model</span>
+                <input
+                  class="model-input"
+                  type="text"
+                  list=${listId}
+                  spellcheck="false"
+                  .value=${value}
+                  placeholder=${placeholder}
+                  ?disabled=${this.isRunning}
+                  @change=${(e: Event) => this.changeStepModel(step.key, e)}
+                >
+                ${this.ignoredBadge(saved?.engine || '')}
+              </label>
+            </div>
+          `;
+        })
+      : [html`<div class="empty">No tasks detected; this handoff runs as one step.</div>`];
+    return html`
+      <div class="model-config">
+        <label class="model-field">
+          <span>Handoff model</span>
+          <input
+            class="model-input"
+            type="text"
+            list=${listId}
+            spellcheck="false"
+            .value=${ownValue}
+            placeholder=${`Default · ${fallback}`}
+            ?disabled=${this.isRunning}
+            @change=${this.changeHandoffModel}
+          >
+          ${this.ignoredBadge(ownEngine || '')}
+        </label>
+        <span class="model-hint">Applies to all steps unless overridden below${active ? ` · engine ${active}` : ''}.</span>
+      </div>
+      ${this.file.stepsError ? html`<div class="error">Error: ${this.file.stepsError}</div>` : nothing}
+      ${steps.length ? html`<div class="preview-section">${stepList}</div>` : stepList[0]}
+      ${this.modelOptionsList(listId)}
+    `;
+  }
+
+  private renderPreview(steps: Step[]) {
     const sectionMap = new Map<string, Step[]>();
     for (const s of steps) {
       const key = s.section?.trim() || 'General';
@@ -485,6 +414,46 @@ export class QueueRow extends LitElement {
       sectionMap.get(key)!.push(s);
     }
     const sections = Array.from(sectionMap.entries());
+    const canEditModels = Boolean(this.modelSettings?.enable_step_models && this.modelSettings?.model_supported);
+    const sectionsHtml = sections.length
+      ? sections.map(([sectionName, secSteps]) => html`
+          <div class="preview-section">
+            <div class="preview-section-title">${sectionName}</div>
+            ${secSteps.map((s) => html`
+              <div class="preview-item">
+                <div class="preview-item-main">
+                  <span class="preview-title">${s.index + 1}. ${s.title}${s.completed ? html`<span class="done-tag">Done</span>` : nothing}</span>
+                  <span class="preview-meta">${s.kind} · lines ${s.start_line}–${s.end_line}</span>
+                </div>
+              </div>
+            `)}
+          </div>
+        `)
+      : html`<div class="empty">No tasks detected; this handoff runs as one step.</div>`;
+    return html`
+      <div class="subpanel preview">
+        <div class="subpanel-head">
+          <div>
+            <strong>Tasks &amp; models</strong>
+            <span class="subpanel-meta">${steps.length} task${steps.length === 1 ? '' : 's'}</span>
+          </div>
+          <button class="btn-small" type="button" @click=${this.editFile} ?disabled=${this.isRunning}>
+            ${icon('edit')}Edit handoff…
+          </button>
+        </div>
+        ${canEditModels
+          ? this.renderModelConfig(steps)
+          : html`
+              ${this.renderModelConfig(steps)}
+              ${sectionsHtml}
+            `}
+      </div>
+    `;
+  }
+
+  render() {
+    if (!this.file) return html``;
+    const steps = this.file.steps || [];
     const classes = [
       'task',
       !this.file.enabled ? 'paused' : '',
@@ -567,17 +536,9 @@ export class QueueRow extends LitElement {
             <button
               class="icon-btn"
               type="button"
-              @click=${this.toggleSteps}
-              title="Toggle steps"
-              aria-label="Toggle steps"
-              aria-expanded=${this.showSteps ? 'true' : 'false'}
-            >${icon('steps')}</button>
-            <button
-              class="icon-btn"
-              type="button"
               @click=${this.togglePreview}
-              title="Preview tasks"
-              aria-label="Preview tasks"
+              title="Tasks & models"
+              aria-label="Tasks & models"
               aria-expanded=${this.showPreview ? 'true' : 'false'}
             >${icon('eye')}</button>
             <span class="row-menu-wrap">
@@ -593,8 +554,11 @@ export class QueueRow extends LitElement {
               ${this.menuOpen
                 ? html`
                     <div class="row-menu" role="menu">
-                      <button role="menuitem" type="button" @click=${() => this.menuAction('preview')}>Preview</button>
-                      <button role="menuitem" type="button" @click=${() => this.menuAction('edit')} ?disabled=${this.isRunning}>Edit</button>
+                      <button role="menuitem" type="button" @click=${() => this.menuAction('preview')}>Preview content</button>
+                      <button role="menuitem" type="button" @click=${() => this.menuAction('edit')} ?disabled=${this.isRunning}>Edit handoff &amp; models…</button>
+                      <button role="menuitem" type="button" @click=${() => this.menuAction('mode')} ?disabled=${this.isRunning}>
+                        ${this.file.mode === 'steps' ? 'Run as single handoff' : 'Run as steps'}
+                      </button>
                       <button role="menuitem" type="button" @click=${() => this.menuAction('github-readonly')} ?disabled=${this.isRunning}>
                         GitHub read-only: ${this.file.githubReadonly ? 'on' : 'off'}
                       </button>
@@ -607,8 +571,7 @@ export class QueueRow extends LitElement {
             </span>
           </div>
         </div>
-        ${this.showPreview ? this.renderPreview(sections, steps) : nothing}
-        ${this.showSteps ? this.renderSteps(sections) : nothing}
+        ${this.showPreview ? this.renderPreview(steps) : nothing}
       </div>
     `;
   }

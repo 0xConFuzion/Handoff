@@ -13,7 +13,7 @@ import {
   selectRunner,
 } from '../state/runners-state';
 import { runnerActions, runnerState } from '../state/runner-state';
-import type { QueueFile, Step } from '../types/api';
+import type { ModelSuggestion, QueueFile, Step, StepModelOverride } from '../types/api';
 
 type UploadEntry = { name: string; content: string; title: string; tasks: number | null; error: string };
 type UploadDialog = {
@@ -31,6 +31,27 @@ type FileDialog = {
   loading: boolean;
   saving: boolean;
   error: string;
+};
+type EditDialog = {
+  filename: string;
+  content: string;
+  originalContent: string;
+  loading: boolean;
+  saving: boolean;
+  error: string;
+  mode: 'single' | 'steps';
+  stepsImporter: string;
+  parser: string;
+  enabled: boolean;
+  model: string;
+  modelEngine: string;
+  rawModel: string;
+  parsedSteps: Step[];
+  stepInputs: Record<string, string>;
+  savedStepModels: Record<string, StepModelOverride>;
+  reparsing: boolean;
+  parseError: string;
+  droppedOverrides: string[];
 };
 type ImportTaskRow = {
   index: number;
@@ -96,6 +117,18 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10240 ? 1 : 0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function defaultModelForEngine(settings: Record<string, any>): string {
+  const engine = String(settings?.engine || '');
+  if (engine === 'api') return String(settings?.api_model || 'server default');
+  if (engine === 'opencode') return String(settings?.opencode_model || 'default model');
+  if (engine === 'local') {
+    const path = String(settings?.model_path || '');
+    return path ? path.split(/[\\/]/).pop() || path : 'no model selected';
+  }
+  if (engine === 'cli') return String(settings?.cli_model || 'engine default');
+  return 'not configurable';
 }
 
 function importKindLabel(kind: string): string {
@@ -187,6 +220,22 @@ export class QueuePanel extends LitElement {
     .switch-row label { display:inline-flex; align-items:center; gap:6px; font-size:12px; }
     pre.content { margin:0; padding:12px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2, var(--bg)); white-space:pre-wrap; overflow-wrap:anywhere; max-height:55vh; overflow:auto; font-family:var(--mono, ui-monospace, monospace); font-size:12.5px; }
     .hint { font-size:12px; color:var(--text-secondary); }
+    .model-badge { padding:2px 6px; border-radius:5px; background:var(--amber-soft, rgba(255,149,0,.14)); color:var(--amber, #b25000); font-size:10.5px; font-weight:600; white-space:nowrap; }
+    .edit-state-grid { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:10px; align-items:end; }
+    .edit-state-grid .check-field { display:flex; align-items:center; gap:7px; font-size:12.5px; color:var(--text); padding:8px 0; }
+    .check-field input { accent-color:var(--accent); }
+    .model-edit-field input { max-width:420px; }
+    .model-edit-line { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .edit-steps-section { border:1px solid var(--border); border-radius:10px; padding:12px; display:grid; gap:9px; background:var(--surface-2, rgba(120,120,128,.05)); }
+    .edit-steps-head { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
+    .edit-steps-head strong { font-size:12.5px; }
+    .edit-steps-head .hint { margin-left:6px; }
+    .edit-step-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 10px; border:1px solid var(--border); border-radius:8px; background:var(--surface, var(--bg)); }
+    .edit-step-main { min-width:0; display:grid; gap:2px; }
+    .edit-step-main strong { font-size:12px; font-weight:600; }
+    .edit-step-main span { font-size:11px; color:var(--text-secondary); }
+    .edit-step-model { flex:none; display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--text-secondary); }
+    .edit-step-model input { width:210px; max-width:100%; }
     .filter { display:none; }
     @media (max-width: 760px) {
       :host { padding:0 14px 64px; }
@@ -198,6 +247,9 @@ export class QueuePanel extends LitElement {
       .runner-select { flex:1; min-width:0; }
       .list-count { margin-left:0; }
       .search { max-width:none; }
+      .edit-state-grid { grid-template-columns:1fr; }
+      .edit-step-row { align-items:flex-start; flex-direction:column; }
+      .edit-step-model, .edit-step-model input { width:100%; }
     }
   `;
   @state() loading = true;
@@ -209,7 +261,10 @@ export class QueuePanel extends LitElement {
   @state() uploadDialog: UploadDialog | null = null;
   @state() newDialog: NewDialog | null = null;
   @state() fileDialog: FileDialog | null = null;
+  @state() editDialog: EditDialog | null = null;
   @state() importDialog: ImportDialog | null = null;
+  @state() modelSettings: Record<string, any> = {};
+  @state() modelSuggestions: ModelSuggestion[] = [];
   private unsubscribeQueue?: () => void;
   private unsubscribeRunners?: () => void;
   private unsubscribeRunner?: () => void;
@@ -264,7 +319,7 @@ export class QueuePanel extends LitElement {
       this.runnerMenuOpen = false;
       return;
     }
-    if (this.uploadDialog || this.newDialog || this.fileDialog || this.importDialog) {
+    if (this.uploadDialog || this.newDialog || this.fileDialog || this.editDialog || this.importDialog) {
       this.closeDialogs();
     }
   };
@@ -337,19 +392,138 @@ export class QueuePanel extends LitElement {
     await loadRunners();
     const activeId = this.currentRunnerId();
     queueState.setActiveRunner(activeId);
-    await this.loadQueue(activeId);
+    await Promise.all([this.loadModelContext(activeId), this.loadQueue(activeId)]);
+  }
+
+  private async loadModelContext(runnerId: string) {
+    try {
+      const settings = await api.getSettingsValues(runnerId);
+      this.modelSettings = settings || {};
+      if (!settings?.enable_step_models) {
+        this.modelSuggestions = [];
+        return;
+      }
+      const enginesByValue = new Map<string, Set<string>>();
+      const add = (entries: any[], key: string, engine: string) => {
+        for (const entry of entries || []) {
+          const value = typeof entry === 'string' ? entry : String(entry?.[key] || '');
+          if (!value) continue;
+          if (!enginesByValue.has(value)) enginesByValue.set(value, new Set());
+          enginesByValue.get(value)!.add(engine);
+        }
+      };
+      const activeEngine = String(settings.engine || '');
+      const all = Boolean(settings.step_models_all_engines);
+      const tasks: Promise<any>[] = [];
+      if (all || activeEngine === 'opencode') {
+        tasks.push(api.getOpenCodeModels().then((data) => add(data?.models || [], 'id', 'opencode')).catch(() => {}));
+      }
+      if (all || activeEngine === 'api') {
+        tasks.push(
+          api.getLocalApiModels(String(settings.api_base_url || ''), '')
+            .then((data) => add(data?.models || [], 'id', 'api'))
+            .catch(() => {})
+        );
+      }
+      if (all || activeEngine === 'local') {
+        tasks.push(api.getGgufModels().then((data) => add(data?.models || [], 'path', 'local')).catch(() => {}));
+      }
+      await Promise.all(tasks);
+      this.modelSuggestions = Array.from(enginesByValue, ([value, engines]) => {
+        let engine = '';
+        if (!engines.has(activeEngine) && engines.size === 1) engine = Array.from(engines)[0];
+        return { value, engine };
+      }).sort((a, b) => a.value.localeCompare(b.value));
+    } catch {
+      this.modelSettings = {};
+      this.modelSuggestions = [];
+    }
   }
 
   private async refreshQueue() {
     await loadRunners();
-    await this.loadQueue(this.currentRunnerId());
+    const runnerId = this.currentRunnerId();
+    await Promise.all([this.loadModelContext(runnerId), this.loadQueue(runnerId)]);
     this.toast('Queue refreshed.', 'info');
   }
 
+  private engineForModel(value: string): string {
+    const match = this.modelSuggestions.find((entry) => entry.value === value);
+    return match ? match.engine : '';
+  }
+
+  private ignoredEngineBadge(engine: string) {
+    const active = String(this.modelSettings?.engine || '');
+    if (!engine || !active || engine === active) return nothing;
+    return html`<span class="model-badge" title="Saved for another engine; ignored while running the current engine">ignored · ${engine}</span>`;
+  }
+
+  private updateQueueFile(filename: string, patch: Partial<QueueFile>) {
+    const runnerId = this.currentRunnerId();
+    const files = queueState.getFiles(runnerId).map((file) =>
+      file.filename === filename ? { ...file, ...patch } : file
+    );
+    queueState.setFiles(files, runnerId);
+  }
+
+  private async handleModelChange(e: CustomEvent) {
+    const { filename, model, engine } = e.detail as { filename: string; model: string; engine: string };
+    const runnerId = this.currentRunnerId();
+    try {
+      await api.setHandoffModel(filename, model, engine, runnerId);
+      this.updateQueueFile(filename, { model, modelEngine: engine });
+      this.toast(model ? 'Handoff model override saved' : 'Handoff model override cleared');
+    } catch (error: any) {
+      trackAction('set_model_override', { ok: false, error });
+      this.toast(error?.message || 'Could not save the model override.', 'error');
+      await this.loadQueue(runnerId);
+    }
+  }
+
+  private async handleStepModelChange(e: CustomEvent) {
+    const { filename, stepKey, model, engine } = e.detail as {
+      filename: string;
+      stepKey: string;
+      model: string;
+      engine: string;
+    };
+    const runnerId = this.currentRunnerId();
+    try {
+      const data = await api.setStepModel(filename, stepKey, model, engine, runnerId);
+      const current = queueState.getFiles(runnerId).find((file) => file.filename === filename);
+      const stepModels = data?.steps && typeof data.steps === 'object'
+        ? data.steps
+        : { ...(current?.stepModels || {}), ...(model ? { [stepKey]: { model, engine } } : {}) };
+      if (!model && data?.steps == null && stepModels[stepKey]) delete stepModels[stepKey];
+      this.updateQueueFile(filename, { stepModels });
+      this.toast(model ? 'Step model override saved' : 'Step model override cleared');
+    } catch (error: any) {
+      trackAction('set_step_model_override', { ok: false, error });
+      this.toast(error?.message || 'Could not save the step model override.', 'error');
+      await this.loadQueue(runnerId);
+    }
+  }
+
+  private async handleModeChange(e: CustomEvent) {
+    const { filename, mode } = e.detail as { filename: string; mode: 'single' | 'steps' };
+    const runnerId = this.currentRunnerId();
+    try {
+      await api.setFileMode(filename, mode, runnerId);
+      this.updateQueueFile(filename, { mode, stepsMode: mode === 'steps' });
+      this.toast(mode === 'steps' ? 'Handoff will run as steps' : 'Handoff will run as one handoff');
+    } catch (error: any) {
+      trackAction('queue_set_mode', { ok: false, error });
+      this.toast(error?.message || 'Could not update the run mode.', 'error');
+      await this.loadQueue(runnerId);
+    }
+  }
+
   private closeDialogs() {
+    if (this.editDialog?.saving) return;
     this.uploadDialog = null;
     this.newDialog = null;
     this.fileDialog = null;
+    this.editDialog = null;
     this.importDialog = null;
   }
 
@@ -470,14 +644,254 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private async handleStepsUpdate(e: CustomEvent) {
-    const { filename, steps } = e.detail as { filename: string; steps: Step[] };
+  private updateEdit(partial: Partial<EditDialog>) {
+    if (!this.editDialog) return;
+    this.editDialog = { ...this.editDialog, ...partial };
+  }
+
+  private closeEditDialog() {
+    if (this.editDialog?.saving) return;
+    this.editDialog = null;
+  }
+
+  private migrateStepInputs(
+    oldSteps: Step[],
+    newSteps: Step[],
+    oldInputs: Record<string, string>
+  ): { inputs: Record<string, string>; dropped: string[] } {
+    const inputs: Record<string, string> = {};
+    const newKeys = new Set(newSteps.map((step) => step.key));
+    const usedNew = new Set<string>();
+    for (const step of newSteps) {
+      if (oldInputs[step.key] !== undefined) {
+        inputs[step.key] = oldInputs[step.key];
+        usedNew.add(step.key);
+      }
+    }
+    const dropped: string[] = [];
+    const oldByKey = new Map(oldSteps.map((step) => [step.key, step]));
+    for (const [key, value] of Object.entries(oldInputs)) {
+      if (!value.trim() || newKeys.has(key)) continue;
+      const old = oldByKey.get(key);
+      const title = old?.title || key;
+      if (!old) {
+        dropped.push(title);
+        continue;
+      }
+      const exact = newSteps.filter(
+        (step) =>
+          !usedNew.has(step.key) &&
+          !(inputs[step.key] || '').trim() &&
+          step.title === old.title &&
+          (step.section || '') === (old.section || '')
+      );
+      let match = exact.length === 1 ? exact[0] : null;
+      if (!match) {
+        const byTitle = newSteps.filter(
+          (step) => !usedNew.has(step.key) && !(inputs[step.key] || '').trim() && step.title === old.title
+        );
+        if (byTitle.length === 1) match = byTitle[0];
+      }
+      if (match) {
+        inputs[match.key] = value;
+        usedNew.add(match.key);
+      } else {
+        dropped.push(title);
+      }
+    }
+    return { inputs, dropped };
+  }
+
+  private normalizeParsedSteps(tasks: any[]): Step[] {
+    return (tasks || []).map((task) => ({
+      index: Number(task.index) || 0,
+      title: String(task.title || ''),
+      key: String(task.key || ''),
+      kind: String(task.kind || 'task'),
+      completed: Boolean(task.completed),
+      start_line: Number(task.start_line) || 0,
+      end_line: Number(task.end_line) || 0,
+      section: task.section ? String(task.section) : undefined,
+      excerpt: String(task.excerpt || ''),
+    }));
+  }
+
+  private async openEditHandoff(filename: string) {
     const runnerId = this.currentRunnerId();
-    const files = queueState.getFiles(runnerId).map((file) =>
-      file.filename === filename ? { ...file, steps } : file
-    );
-    queueState.setFiles(files, runnerId);
-    this.toast('Steps updated');
+    const file = queueState.getFiles(runnerId).find((entry) => entry.filename === filename);
+    if (!file) return;
+    const savedStepModels: Record<string, StepModelOverride> = { ...(file.stepModels || {}) };
+    const stepInputs: Record<string, string> = {};
+    for (const [key, value] of Object.entries(savedStepModels)) stepInputs[key] = value?.model || '';
+    const parser = file.stepParser || 'auto';
+    this.editDialog = {
+      filename,
+      content: '',
+      originalContent: '',
+      loading: true,
+      saving: false,
+      error: '',
+      mode: file.mode === 'steps' ? 'steps' : 'single',
+      stepsImporter: file.stepsImporter || 'markdown-tasks',
+      parser,
+      enabled: file.enabled,
+      model: file.model || '',
+      modelEngine: file.modelEngine || '',
+      rawModel: file.model || '',
+      parsedSteps: file.steps || [],
+      stepInputs,
+      savedStepModels,
+      reparsing: false,
+      parseError: '',
+      droppedOverrides: [],
+    };
+    try {
+      const [contentData, tasks] = await Promise.all([
+        api.getFileContent(filename),
+        api.getFileSteps(filename, parser).catch(() => file.steps || []),
+      ]);
+      if (!this.editDialog || this.editDialog.filename !== filename) return;
+      this.editDialog = {
+        ...this.editDialog,
+        content: contentData.content || '',
+        originalContent: contentData.content || '',
+        parsedSteps: tasks || [],
+        loading: false,
+      };
+    } catch (error: any) {
+      if (!this.editDialog || this.editDialog.filename !== filename) return;
+      this.editDialog = {
+        ...this.editDialog,
+        loading: false,
+        error: error?.message || 'Could not load the handoff.',
+      };
+    }
+  }
+
+  private async reparseEditTasks(showSpinner = true): Promise<Step[] | null> {
+    const dialog = this.editDialog;
+    if (!dialog || dialog.reparsing) return null;
+    if (showSpinner) this.editDialog = { ...dialog, reparsing: true, parseError: '' };
+    try {
+      const data = await api.previewImporter(dialog.stepsImporter || 'markdown-tasks', {
+        content: dialog.content,
+        source_name: dialog.filename,
+        mode: dialog.parser,
+      });
+      const newSteps = this.normalizeParsedSteps(data?.tasks || []);
+      const latest = this.editDialog;
+      if (!latest || latest.filename !== dialog.filename) return null;
+      const migrated = this.migrateStepInputs(latest.parsedSteps, newSteps, latest.stepInputs);
+      this.editDialog = {
+        ...latest,
+        parsedSteps: newSteps,
+        stepInputs: migrated.inputs,
+        droppedOverrides: migrated.dropped,
+        reparsing: false,
+        parseError: '',
+      };
+      return newSteps;
+    } catch (error: any) {
+      if (showSpinner && this.editDialog) {
+        this.editDialog = {
+          ...this.editDialog,
+          reparsing: false,
+          parseError: error?.message || 'Could not parse tasks in this handoff.',
+        };
+      }
+      return null;
+    }
+  }
+
+  private async saveEditHandoff() {
+    const dialog = this.editDialog;
+    if (!dialog || dialog.loading || dialog.saving) return;
+    if (this.runActive) {
+      this.toast('Stop the active run before editing a handoff.', 'info');
+      return;
+    }
+    const runnerId = this.currentRunnerId();
+    this.editDialog = { ...dialog, saving: true, reparsing: false, error: '', parseError: '' };
+    try {
+      let working = this.editDialog as EditDialog;
+      let preview: { tasks?: any[] };
+      try {
+        preview = await api.previewImporter(working.stepsImporter || 'markdown-tasks', {
+          content: working.content,
+          source_name: working.filename,
+          mode: working.parser,
+        });
+      } catch (error: any) {
+        this.editDialog = {
+          ...working,
+          saving: false,
+          reparsing: false,
+          error: error?.message || 'Could not parse tasks before saving.',
+        };
+        return;
+      }
+      const newSteps = this.normalizeParsedSteps(preview.tasks || []);
+      const migrated = this.migrateStepInputs(working.parsedSteps, newSteps, working.stepInputs);
+      working = {
+        ...working,
+        parsedSteps: newSteps,
+        stepInputs: migrated.inputs,
+        droppedOverrides: migrated.dropped,
+      };
+      this.editDialog = working;
+
+      const normalized = working.content.replace(/\r\n?/g, '\n');
+      const original = working.originalContent.replace(/\r\n?/g, '\n');
+      if (normalized !== original) {
+        await api.updateFile(working.filename, normalized);
+        working = { ...working, content: normalized, originalContent: normalized };
+        this.editDialog = working;
+      }
+
+      const patch: Record<string, unknown> = {
+        filename: working.filename,
+        mode: working.mode,
+        importer: working.stepsImporter || 'markdown-tasks',
+        steps_mode: working.parser,
+        enabled: working.enabled,
+      };
+      const canEditModels = Boolean(this.modelSettings?.enable_step_models && this.modelSettings?.model_supported);
+      if (canEditModels) {
+        const model = working.model.trim();
+        const engine = model && model === working.rawModel
+          ? (working.modelEngine || '')
+          : this.engineForModel(model);
+        patch.model = model;
+        patch.engine = engine;
+        const stepModels: Record<string, StepModelOverride> = {};
+        for (const step of working.parsedSteps) {
+          const value = String(working.stepInputs[step.key] ?? '').trim();
+          if (!value) continue;
+          const saved = working.savedStepModels?.[step.key];
+          const stepEngine = saved && saved.model === value
+            ? (saved.engine || '')
+            : this.engineForModel(value);
+          stepModels[step.key] = { model: value, engine: stepEngine };
+        }
+        patch.replace_step_models = true;
+        patch.step_models = stepModels;
+      }
+      await api.patchQueueFile(working.filename, patch, runnerId);
+      this.editDialog = null;
+      this.toast('Handoff saved.', 'success');
+      await loadRunners();
+      await this.loadQueue(runnerId);
+    } catch (error: any) {
+      trackAction('edit_handoff', { ok: false, error });
+      if (this.editDialog) {
+        this.editDialog = {
+          ...this.editDialog,
+          saving: false,
+          reparsing: false,
+          error: error?.message || 'Could not save the handoff.',
+        };
+      }
+    }
   }
 
   private async handleRun(e: CustomEvent) {
@@ -520,7 +934,7 @@ export class QueuePanel extends LitElement {
     selectRunner(runnerId);
     queueState.setActiveRunner(runnerId);
     this.runnerMenuOpen = false;
-    await this.loadQueue(runnerId);
+    await Promise.all([this.loadModelContext(runnerId), this.loadQueue(runnerId)]);
   }
 
   private async addRunner() {
@@ -773,7 +1187,7 @@ export class QueuePanel extends LitElement {
   private handleEditRow = (e: CustomEvent) => {
     const { filename } = e.detail as { filename: string };
     if (this.runActive) return;
-    void this.openFileDialog('edit', filename);
+    void this.openEditHandoff(filename);
   };
 
   // -- task importer -------------------------------------------------------
@@ -1146,6 +1560,191 @@ export class QueuePanel extends LitElement {
     `;
   }
 
+  private renderEditDialog() {
+    const dialog = this.editDialog;
+    if (!dialog) return nothing;
+    const modelsEnabled = Boolean(this.modelSettings?.enable_step_models);
+    const canEditModels = Boolean(modelsEnabled && this.modelSettings?.model_supported);
+    const activeEngine = String(this.modelSettings?.engine || '');
+    const fallback = defaultModelForEngine(this.modelSettings);
+    const listId = 'edit-handoff-model-options';
+    const modelValue = dialog.model.trim();
+    const ownEngine = modelValue && modelValue === dialog.rawModel
+      ? dialog.modelEngine
+      : this.engineForModel(modelValue);
+    return html`
+      <div class="modal-backdrop" @mousedown=${this.closeDialogsOnBackdrop}>
+        <div class="modal is-wide" role="dialog" aria-modal="true" aria-label=${`Edit ${dialog.filename}`}>
+          <div class="modal-head">
+            <div>
+              <h3>Edit ${dialog.filename}</h3>
+              <p class="modal-sub">Update the markdown and how this handoff runs.</p>
+            </div>
+            <button class="btn" type="button" @click=${this.closeEditDialog} aria-label="Close">✕</button>
+          </div>
+          <div class="modal-body">
+            ${dialog.error ? html`<div class="notice is-error">${dialog.error}</div>` : nothing}
+            ${dialog.loading
+              ? html`<p class="hint">Loading handoff…</p>`
+              : html`
+                  <label class="field">
+                    <span>Content</span>
+                    <textarea
+                      class="code"
+                      spellcheck="false"
+                      .value=${dialog.content}
+                      ?disabled=${dialog.saving}
+                      @input=${(e: Event) =>
+                        this.updateEdit({ content: (e.target as HTMLTextAreaElement).value })}
+                    ></textarea>
+                  </label>
+                  <div class="edit-state-grid">
+                    <label class="field">
+                      <span>Run mode</span>
+                      <select
+                        .value=${dialog.mode}
+                        ?disabled=${dialog.saving}
+                        @change=${(e: Event) =>
+                          this.updateEdit({ mode: (e.target as HTMLSelectElement).value as 'single' | 'steps' })}
+                      >
+                        <option value="single">Single run</option>
+                        <option value="steps">Steps</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>Step parser</span>
+                      <select
+                        .value=${dialog.parser}
+                        ?disabled=${dialog.saving || dialog.reparsing}
+                        @change=${(e: Event) => {
+                          this.updateEdit({ parser: (e.target as HTMLSelectElement).value });
+                          void this.reparseEditTasks();
+                        }}
+                      >
+                        <option value="auto">Auto (detect)</option>
+                        <option value="checkbox">Checkboxes</option>
+                        <option value="numbered">Numbered list</option>
+                        <option value="sections">Sections (headings)</option>
+                        <option value="document">Whole document</option>
+                      </select>
+                    </label>
+                    <label class="check-field">
+                      <input
+                        type="checkbox"
+                        .checked=${dialog.enabled}
+                        ?disabled=${dialog.saving}
+                        @change=${(e: Event) =>
+                          this.updateEdit({ enabled: (e.target as HTMLInputElement).checked })}
+                      >
+                      <span>Enabled in queue</span>
+                    </label>
+                  </div>
+                  ${!modelsEnabled
+                    ? html`<p class="hint">Model overrides are off. Enable “Per-step model overrides” in Settings → Engine to configure handoff and step models.</p>`
+                    : !this.modelSettings?.model_supported
+                      ? html`<p class="hint">Model overrides are not available for this engine.</p>`
+                      : html`
+                          <label class="field model-edit-field">
+                            <span>Handoff model override</span>
+                            <div class="model-edit-line">
+                              <input
+                                type="text"
+                                list=${listId}
+                                spellcheck="false"
+                                placeholder=${`Default · ${fallback}`}
+                                .value=${dialog.model}
+                                ?disabled=${dialog.saving}
+                                @input=${(e: Event) =>
+                                  this.updateEdit({ model: (e.target as HTMLInputElement).value })}
+                              >
+                              ${this.ignoredEngineBadge(ownEngine || '')}
+                            </div>
+                          </label>
+                        `}
+                  <div class="edit-steps-section">
+                    <div class="edit-steps-head">
+                      <div>
+                        <strong>Tasks &amp; step models</strong>
+                        <span class="hint">${dialog.parsedSteps.length} task${dialog.parsedSteps.length === 1 ? '' : 's'} · applied when run mode is Steps</span>
+                      </div>
+                      <button
+                        class="btn btn-small"
+                        type="button"
+                        ?disabled=${dialog.loading || dialog.saving || dialog.reparsing}
+                        @click=${() => void this.reparseEditTasks()}
+                      >${dialog.reparsing ? 'Parsing…' : 'Reparse tasks'}</button>
+                    </div>
+                    ${dialog.parseError
+                      ? html`<div class="notice is-error">${dialog.parseError}</div>`
+                      : nothing}
+                    ${dialog.droppedOverrides.length
+                      ? html`<div class="notice is-warn">Saved model override${dialog.droppedOverrides.length === 1 ? '' : 's'} for ${dialog.droppedOverrides.join(', ')} no longer match a task after re-parsing and will be removed on save.</div>`
+                      : nothing}
+                    ${dialog.reparsing
+                      ? html`<p class="hint">Parsing tasks…</p>`
+                      : dialog.parsedSteps.length
+                        ? dialog.parsedSteps.map((step) => {
+                            const value = dialog.stepInputs[step.key] ?? '';
+                            const saved = dialog.savedStepModels?.[step.key];
+                            const trimmed = value.trim();
+                            const engine = trimmed && saved && saved.model === trimmed
+                              ? (saved.engine || '')
+                              : this.engineForModel(trimmed);
+                            return html`
+                              <div class="edit-step-row">
+                                <div class="edit-step-main">
+                                  <strong>${step.index + 1}. ${step.title}${step.completed ? ' ✓' : ''}</strong>
+                                  <span>${step.kind} · lines ${step.start_line}–${step.end_line}${step.section ? ` · ${step.section}` : ''}</span>
+                                </div>
+                                ${canEditModels
+                                  ? html`
+                                      <label class="edit-step-model">
+                                        <span>Model</span>
+                                        <input
+                                          type="text"
+                                          list=${listId}
+                                          spellcheck="false"
+                                          placeholder=${`Default · ${dialog.model.trim() || fallback}`}
+                                          .value=${value}
+                                          ?disabled=${dialog.saving}
+                                          @input=${(e: Event) =>
+                                            this.updateEdit({
+                                              stepInputs: {
+                                                ...dialog.stepInputs,
+                                                [step.key]: (e.target as HTMLInputElement).value,
+                                              },
+                                            })}
+                                        >
+                                        ${this.ignoredEngineBadge(engine || '')}
+                                      </label>
+                                    `
+                                  : nothing}
+                              </div>
+                            `;
+                          })
+                        : html`<p class="hint">No tasks detected. In single mode this handoff still runs as one step.</p>`}
+                  </div>
+                  <datalist id=${listId}>
+                    ${this.modelSuggestions.map(
+                      (entry) => html`<option value=${entry.value}>${entry.engine || ''}</option>`
+                    )}
+                  </datalist>
+                `}
+          </div>
+          <div class="modal-foot">
+            <button class="btn" type="button" @click=${this.closeEditDialog} ?disabled=${dialog.saving}>Cancel</button>
+            <button
+              class="btn btn-primary"
+              type="button"
+              @click=${this.saveEditHandoff}
+              ?disabled=${dialog.loading || dialog.saving || dialog.reparsing}
+            >${dialog.saving ? 'Saving…' : 'Save changes'}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   private renderImportDialog() {
     const dialog = this.importDialog;
     if (!dialog) return nothing;
@@ -1421,7 +2020,6 @@ export class QueuePanel extends LitElement {
           @queue-row-github-readonly=${this.handleGithubReadonly}
           @queue-row-parser-change=${this.handleParserChange}
           @queue-row-drop=${this.handleDropRow}
-          @queue-row-steps-update=${this.handleStepsUpdate}
           @dragover=${(e: DragEvent) => { e.preventDefault(); this.dragOver = true; }}
           @dragleave=${() => (this.dragOver = false)}
           @drop=${this.handleDrop}
@@ -1431,7 +2029,17 @@ export class QueuePanel extends LitElement {
             : files.length
               ? files.map(
                   (file, index) =>
-                    html`<queue-row .file=${file} .index=${index} .total=${files.length} .isRunning=${this.runActive}></queue-row>`
+                    html`<queue-row
+                      .file=${file}
+                      .index=${index}
+                      .total=${files.length}
+                      .isRunning=${this.runActive}
+                      .modelSettings=${this.modelSettings}
+                      .modelSuggestions=${this.modelSuggestions}
+                      @queue-row-model-change=${this.handleModelChange}
+                      @queue-row-step-model-change=${this.handleStepModelChange}
+                      @queue-row-set-mode=${this.handleModeChange}
+                    ></queue-row>`
                 )
               : allFiles.length && query
                 ? html`
@@ -1458,6 +2066,7 @@ export class QueuePanel extends LitElement {
       ${this.renderUploadDialog()}
       ${this.renderNewDialog()}
       ${this.renderFileDialog()}
+      ${this.renderEditDialog()}
       ${this.renderImportDialog()}
     `;
   }

@@ -748,6 +748,32 @@ Response includes the queue and the updated map:
 }
 ```
 
+### `PATCH /api/queue/files/<filename>`
+
+Atomically update one handoff's queue run settings. Any subset of `model`,
+`engine`, `mode`, `importer`, `steps_mode`, `enabled`, and `step_models` may be
+sent; omitted fields stay unchanged. `runner_id` may be supplied in the body or
+query string.
+
+```json
+{
+  "filename": "plan.md",
+  "mode": "steps",
+  "steps_mode": "checkbox",
+  "model": "provider/model",
+  "engine": "opencode",
+  "replace_step_models": true,
+  "step_models": {
+    "0123456789abcdef": { "model": "other/model", "engine": "opencode" }
+  }
+}
+```
+
+`step_models` merges into existing overrides by default. When
+`replace_step_models` is `true`, the supplied map replaces the stored step
+overrides exactly, so removed or re-keyed steps can be cleared in one save.
+Response: `{ "files": [] }` with the refreshed queue.
+
 ## Runs
 
 ### `POST /api/run/start`

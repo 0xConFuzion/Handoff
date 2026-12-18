@@ -108,6 +108,24 @@ export const api = {
       body: { filename, enabled },
     });
   },
+  async setHandoffModel(filename: string, model: string, engine = '', runnerId?: string) {
+    return requestJson(withRunnerQuery('/api/queue/model', runnerId), {
+      method: 'POST',
+      body: { filename, model, engine },
+    });
+  },
+  async setStepModel(filename: string, stepKey: string, model: string, engine = '', runnerId?: string) {
+    return requestJson(withRunnerQuery('/api/queue/step-model', runnerId), {
+      method: 'POST',
+      body: { filename, step_key: stepKey, model, engine },
+    });
+  },
+  async patchQueueFile(filename: string, payload: Record<string, unknown>, runnerId?: string) {
+    return requestJson(withRunnerQuery(`/api/queue/files/${encodeURIComponent(filename)}`, runnerId), {
+      method: 'PATCH',
+      body: payload,
+    });
+  },
   async rescanQueue(runnerId?: string) {
     return requestJson(withRunnerQuery('/api/queue/rescan', runnerId), { method: 'POST', body: {} });
   },
@@ -200,9 +218,14 @@ export const api = {
       lastRun: f.last_run ? { run_id: f.last_run.run_id, status: f.last_run.status, note: f.last_run.note, finished_at: f.last_run.finished_at } : undefined,
       changedSinceRun: !!f.changed_since_run,
       githubReadonly: !!f.github_readonly,
+      mode: f.mode === 'steps' ? 'steps' : 'single',
       stepsMode: f.mode === 'steps',
+      stepsImporter: f.steps_importer || 'markdown-tasks',
       stepParser: f.steps_mode || 'auto',
       runnerId: f.runner_id,
+      model: f.model || '',
+      modelEngine: f.model_engine || '',
+      stepModels: f.step_models && typeof f.step_models === 'object' ? f.step_models : {},
     }));
     return { items };
   },
