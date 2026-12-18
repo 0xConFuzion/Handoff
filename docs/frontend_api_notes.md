@@ -54,10 +54,12 @@ partial path. Planned follow-ups:
      and llama status; run history/model aggregates refresh every third poll,
      on manual refresh/reset, and when returning to the tab, avoiding a full
      summary fetch on every refresh.
-5. **Session logout control**
-   - Endpoint: `POST /api/auth/logout` (in `app.py`).
-   - Add a sidebar/session menu action that logs out, clears client stores, and
-     shows the first-run check-in page.
+5. **Session logout control — implemented**
+   - Endpoint: `POST /api/auth/logout` via `api.logout()`.
+   - The sidebar footer **Session** menu has **Log out**, which revokes the
+     server session, disconnects SSE, clears the client queue/runner/history/
+     models/runners/settings stores (and the saved active-runner key), then
+     navigates to the first-run check-in page.
 6. **Sandbox & limits settings parity**
    - Upstream `main` added sandbox limit settings fields in the schema/config,
      but the Lit Settings panel does not yet render a **Sandbox & limits**

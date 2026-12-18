@@ -636,3 +636,19 @@ def test_lit_performance_panel_uses_dedicated_ranged_endpoints(e2e_page):
     else:
         raise AssertionError(f"range endpoints not requested: {requests}")
     assert "Last hour" in page.locator("performance-panel #perfSeriesTitle").inner_text()
+
+
+def test_lit_session_menu_logout_clears_session_and_shows_checkin(e2e_page):
+    page = e2e_page.page
+    page.goto(e2e_page.base)
+    page.wait_for_selector("queue-panel")
+    page.evaluate("localStorage.setItem('hr-active-runner', 'saved-runner')")
+
+    page.click("#sessionMenuBtn")
+    page.wait_for_selector("#logoutBtn")
+    page.click("#logoutBtn")
+    page.wait_for_url(e2e_page.base + "/")
+    page.wait_for_selector("#main")
+    assert "operator check-in" in page.locator("#main").inner_text()
+    assert page.evaluate("localStorage.getItem('hr-active-runner')") is None
+    assert page.evaluate("fetch('/api/state').then((r) => r.status)") == 401

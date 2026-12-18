@@ -56,6 +56,9 @@ function withRunnerQuery(path: string, runnerId?: string): string {
 }
 
 export const api = {
+  async logout(): Promise<any> {
+    return requestJson('/api/auth/logout', { method: 'POST' });
+  },
   async getRunners(): Promise<{ runners: RunnerSummary[] }> {
     return requestJson('/api/runners');
   },

@@ -3,6 +3,8 @@ import { customElement, state } from 'lit/decorators.js';
 import { sharedStyles } from './styles/shared';
 import { api } from './services/api';
 import { setDiagnosticsEnabled, trackTab } from './services/diagnostics';
+import { appEvents } from './services/sse';
+import { resetClientStores } from './state/reset';
 
 type Tab = 'queue' | 'runner' | 'history' | 'models' | 'performance' | 'settings';
 type RouteTarget = { tab: Tab; section?: string; runId?: number | null };
@@ -39,8 +41,40 @@ export class AppShell extends LitElement {
     }
     .sidebar-header .brand { font-weight:600; white-space:nowrap; }
     .sidebar-header .logo { width:28px; height:28px; flex-shrink:0; }
-    .sidebar-header .actions { margin-left:auto; display:flex; gap:8px; }
+    .sidebar-header .actions { margin-left:auto; display:flex; gap:8px; align-items:center; }
     .sidebar-header .actions button { background:transparent; border:1px solid var(--border); padding:4px 8px; border-radius:6px; cursor:pointer; color:inherit; font:inherit; }
+    .session-menu-wrap { position:relative; }
+    .sidebar-footer {
+      margin-top:auto; padding:10px 12px; border-top:1px solid var(--border);
+    }
+    .sidebar-footer .session-menu-wrap > button {
+      width:100%; background:transparent; border:1px solid var(--border);
+      padding:6px 9px; border-radius:7px; cursor:pointer; color:inherit;
+      font:inherit; font-size:12.5px; text-align:left;
+    }
+    .sidebar-footer .session-menu-wrap > button:hover:not(:disabled) {
+      background:var(--surface-2, rgba(120,120,128,.1));
+    }
+    .sidebar-footer .session-menu {
+      position:absolute; bottom:calc(100% + 6px); left:0; z-index:80;
+      min-width:170px; display:grid; gap:2px; padding:5px;
+      background:var(--surface, var(--bg)); border:1px solid var(--border);
+      border-radius:9px; box-shadow:var(--shadow-md, 0 8px 24px rgba(0,0,0,.18));
+    }
+    .sidebar-footer .session-menu button {
+      width:100%; text-align:left; padding:7px 10px; border:none;
+      border-radius:6px; background:transparent; color:var(--text);
+      font-size:12.5px; white-space:nowrap;
+    }
+    .sidebar-footer .session-menu button:hover:not(:disabled) {
+      background:var(--surface-2, rgba(120,120,128,.12));
+    }
+    .sidebar-footer .session-menu button:disabled { opacity:.5; cursor:not-allowed; }
+    .sidebar.collapsed .sidebar-footer { padding:8px 6px; }
+    .sidebar.collapsed .sidebar-footer .session-menu-wrap > button {
+      padding:6px 0; text-align:center; font-size:11px;
+    }
+    .sidebar.collapsed .sidebar-footer .session-menu { left:calc(100% + 6px); bottom:0; }
     .sidebar.collapsed .sidebar-header {
       flex-direction:column; align-items:center; gap:8px; padding:10px 6px;
     }
@@ -83,6 +117,8 @@ export class AppShell extends LitElement {
   @state() historyRunId: number | null = null;
   @state() sessionExpired = false;
   @state() sessionExpiredMessage = '';
+  @state() sessionMenuOpen = false;
+  @state() loggingOut = false;
   private lastHandledHash = '';
   private routeReady = false;
 
@@ -91,6 +127,7 @@ export class AppShell extends LitElement {
     window.addEventListener('hashchange', this._onLocationChange);
     window.addEventListener('popstate', this._onLocationChange);
     window.addEventListener('session-expired', this._onSessionExpired as EventListener);
+    document.addEventListener('click', this._onDocumentClick);
   }
 
   disconnectedCallback() {
@@ -98,7 +135,20 @@ export class AppShell extends LitElement {
     window.removeEventListener('hashchange', this._onLocationChange);
     window.removeEventListener('popstate', this._onLocationChange);
     window.removeEventListener('session-expired', this._onSessionExpired as EventListener);
+    document.removeEventListener('click', this._onDocumentClick);
   }
+
+  private _onDocumentClick = (e: Event) => {
+    if (!this.sessionMenuOpen) return;
+    if (
+      e
+        .composedPath()
+        .some((node: any) => node?.classList?.contains?.('session-menu-wrap'))
+    ) {
+      return;
+    }
+    this.sessionMenuOpen = false;
+  };
 
   private _parseHash(value = window.location.hash): RouteTarget {
     let raw = String(value || '').replace(/^#\/?/, '');
@@ -261,6 +311,35 @@ export class AppShell extends LitElement {
     window.location.assign('/');
   };
 
+  private _toggleSessionMenu = () => {
+    if (this.loggingOut) return;
+    this.sessionMenuOpen = !this.sessionMenuOpen;
+  };
+
+  private _logout = async () => {
+    if (this.loggingOut) return;
+    this.loggingOut = true;
+    this.sessionMenuOpen = false;
+    try {
+      await api.logout();
+      appEvents.disconnect();
+      resetClientStores();
+      window.location.replace('/');
+    } catch (error: any) {
+      this.loggingOut = false;
+      window.dispatchEvent(
+        new CustomEvent('toast', {
+          detail: {
+            message: error?.message || 'Could not log out.',
+            type: 'error',
+          },
+          bubbles: true,
+          composed: true,
+        })
+      );
+    }
+  };
+
   private toggleTheme() {
     const root = document.documentElement;
     const current = root.getAttribute('data-theme') || 'light';
@@ -316,6 +395,32 @@ export class AppShell extends LitElement {
             </div>
           </div>
           <side-nav .value=${this.tab} .perfEnabled=${this.perfEnabled} ?collapsed=${this.collapsed} @select=${(e: any) => this._select(e.detail)}></side-nav>
+          <div class="sidebar-footer">
+            <div class="session-menu-wrap">
+              <button
+                id="sessionMenuBtn"
+                type="button"
+                title="Session menu"
+                aria-haspopup="menu"
+                aria-expanded=${this.sessionMenuOpen ? 'true' : 'false'}
+                ?disabled=${this.loggingOut}
+                @click=${this._toggleSessionMenu}
+              >${this.loggingOut ? '…' : 'Session'}</button>
+              ${this.sessionMenuOpen
+                ? html`
+                    <div class="session-menu" role="menu" aria-label="Session menu">
+                      <button
+                        id="logoutBtn"
+                        type="button"
+                        role="menuitem"
+                        ?disabled=${this.loggingOut}
+                        @click=${this._logout}
+                      >${this.loggingOut ? 'Logging out…' : 'Log out'}</button>
+                    </div>
+                  `
+                : nothing}
+            </div>
+          </div>
         </aside>
         <div class="main-col">
           <main class="content">
