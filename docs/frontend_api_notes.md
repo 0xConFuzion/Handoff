@@ -45,11 +45,15 @@ partial path. Planned follow-ups:
    - The Runner tab refreshes the task list from that endpoint after loading
      its snapshot, and the Runner store refreshes it again after an SSE
      reconnect so background tasks are recoverable without a new snapshot.
-4. **Dedicated Performance history/models/series**
-   - Endpoints: `GET /api/performance/series`, `/history`, `/models`.
-   - Current Performance panel uses the combined `/api/performance/summary`.
-     Plan: use dedicated endpoints for range changes, windowed run history,
-     and model aggregates to avoid fetching the full summary on every refresh.
+4. **Dedicated Performance history/models/series — implemented**
+   - Endpoints: `GET /api/performance/series`, `/history`, `/models`, plus
+     `GET /api/performance/summary?light=1` for the core stats/status/health.
+   - The Performance panel loads trends, run history, and model aggregates from
+     their dedicated endpoints with independent range selectors (trend window,
+     run-history days, model days). Polling refreshes the light summary, trends,
+     and llama status; run history/model aggregates refresh every third poll,
+     on manual refresh/reset, and when returning to the tab, avoiding a full
+     summary fetch on every refresh.
 5. **Session logout control**
    - Endpoint: `POST /api/auth/logout` (in `app.py`).
    - Add a sidebar/session menu action that logs out, clears client stores, and

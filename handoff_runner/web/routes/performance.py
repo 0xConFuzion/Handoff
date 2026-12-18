@@ -37,7 +37,8 @@ def api_performance_summary():
     enabled, collector = _state()
     if collector is None:
         return _unavailable(enabled, {})
-    return jsonify({"enabled": True, **collector.summary()})
+    light = request.args.get("light", "").strip().lower() in {"1", "true", "yes", "on"}
+    return jsonify({"enabled": True, **collector.summary(include_details=not light)})
 
 
 @bp.get("/api/performance/series")

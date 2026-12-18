@@ -496,8 +496,25 @@ export const api = {
     const data = await requestJson(withRunnerQuery('/api/settings', runnerId));
     return data.settings || {};
   },
-  async getPerformanceSummary(): Promise<any> {
-    return requestJson('/api/performance/summary');
+  async getPerformanceSummary(options: { light?: boolean } = {}): Promise<any> {
+    return requestJson('/api/performance/summary' + (options.light ? '?light=1' : ''));
+  },
+  async getPerformanceSeries(seconds = 900, points = 60): Promise<any> {
+    const query = new URLSearchParams({
+      seconds: String(seconds),
+      points: String(points),
+    });
+    return requestJson(`/api/performance/series?${query.toString()}`);
+  },
+  async getPerformanceHistory(days = 14, limit = 50): Promise<any> {
+    const query = new URLSearchParams({
+      days: String(days),
+      limit: String(limit),
+    });
+    return requestJson(`/api/performance/history?${query.toString()}`);
+  },
+  async getPerformanceModels(days = 30): Promise<any> {
+    return requestJson(`/api/performance/models?days=${encodeURIComponent(String(days))}`);
   },
   async resetPerformance(): Promise<any> {
     return requestJson('/api/performance/reset', { method: 'POST' });

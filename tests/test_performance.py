@@ -633,3 +633,22 @@ def test_healthz_reports_a_broken_database(app_module, monkeypatch):
     response = client.get("/healthz")
     assert response.status_code == 503
     assert response.get_json()["ok"] is False
+
+
+def test_light_summary_omits_dedicated_sections(app_module):
+    from auth_util import authenticate
+
+    client = app_module.app.test_client()
+    authenticate(client, app_module)
+    response = client.post("/api/settings", json={"perf_enabled": True})
+    assert response.status_code == 200
+
+    light = client.get("/api/performance/summary?light=1").get_json()
+    assert light["enabled"] is True
+    assert "status" in light and "live" in light and "averages" in light
+    assert "series" not in light
+    assert "runs" not in light
+    assert "models" not in light
+    # Dedicated endpoints remain available for those sections.
+    for path in ("/api/performance/series", "/api/performance/history", "/api/performance/models"):
+        assert client.get(path).get_json()["enabled"] is True

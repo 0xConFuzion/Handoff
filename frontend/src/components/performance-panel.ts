@@ -348,6 +348,23 @@ export class PerformancePanel extends LitElement {
       color: var(--text-tertiary);
       white-space: nowrap;
     }
+    .perf-card-controls {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .perf-select {
+      height: 30px;
+      padding: 0 8px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      color: var(--text);
+      font: inherit;
+      font-size: 11.5px;
+    }
     .perf-sparks {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -545,6 +562,15 @@ export class PerformancePanel extends LitElement {
   `;
 
   @state() summary: any = null;
+  @state() series: Record<string, any> = {};
+  @state() runs: any[] = [];
+  @state() models: any[] = [];
+  @state() seriesError = '';
+  @state() historyError = '';
+  @state() modelsError = '';
+  @state() seriesRange = 900;
+  @state() historyDays = 14;
+  @state() modelDays = 30;
   @state() settings: Record<string, any> = {};
   @state() llama: any = {};
   @state() error = '';
@@ -554,7 +580,11 @@ export class PerformancePanel extends LitElement {
   @state() resetPending = false;
 
   private pollTimer?: number;
+  private pollTick = 0;
   private requestId = 0;
+  private seriesRequestId = 0;
+  private historyRequestId = 0;
+  private modelsRequestId = 0;
 
   connectedCallback() {
     super.connectedCallback();
@@ -573,7 +603,14 @@ export class PerformancePanel extends LitElement {
   }
 
   async firstUpdated() {
-    await Promise.allSettled([this._loadSettings(), this._loadLlamaStatus(), this._loadSummary()]);
+    await Promise.allSettled([
+      this._loadSettings(),
+      this._loadLlamaStatus(),
+      this._loadSummary(),
+      this._loadSeries(),
+      this._loadHistory(),
+      this._loadModels(),
+    ]);
     this._startPolling();
   }
 
@@ -591,13 +628,18 @@ export class PerformancePanel extends LitElement {
     this.pollTimer = window.setInterval(() => this._poll(), 4000);
   }
 
-  private async _poll() {
+  private async _poll(forceDetails = false) {
     if (document.hidden) return;
-    await Promise.allSettled([this._loadSummary(), this._loadLlamaStatus()]);
+    this.pollTick += 1;
+    const tasks = [this._loadSummary(), this._loadSeries(), this._loadLlamaStatus()];
+    if (forceDetails || this.pollTick % 3 === 0) {
+      tasks.push(this._loadHistory(), this._loadModels());
+    }
+    await Promise.allSettled(tasks);
   }
 
   private _onVisibilityChange = () => {
-    if (!document.hidden) this._poll();
+    if (!document.hidden) void this._poll(true);
   };
 
   private async _loadSettings() {
@@ -619,7 +661,9 @@ export class PerformancePanel extends LitElement {
   private async _loadSummary() {
     const stamp = ++this.requestId;
     try {
-      const data = await api.getPerformanceSummary();
+      // The core summary is fetched without the heavy trend/history/model
+      // sections; those load from their dedicated ranged endpoints.
+      const data = await api.getPerformanceSummary({ light: true });
       if (stamp !== this.requestId) return;
       if (!data || !data.enabled) {
         this.summary = null;
@@ -647,11 +691,90 @@ export class PerformancePanel extends LitElement {
     }
   }
 
+  private async _loadSeries() {
+    const stamp = ++this.seriesRequestId;
+    const seconds = this.seriesRange;
+    try {
+      const data = await api.getPerformanceSeries(seconds, 60);
+      if (stamp !== this.seriesRequestId) return;
+      this.series =
+        data && data.enabled !== false && data.series && typeof data.series === 'object'
+          ? data.series
+          : {};
+      this.seriesError = '';
+    } catch (error: any) {
+      if (stamp !== this.seriesRequestId) return;
+      this.seriesError = error?.message || 'Could not load performance trends.';
+    }
+  }
+
+  private async _loadHistory() {
+    const stamp = ++this.historyRequestId;
+    const days = this.historyDays;
+    try {
+      const data = await api.getPerformanceHistory(days, 50);
+      if (stamp !== this.historyRequestId) return;
+      this.runs =
+        data && data.enabled !== false && Array.isArray(data.runs) ? data.runs : [];
+      this.historyError = '';
+    } catch (error: any) {
+      if (stamp !== this.historyRequestId) return;
+      this.historyError = error?.message || 'Could not load run history.';
+    }
+  }
+
+  private async _loadModels() {
+    const stamp = ++this.modelsRequestId;
+    const days = this.modelDays;
+    try {
+      const data = await api.getPerformanceModels(days);
+      if (stamp !== this.modelsRequestId) return;
+      this.models =
+        data && data.enabled !== false && Array.isArray(data.models) ? data.models : [];
+      this.modelsError = '';
+    } catch (error: any) {
+      if (stamp !== this.modelsRequestId) return;
+      this.modelsError = error?.message || 'Could not load model aggregates.';
+    }
+  }
+
+  private _onSeriesRangeChange = (e: Event) => {
+    this.seriesRange = Number((e.target as HTMLSelectElement).value) || 900;
+    void this._loadSeries();
+  };
+
+  private _onHistoryRangeChange = (e: Event) => {
+    this.historyDays = Number((e.target as HTMLSelectElement).value) || 14;
+    void this._loadHistory();
+  };
+
+  private _onModelsRangeChange = (e: Event) => {
+    this.modelDays = Number((e.target as HTMLSelectElement).value) || 30;
+    void this._loadModels();
+  };
+
+  private _seriesRangeLabel(): string {
+    const labels: Record<number, string> = {
+      900: 'Last 15 minutes',
+      3600: 'Last hour',
+      21600: 'Last 6 hours',
+      86400: 'Last 24 hours',
+    };
+    return labels[this.seriesRange] || `Last ${Math.round(this.seriesRange / 60)} minutes`;
+  }
+
   private _refresh = async () => {
     if (this._busy('refresh')) return;
     this._setBusy('refresh', true);
     try {
-      await Promise.allSettled([this._loadSettings(), this._loadLlamaStatus(), this._loadSummary()]);
+      await Promise.allSettled([
+        this._loadSettings(),
+        this._loadLlamaStatus(),
+        this._loadSummary(),
+        this._loadSeries(),
+        this._loadHistory(),
+        this._loadModels(),
+      ]);
     } finally {
       this._setBusy('refresh', false);
     }
@@ -703,6 +826,7 @@ export class PerformancePanel extends LitElement {
       const data = await api.resetPerformance();
       this.summary = data.summary || null;
       this.error = '';
+      await Promise.allSettled([this._loadSeries(), this._loadHistory(), this._loadModels()]);
       this.resetOpen = false;
       this.resetPending = false;
       toast('Performance history reset.', 'success');
@@ -824,8 +948,9 @@ export class PerformancePanel extends LitElement {
 
   private _renderSparks() {
     if (this.error) return html`<p class="muted">${this.error}</p>`;
+    if (this.seriesError) return html`<p class="muted">${this.seriesError}</p>`;
     if (!this.summary) return html`<p class="muted">Waiting for samples…</p>`;
-    const series = this.summary.series || {};
+    const series = this.series || {};
     return PERF_TRENDS.map((trend) => {
       const values = Array.isArray(series[trend.key]) ? series[trend.key] : [];
       const present = values.filter(
@@ -848,8 +973,9 @@ export class PerformancePanel extends LitElement {
   }
 
   private _renderVramChart() {
+    if (this.seriesError) return html`<p class="muted">${this.seriesError}</p>`;
     if (!this.summary) return html`<p class="muted">Waiting for samples…</p>`;
-    const series = this.summary.series || {};
+    const series = this.series || {};
     const values = Array.isArray(series.gpu_mem_used) ? series.gpu_mem_used : [];
     if (!values.length) return html`<p class="muted">Waiting for samples…</p>`;
     const chart = vramChartData(values);
@@ -862,8 +988,8 @@ export class PerformancePanel extends LitElement {
   }
 
   private _renderModels() {
-    if (!this.summary) return html`<p class="muted">No model timings yet.</p>`;
-    const models = this.summary.models || [];
+    if (this.modelsError) return html`<p class="muted">${this.modelsError}</p>`;
+    const models = this.models || [];
     if (!models.length) {
       return html`<p class="muted">No model timings yet. Run a handoff with the local AI or OpenCode.</p>`;
     }
@@ -936,8 +1062,8 @@ export class PerformancePanel extends LitElement {
   }
 
   private _renderRuns() {
-    if (!this.summary) return html`<p class="muted">No tracked runs yet.</p>`;
-    const runs = this.summary.runs || [];
+    if (this.historyError) return html`<p class="muted">${this.historyError}</p>`;
+    const runs = this.runs || [];
     if (!runs.length) {
       return html`<p class="muted">No tracked runs yet. Enable tracking, then run the queue.</p>`;
     }
@@ -1068,16 +1194,10 @@ export class PerformancePanel extends LitElement {
       ? '—'
       : sampleParts.join(' · ') || 'Waiting for samples…';
 
-    const todayTotals = summary?.totals?.today || {};
-    let historyMeta = '—';
-    if (summary) {
-      historyMeta = todayTotals.runs
-        ? todayTotals.runs +
-          ' run' +
-          (todayTotals.runs === 1 ? '' : 's') +
-          ' in the last 24h'
-        : 'No runs tracked in the last 24h';
-    }
+    const runCount = this.runs.length;
+    const historyMeta = `${runCount} run${runCount === 1 ? '' : 's'} in the last ${this.historyDays} day${this.historyDays === 1 ? '' : 's'}`;
+    const modelsMeta = `Last ${this.modelDays} day${this.modelDays === 1 ? '' : 's'}`;
+    const seriesTitle = this._seriesRangeLabel();
 
     return html`
       <div class="page-head">
@@ -1119,10 +1239,24 @@ export class PerformancePanel extends LitElement {
       <section class="card perf-trends-card">
         <div class="card-head">
           <div>
-            <h2>Last 15 minutes</h2>
+            <h2 id="perfSeriesTitle">${seriesTitle}</h2>
             <p class="muted">Averaged per sample. Values refresh as the collector writes new rows.</p>
           </div>
-          <span class="perf-window" id="perfSampleMeta">${sampleMeta}</span>
+          <div class="perf-card-controls">
+            <span class="perf-window" id="perfSampleMeta">${sampleMeta}</span>
+            <select
+              class="perf-select"
+              id="perfSeriesRange"
+              aria-label="Trend time range"
+              .value=${String(this.seriesRange)}
+              @change=${this._onSeriesRangeChange}
+            >
+              <option value="900">15 minutes</option>
+              <option value="3600">1 hour</option>
+              <option value="21600">6 hours</option>
+              <option value="86400">24 hours</option>
+            </select>
+          </div>
         </div>
         <div class="perf-sparks" id="perfSparks">${this._renderSparks()}</div>
       </section>
@@ -1133,7 +1267,7 @@ export class PerformancePanel extends LitElement {
             <h2>VRAM Usage</h2>
             <p class="muted">GPU memory usage over time</p>
           </div>
-          <span class="perf-window" id="perfVramMeta">—</span>
+          <span class="perf-window" id="perfVramMeta">${seriesTitle}</span>
         </div>
         <div class="perf-chart-container" id="perfVramChart">${this._renderVramChart()}</div>
       </section>
@@ -1144,6 +1278,21 @@ export class PerformancePanel extends LitElement {
             <div>
               <h2>Models in use</h2>
               <p class="muted">Grouped from run records and per-step timings.</p>
+            </div>
+            <div class="perf-card-controls">
+              <span class="perf-window" id="perfModelsMeta">${modelsMeta}</span>
+              <select
+                class="perf-select"
+                id="perfModelsRange"
+                aria-label="Model aggregate range"
+                .value=${String(this.modelDays)}
+                @change=${this._onModelsRangeChange}
+              >
+                <option value="7">7 days</option>
+                <option value="30">30 days</option>
+                <option value="90">90 days</option>
+                <option value="365">1 year</option>
+              </select>
             </div>
           </div>
           <div id="perfModels">${this._renderModels()}</div>
@@ -1166,7 +1315,22 @@ export class PerformancePanel extends LitElement {
             <h2>Run history</h2>
             <p class="muted">Per-run peaks and totals captured while the sampler was enabled.</p>
           </div>
-          <span class="perf-window" id="perfHistoryMeta">${historyMeta}</span>
+          <div class="perf-card-controls">
+            <span class="perf-window" id="perfHistoryMeta">${historyMeta}</span>
+            <select
+              class="perf-select"
+              id="perfHistoryRange"
+              aria-label="Run history range"
+              .value=${String(this.historyDays)}
+              @change=${this._onHistoryRangeChange}
+            >
+              <option value="1">1 day</option>
+              <option value="7">7 days</option>
+              <option value="14">14 days</option>
+              <option value="30">30 days</option>
+              <option value="90">90 days</option>
+            </select>
+          </div>
         </div>
         <div id="perfRuns">${this._renderRuns()}</div>
       </section>

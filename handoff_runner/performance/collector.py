@@ -200,25 +200,33 @@ class PerfCollector:
         status["db"] = self.perf.db_stats()
         return status
 
-    def summary(self) -> dict[str, Any]:
-        series = self.perf.series(900, 60)
+    def summary(self, include_details: bool = True) -> dict[str, Any]:
         averages = self.perf.averages(900)
         current = self._current_payload()
-        return {
+        payload: dict[str, Any] = {
             "enabled": True,
             "running": bool(self._status.get("running")),
             "status": self.status(),
             "live": self.perf.latest_sample() or {},
             "current": current,
-            "series": series,
             "averages": averages,
             "totals": {
                 "today": self.perf.totals(86400),
                 "all": self.perf.totals(0),
             },
-            "runs": self.perf.run_history(10),
-            "models": self.perf.model_stats(30 * 86400),
         }
+        # The Performance tab polls the lightweight core summary and fetches
+        # trends, run history, and model aggregates from their dedicated,
+        # independently ranged endpoints instead of recomputing them here.
+        if include_details:
+            payload.update(
+                {
+                    "series": self.perf.series(900, 60),
+                    "runs": self.perf.run_history(10),
+                    "models": self.perf.model_stats(30 * 86400),
+                }
+            )
+        return payload
 
     def history(self, days: int = 14, limit: int = 50) -> list[dict[str, Any]]:
         seconds = max(1, int(days)) * 86400

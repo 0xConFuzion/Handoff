@@ -592,3 +592,47 @@ def test_lit_runner_tab_recovers_tasks_from_run_tasks_endpoint(e2e_page):
         assert run["id"] in calls
     finally:
         app.manager.list_background_tasks = original_list_tasks
+
+
+def test_lit_performance_panel_uses_dedicated_ranged_endpoints(e2e_page):
+    page, app = e2e_page.page, e2e_page.app
+    app.store.set_settings({"perf_enabled": "1", "perf_sample_seconds": "60"})
+    app.deps.apply_performance_state()
+    requests: list[str] = []
+    page.on(
+        "request",
+        lambda request: requests.append(request.url)
+        if "/api/performance/" in request.url
+        else None,
+    )
+    page.goto(e2e_page.base + "/#performance")
+    page.wait_for_selector("performance-panel")
+    page.wait_for_timeout(500)
+
+    def saw(fragment: str) -> bool:
+        return any(fragment in url for url in requests)
+
+    assert saw("/api/performance/summary?light=1")
+    assert not any(
+        url.split("?")[0].endswith("/api/performance/summary")
+        and "light=1" not in url
+        for url in requests
+    )
+    assert saw("/api/performance/series?seconds=900&points=60")
+    assert saw("/api/performance/history?days=14&limit=50")
+    assert saw("/api/performance/models?days=30")
+
+    page.select_option("performance-panel #perfSeriesRange", "3600")
+    page.select_option("performance-panel #perfHistoryRange", "7")
+    page.select_option("performance-panel #perfModelsRange", "90")
+    for _ in range(60):
+        if (
+            saw("/api/performance/series?seconds=3600&points=60")
+            and saw("/api/performance/history?days=7&limit=50")
+            and saw("/api/performance/models?days=90")
+        ):
+            break
+        page.wait_for_timeout(100)
+    else:
+        raise AssertionError(f"range endpoints not requested: {requests}")
+    assert "Last hour" in page.locator("performance-panel #perfSeriesTitle").inner_text()

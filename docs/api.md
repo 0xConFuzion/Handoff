@@ -187,6 +187,10 @@ See [Performance tracking](performance.md) for what is recorded and retained.
 
 ### `GET /api/performance/summary`
 
+Add `?light=1` to omit the `series`, `runs`, and `models` sections; the
+Performance tab polls this lightweight core summary and loads those three
+sections from their dedicated ranged endpoints below.
+
 ```json
 {
   "enabled": true,
