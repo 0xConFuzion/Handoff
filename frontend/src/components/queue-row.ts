@@ -56,7 +56,8 @@ function defaultModelForEngine(settings: Record<string, any>): string {
 @customElement('queue-row')
 export class QueueRow extends LitElement {
   static styles = css`
-    :host { display:block; }
+    :host { display:block; position:relative; }
+    :host([data-menu-open]) { z-index:50; }
     .task {
       position:relative;
       padding:12px 14px;
@@ -180,11 +181,17 @@ export class QueueRow extends LitElement {
     document.removeEventListener('click', this.onDocumentClick);
   }
 
+  private setMenuOpen(open: boolean) {
+    this.menuOpen = open;
+    if (open) this.setAttribute('data-menu-open', '');
+    else this.removeAttribute('data-menu-open');
+    this.requestUpdate();
+  }
+
   private onDocumentClick = (e: Event) => {
     if (!this.menuOpen) return;
     if (e.composedPath().includes(this)) return;
-    this.menuOpen = false;
-    this.requestUpdate();
+    this.setMenuOpen(false);
   };
 
   private move(dir: 'up' | 'down') {
@@ -209,14 +216,12 @@ export class QueueRow extends LitElement {
   }
 
   private openMenu() {
-    this.menuOpen = !this.menuOpen;
-    this.requestUpdate();
+    this.setMenuOpen(!this.menuOpen);
     this.dispatchEvent(new CustomEvent('queue-row-menu', { detail: { filename: this.file.filename, open: this.menuOpen }, bubbles: true, composed: true }));
   }
 
   private menuAction(action: 'preview' | 'edit' | 'mode' | 'github-readonly' | 'up' | 'down' | 'delete') {
-    this.menuOpen = false;
-    this.requestUpdate();
+    this.setMenuOpen(false);
     const detail = { filename: this.file.filename };
     if (action === 'preview') {
       this.dispatchEvent(new CustomEvent('queue-row-preview', { detail, bubbles: true, composed: true }));

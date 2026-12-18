@@ -37,6 +37,26 @@ def test_lit_shell_tabs_render_without_console_errors(e2e_page):
     assert errors == []
 
 
+def test_lit_queue_row_menu_renders_above_following_tasks(e2e_page):
+    page = e2e_page.page
+    (e2e_page.handoffs / "a-menu.md").write_text(
+        "# First handoff\n\n- [ ] First task\n", encoding="utf-8"
+    )
+    (e2e_page.handoffs / "z-below.md").write_text(
+        "# Second handoff\n\n- [ ] Second task\n", encoding="utf-8"
+    )
+    page.goto(e2e_page.base)
+    page.wait_for_selector("queue-row")
+    row = page.locator("queue-row").filter(has_text="a-menu.md").first
+    row.locator('button[title="More actions"]').click()
+    menu = row.locator(".row-menu")
+    menu.wait_for(state="visible")
+    edit = menu.locator('button:has-text("Edit handoff")')
+    assert edit.is_visible()
+    edit.click()
+    page.wait_for_selector('queue-panel .modal:has-text("Edit a-menu.md")')
+
+
 def test_lit_deep_links_and_settings_sections(e2e_page):
     page = e2e_page.page
     page.goto(e2e_page.base + "/#settings/plugins")
