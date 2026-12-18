@@ -26,7 +26,7 @@ another is allowed to push branches and open pull requests.
 - `handoff_runner/web/routes/queue.py`: `POST /api/queue/github-readonly`.
 - `handoff_runner/web/routes/importers.py` + `handoff_runner/task_import.py`:
   optional `github_readonly` for add/add-substeps.
-- `static/js/app.js`: row-menu item, `GitHub RO` badge, import-dialog switch.
+- `frontend/src/components/queue-row.ts` + `queue-panel.ts`: row-menu item, `GitHub RO` badge, import-dialog switch.
 - `handoff_runner/runner.py`: `_run_provider` merges `{"readonly": "1"}` into
   the `mcp-github` tool source config when the queue entry is flagged, without
   mutating the shared options.
@@ -39,8 +39,8 @@ another is allowed to push branches and open pull requests.
   (`tests/test_queue_mode_api.py`).
 - Importer add/add-substeps (`tests/test_import_api.py`).
 - Runner merge into the tool source options (`tests/test_runner_refactor.py`).
-- Playwright round-trip through a reload
-  (`tests/test_e2e_queue_steps.py`).
+- Store/API round-trip and runner merge tests; Lit queue UI wiring is in
+  `frontend/src/components/queue-row.ts` and `queue-panel.ts`.
 
 ## Decisions
 

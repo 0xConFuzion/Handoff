@@ -72,7 +72,6 @@ def _create_app() -> Flask:
     def inject_helpers():
         from flask import g as _g
         return dict(
-            cache_busted_url=helpers.cache_busted_url,
             csp_nonce=getattr(_g, "csp_nonce", ""),
         )
     

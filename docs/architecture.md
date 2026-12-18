@@ -1,7 +1,8 @@
 # Architecture
 
 Handoff Runner is intentionally small: Python 3.10+, Flask, SQLite, and a
-browser. There is no Node build step and no frontend framework.
+browser. The UI is a Lit + TypeScript app built with Vite; production serves
+the committed `frontend/dist/` build, so no Node build step is needed at runtime.
 
 ## Components
 
@@ -24,8 +25,8 @@ handoff_runner/
   integrations/ downloads.py, llama_installer.py, huggingface.py
   performance/  Opt-in sampler: probes.py, storage.py, collector.py
 plugins/        Bundled OpenCode, Markdown Tasks, plan-then-code, watchdog, perf exporter, extensions
-templates/      Single-page shell + first-run check-in page
-static/         CSS design system and vanilla JS client
+frontend/       Lit + TypeScript UI source, public assets, and committed dist/ build
+templates/      Operator first-run check-in page
 ```
 
 ## Request flow
@@ -321,7 +322,7 @@ download at a time. The UI can poll their status endpoints after a reconnect.
 - Bubblewrap, when available and enabled, mounts the machine read-only and makes
   only the working directory (and CLI config dirs) writable. The app's own code
   is additionally mounted read-only (`--ro-bind`) so an agent cannot patch the
-  runner, its plugins, templates, or static assets from inside the sandbox.
+  runner, its plugins, templates, or frontend assets from inside the sandbox.
 - Backups snapshot the working directory before each handoff.
 - `--auto` is explicit, confirmed in the UI, and marked unsafe.
 - Local-model tool calls are schema-validated before execution. Paths are
@@ -388,14 +389,18 @@ prompt cannot be cleared by the POST response.
 
 ## Frontend
 
-- One HTML shell, one CSS file, one vanilla JS module.
-- State lives in a small `S` object.
-- Modals are generated from a single `openModal()` implementation with focus
-  trapping, labels, inert background, and focus restore.
-- The terminal batches incoming log lines on `requestAnimationFrame` and caps the
-  DOM at 4,000 lines.
-- Preferences such as theme, auto-scroll, timestamps, and wrap are stored in
-  `localStorage`.
+- Lit + TypeScript app in `frontend/src/`, built with Vite into the committed
+  `frontend/dist/` and served by `handoff_runner/web/routes/pages.py`.
+- `app-shell.ts` owns hash/deep-link routing and the shared shell/navigation;
+  feature panels live in `frontend/src/components/` and shared state/SSE stores
+  live in `frontend/src/state/` and `frontend/src/services/`.
+- Modals are managed by the feature panels with focus trapping, labels,
+  inert background, and focus restore.
+- The terminal batches incoming log lines and caps the DOM at 4,000 lines.
+- Preferences such as theme and terminal display are stored in `localStorage`.
+- Local, opt-in diagnostics (Settings → Diagnostics) record redacted JS errors,
+  API status counts, tab/session usage, action failures, and timing summaries
+  in `data/diagnostics.db`; nothing is sent off the machine.
 
 ## Testing
 
@@ -412,7 +417,7 @@ The automated suite is a safety net, not a substitute for a manual smoke
 pass. Before releasing a change, still verify it by hand:
 
 - `python3 -m py_compile app.py handoff_runner/store.py`
-- `node --check static/js/app.js`
+- `cd frontend && npm run typecheck && npm run build`
 - A safe `cat {file}` run through the queue
 - Playwright or a browser at desktop (≥1440px) and mobile (390px) widths,
   light and dark, keyboard-only where possible

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="static/img/logo-256.png" width="104" alt="Handoff Runner">
+  <img src="frontend/public/logo-256.png" width="104" alt="Handoff Runner">
 </p>
 
 # Handoff Runner
@@ -8,7 +8,7 @@
 
 Handoff Runner is a small local web app that turns a folder of markdown handoff documents into an ordered, observable agent pipeline. Arrange the queue, press run, and each handoff streams into a live terminal - with sub-steps, per-step models, approvals, backups, and a full history when you need them.
 
-No accounts, no cloud service, no frontend build step. Flask, SQLite, and a browser.
+No accounts, no hosted service, and the Lit frontend ships prebuilt. Flask, SQLite, and a browser.
 
 **Current version:** 0.1.0.alpha · **[Documentation](docs/README.md)**
 
@@ -105,14 +105,14 @@ Open **Plugins** in the top bar to enable, configure, and inspect extensions.
 
 ## Development
 
-Requirements: Python 3.10+ and Flask 3.x. Everything else is optional (OpenCode CLI, a llama.cpp build, a GGUF model, bubblewrap).
+Requirements: Python 3.10+ and Flask 3.x. Everything else is optional (OpenCode CLI, a llama.cpp build, a GGUF model, bubblewrap). The UI is a Lit + TypeScript app in `frontend/`; production serves the committed `frontend/dist/`, so Node is only needed when changing the frontend (`npm run typecheck && npm run build`).
 
 ```text
 app.py          Flask app, JSON API, SSE stream, entry point
 handoff_runner/ core: config, sandbox, backups, store, runner, plugins, importers, engines
 plugins/        bundled OpenCode, Markdown Tasks, plan-then-code, Watchdog, Hugging Face, ModelScope, extensions
-templates/      index.html
-static/         app.css, app.js, img/ (logo and icons)
+frontend/       Lit + TypeScript UI source, public assets, and committed dist/ build
+templates/      first-run.html (operator check-in page)
 tests/          pytest unit and Playwright end-to-end tests
 handoffs/       your markdown handoffs (samples included)
 data/           app.db, backups/, transient substep prompts

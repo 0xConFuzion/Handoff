@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Handoff Runner: a local Flask + SQLite app that runs ordered markdown handoffs through coding agents. Backend entrypoint is `app.py`; core logic lives in `handoff_runner/`. Two frontends coexist: the legacy vanilla JS UI (default) and an in-progress Lit rewrite in `frontend/`.
+Handoff Runner: a local Flask + SQLite app that runs ordered markdown handoffs through coding agents. Backend entrypoint is `app.py`; core logic lives in `handoff_runner/`. The UI is a Lit + TypeScript app in `frontend/`; Flask serves the committed `frontend/dist/` build.
 
 ## Commands
 
@@ -14,10 +14,9 @@ Handoff Runner: a local Flask + SQLite app that runs ordered markdown handoffs t
 
 ## Frontend gotchas
 
-- The default UI is legacy: `templates/index.html` + `static/js/app.js`. The Lit app in `frontend/src/` is served only when `FRONTEND=lit` (see `handoff_runner/web/routes/pages.py`).
-- `frontend/dist/` is committed build output. After changing the Lit frontend, run `npm run build` and commit `dist/`, or `FRONTEND=lit` serves stale assets.
-- `docs/architecture.md` describes the backend well but its Frontend section predates the Lit migration; trust the code for the Lit side.
-- `tests/test_frontend_e2e.py` has no `e2e` marker and expects a frontend server at `http://127.0.0.1:4174/` (it launches Firefox). It fails in a normal suite run unless that server is up; start one or deselect the file.
+- The Lit app in `frontend/src/` is the only UI. Flask serves `frontend/dist/` via `handoff_runner/web/routes/pages.py`; there is no legacy `templates/index.html` or `static/js/app.js` UI anymore.
+- `frontend/dist/` is committed build output. After changing the Lit frontend, run `npm run typecheck && npm run build` and commit `dist/`.
+- `tests/test_e2e_lit_smoke.py` is the Playwright smoke test for the Lit shell; it uses the shared fixtures in `tests/conftest.py`.
 
 ## Tests
 

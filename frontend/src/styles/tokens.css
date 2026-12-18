@@ -10,7 +10,7 @@
   --text-tertiary: #8a8a8f;
   --border: rgba(0, 0, 0, 0.08);
   --border-strong: rgba(0, 0, 0, 0.16);
-  /* Brand palette — mirrors static/img/logo.png */
+  /* Brand palette — mirrors frontend/public/logo.png assets */
   --brand-surface: #16181d;
   --brand-emerald: #10b981;
   --brand-cyan: #06b6d4;

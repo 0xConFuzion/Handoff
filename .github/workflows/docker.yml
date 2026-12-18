@@ -10,7 +10,7 @@ on:
       - "app.py"
       - "handoff_runner/**"
       - "plugins/**"
-      - "static/**"
+      - "frontend/**"
       - "templates/**"
       - "deploy/**"
       - "requirements.txt"

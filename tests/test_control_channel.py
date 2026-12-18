@@ -165,7 +165,7 @@ def test_index_requires_a_session_and_carry_no_credential(anon_client, client):
     assert token not in body
     # The signed-in operator gets the application.
     body = test_client.get("/").get_data(as_text=True)
-    assert 'id="terminal"' in body
+    assert "<app-shell>" in body
     assert token not in body
 
 

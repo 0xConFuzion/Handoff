@@ -37,20 +37,22 @@ def api_client(tmp_path, monkeypatch):
 
 
 def test_previous_downloads_markup_and_client_wiring():
-    template = Path("templates/index.html").read_text(encoding="utf-8")
-    assert 'id="modelDownloadsPrevious"' in template
-    assert "resume automatically" in template.lower()
-    js = Path("static/js/app.js").read_text(encoding="utf-8")
+    panel = Path("frontend/src/components/models-panel.ts").read_text(encoding="utf-8")
+    state = Path("frontend/src/state/models-state.ts").read_text(encoding="utf-8")
+    api = Path("frontend/src/services/api.ts").read_text(encoding="utf-8")
+    assert "Saved downloads" in panel
+    assert "Resume" in panel
+    assert "Delete record" in panel
     for symbol in (
-        "loadPreviousDownloads",
-        "renderPreviousDownloads",
-        "resumePreviousDownload",
-        "deletePreviousDownload",
+        "loadDownloads",
+        "deleteDownload",
+        "resumeDownload",
+        "getModelDownloads",
+        "deleteModelDownload",
         "/api/downloads",
-        "data-dl-resume-source",
-        "data-dl-delete",
     ):
-        assert symbol in js, f"missing {symbol} in app.js"
+        source = panel if symbol in ("Resume", "Delete record") else state + api
+        assert symbol in source, f"missing {symbol} in Lit models UI"
 
 
 def test_downloads_api_lists_manifests_and_orphans(api_client, tmp_path):

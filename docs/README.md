@@ -2,7 +2,7 @@
 
 Handoff Runner is a local Flask + SQLite app for running ordered markdown
 handoffs through an AI coding agent. It has no accounts, no hosted service, and
-no frontend build step.
+the Lit frontend ships prebuilt in `frontend/dist/`.
 
 This documentation is organised by what you are trying to do.
 

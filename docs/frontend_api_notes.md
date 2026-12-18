@@ -1,76 +1,57 @@
-# Frontend API Wiring Notes
+# Lit UI API parity notes
 
-## Existing endpoints already used
-- GET /api/state
-- GET /api/settings
-- GET /api/settings/schema
-- POST /api/settings
-- GET /api/history?limit=100
-- GET /api/models
-- GET /api/performance/summary etc.
+## Route audit vs `0xConFuzion/Handoff` `main`
 
-## Settings panel wiring needed
+All 80 HTTP routes exposed by upstream `handoff_runner/web/routes/` are present
+in the Lit UI branch. The branch also adds 12 Lit-specific routes:
 
-### Execution engine
-Uses `settings.engine` from `/api/settings`. No new endpoint.
+- `/api/runners` and `/api/runners/<id>` CRUD
+- `/api/diagnostics/summary`, `/api/diagnostics/events`,
+  `/api/diagnostics/reset`, `/api/diagnostics/export`
+- `GET /api/queue` (runner-scoped queue payload)
+- `POST /api/llama/preview`
+- `GET /<path:filename>` (serves the committed Lit `frontend/dist` bundle)
 
-### Workspace & safety
-Fields:
-- `handoff_dir`, `workdir`, `workspace_root` -> settings
-- `repo_url`, `repo_branch` -> settings? No dedicated endpoint. Legacy UI uses settings keys `repo_url` / `repo_branch`? Check settings schema.
-- `per_file_timeout`, `stop_on_failure`, `plan_then_code` -> settings
-No new endpoint, but import repository action needs:
-- POST /api/importers/<id>/fetch  (already exists)
-- POST /api/importers/<id>/add   (already exists)
+## Upstream API routes not yet wired in the Lit UI
 
-### Data & backups
-- `history_retention_runs` -> settings
-- `llama_log_history`, `llama_log_max_lines` -> settings
-- backup toggles `backup_before_run`, `backup_per_substep` -> settings
-- retention policy `backup_retention_mode`, `max_backups`, `backup_retention_days` -> settings
-- UI also needs backup list for Data & backups card: GET /api/backups
+These backend endpoints exist, but the Lit UI currently only uses a related or
+partial path. Planned follow-ups:
 
-### Performance
-Settings fields:
-- `perf_enabled`, `perf_sample_seconds`, `perf_history_days`, `perf_max_mb`, `perfTrackAi` etc -> settings
-Live data:
-- GET /api/performance/summary
-- GET /api/performance/series
-- GET /api/performance/history
-- GET /api/performance/models
-- POST /api/performance/reset
-
-### Plugins
-New wiring needed:
-- GET /api/plugins -> list providers/importers/workflows/tool sources/services with enabled/healthy state
-- POST /api/plugins/reload -> reload plugins
-- POST /api/plugins/<id>/enable -> enable/disable
-- POST /api/plugins/<id>/config -> save config
-- GET /api/plugins/<id>/config schema from plugin descriptor
-UI currently shows static placeholders. Needs dynamic list rendering.
-
-### System
-- GET /api/system -> version, paths, sandbox, backups totals
-- GET /api/state already includes paths, but system endpoint is dedicated
-- Refresh button -> re-fetch GET /api/system
-
-## Potential new endpoints to add
-None strictly required; all data exists. However for better UX:
-- GET /api/settings/ui-groups -> grouped settings by section to avoid client-side mapping of schema
-- GET /api/plugins/<id> -> individual plugin details
-- POST /api/workspace/import-repo -> wrapper that does fetch + add? Could keep client side.
-
-## Documentation to update
-- docs/api.md already covers /api/plugins, /api/system, /api/backups, /api/performance
-- Add frontend mapping table in docs/frontend.md
-
-## Next implementation steps
-1. Extend `api` service with:
-   - `getPlugins()`
-   - `reloadPlugins()`
-   - `enablePlugin(id, enabled)`
-   - `getSystem()`
-   - `getBackups()`
-2. Refactor settings-panel to render from `schema` instead of static state, using `api.getSettings()` values.
-3. Wire Plugins card to dynamic list with enable/reload actions.
-4. Wire System card to GET /api/system.
+1. **Per-handoff and per-step model overrides**
+   - Endpoints: `POST /api/queue/model`, `POST /api/queue/step-model`,
+     `PATCH /api/queue/files/<filename>`.
+   - Add model selectors to `queue-row.ts` (handoff + steps editor), include
+     `runner_id`, and reload queue/step data after saving. This also restores
+     the model-override workflow currently missing from the Lit queue.
+2. **Download polling fallback**
+   - Endpoint: `GET /api/model-sources/<id>/download/status`.
+   - Keep SSE as primary, but poll while a download is active after reconnect
+     or when returning from a hidden tab. Add an `api.getModelDownloadStatus`
+     wrapper and reconcile with `/api/downloads` manifests.
+3. **Runner task-list fallback**
+   - Endpoint: `GET /api/runs/<id>/tasks`.
+   - Add `api.getRunTasks(runId)` and refresh active tasks when the Runner tab
+     opens or SSE reconnects, so tasks are recoverable without a new snapshot.
+4. **Dedicated Performance history/models/series**
+   - Endpoints: `GET /api/performance/series`, `/history`, `/models`.
+   - Current Performance panel uses the combined `/api/performance/summary`.
+     Plan: use dedicated endpoints for range changes, windowed run history,
+     and model aggregates to avoid fetching the full summary on every refresh.
+5. **Session logout control**
+   - Endpoint: `POST /api/auth/logout` (in `app.py`).
+   - Add a sidebar/session menu action that logs out, clears client stores, and
+     shows the first-run check-in page.
+6. **Sandbox & limits settings parity**
+   - Upstream `main` added sandbox limit settings fields in the schema/config,
+     but the Lit Settings panel does not yet render a **Sandbox & limits**
+     category. Add that Settings sub-page for:
+     `sandbox_runs`, `sandbox_unshare_net`, `sandbox_unshare_pid`,
+     `sandbox_memory_limit_mb`, `sandbox_max_file_size_mb`,
+     `sandbox_cpu_seconds`, `sandbox_max_procs`, `sandbox_max_open_files`,
+     `sandbox_tmpfs_size_mb`.
+7. **Browser E2E coverage port**
+   - Legacy `tests/test_e2e_*.py` tests were removed with the legacy UI. Port
+     the useful workflows to Lit selectors in focused Playwright specs
+     (queue, runner/approval, history, models/downloads, settings/plugins,
+     backups/workspace, sandbox limits, mobile/theme) and expand
+     `tests/test_e2e_lit_smoke.py` into the CI smoke set.

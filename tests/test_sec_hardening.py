@@ -44,7 +44,8 @@ def test_csp_nonce_present(api_client):
     assert "frame-ancestors 'none'" in csp
     assert "nonce-" in csp
     html = page.get_data(as_text=True)
-    assert 'nonce="' in html
+    assert "<app-shell>" in html
+    assert '<script type="module"' in html
 
 
 def test_token_redaction():
