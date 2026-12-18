@@ -52,7 +52,7 @@ def index():
     return send_from_directory(dist_path, "index.html")
 
 
-@bp.get("/<path:filename>")
+@bp.get("/<litpath:filename>")
 def lit_static(filename):
     dist_path = os.path.join(current_app.root_path, "frontend", "dist")
     return send_from_directory(dist_path, filename)

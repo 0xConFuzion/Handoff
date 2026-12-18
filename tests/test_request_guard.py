@@ -283,6 +283,13 @@ def test_unknown_api_route_returns_json(client):
     assert response.get_json()["error"] == "Not found."
 
 
+def test_unknown_api_post_is_not_intercepted_by_lit_static_route(client):
+    test_client, _app = client
+    response = test_client.post("/api/plugins/config", json={"plugin_id": "missing"})
+    assert response.status_code == 404
+    assert response.get_json()["error"] == "Not found."
+
+
 def test_api_method_not_allowed_returns_json(client):
     test_client, _app = client
     response = test_client.patch("/api/settings", json={})

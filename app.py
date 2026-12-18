@@ -59,7 +59,16 @@ BLUEPRINTS = (
 
 
 def _create_app() -> Flask:
+    from werkzeug.routing import PathConverter
+
+    class _LitPathConverter(PathConverter):
+        # Serve committed Lit assets from the root catch-all, but never let
+        # it intercept /api/ paths: unknown API routes/methods must stay 404/405
+        # JSON responses instead of static-file lookups.
+        regex = r"(?!api(?:/|$)).+"
+
     application = Flask(__name__)
+    application.url_map.converters["litpath"] = _LitPathConverter
     application.json.sort_keys = False
     application.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_BYTES
     Compress(application)
