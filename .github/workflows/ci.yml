@@ -155,10 +155,24 @@ jobs:
           docker buildx build \
             --cache-from type=gha,scope=handoff-image \
             --target vulkan -t handoff-runner:vulkan .
-      - run: pytest -m e2e -q
+      - name: Run e2e tests
+        shell: bash
+        run: |
+          set -o pipefail
+          pytest -m e2e -q 2>&1 | tee /tmp/e2e.log
         env:
           SMOKE_APPARMOR_PROFILE: handoff-runner
           SMOKE_IMAGE: handoff-runner:ci
+      - name: Report e2e failures
+        if: failure()
+        shell: bash
+        run: |
+          if [ -f /tmp/e2e.log ]; then
+            grep -E '^(FAILED|ERROR)' /tmp/e2e.log | while IFS= read -r line; do
+              echo "::error title=E2E failure::$line"
+            done
+            tail -n 120 /tmp/e2e.log >> "$GITHUB_STEP_SUMMARY" || true
+          fi
       - name: Dump AppArmor denials
         if: failure()
         run: sudo dmesg | grep -iE 'apparmor="DENIED"|apparmor=.*operation' | tail -30 || true

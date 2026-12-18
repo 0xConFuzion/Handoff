@@ -580,9 +580,23 @@ def test_lit_runner_tab_recovers_tasks_from_run_tasks_endpoint(e2e_page):
         ]
 
     app.manager.list_background_tasks = fake_list_tasks
+    sse_ready: list[int] = []
+    page.on(
+        "response",
+        lambda response: sse_ready.append(response.status)
+        if response.url.endswith("/api/run/stream")
+        else None,
+    )
     try:
         page.goto(e2e_page.base)
         page.wait_for_selector("queue-panel")
+        # Let the initial SSE snapshot (which carries the session's task list)
+        # arrive before opening Runner, so the fallback request is not racing
+        # an older snapshot with an empty task list.
+        for _ in range(50):
+            if sse_ready:
+                break
+            page.wait_for_timeout(100)
         page.wait_for_timeout(300)
         page.click('side-nav button[title="Runner"]')
         page.wait_for_selector("runner-panel")
