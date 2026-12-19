@@ -60,6 +60,10 @@ def _parse_iso(value: Any) -> float | None:
     return parsed.timestamp()
 
 
+def _average(values: list[float]) -> float:
+    return sum(values) / len(values) if values else 0.0
+
+
 class PerfCollector:
     def __init__(
         self,
@@ -762,8 +766,8 @@ class PerfCollector:
         return {
             "run_id": active["run_id"],
             "energy_wh": round(float(active.get("energy_wh") or 0.0), 3),
-            "tokens_per_second": round(avg(recent), 1) if recent else None,
-            "prompt_tokens_per_second": round(avg(prompt_recent), 1) if prompt_recent else None,
+            "tokens_per_second": round(_average(recent), 1) if recent else None,
+            "prompt_tokens_per_second": round(_average(prompt_recent), 1) if prompt_recent else None,
         }
 
     def _publish_live(self, sample: dict[str, Any]) -> None:

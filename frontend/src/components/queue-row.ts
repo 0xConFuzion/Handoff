@@ -106,7 +106,27 @@ export class QueueRow extends LitElement {
     input:checked + .slider:before { transform:translateX(16px); }
     .switch input:disabled + .slider { opacity:.5; cursor:not-allowed; }
     .row-menu-wrap { position:relative; display:inline-block; }
-    .row-menu { position:absolute; right:0; top:calc(100% + 5px); z-index:30; background:var(--surface, var(--bg)); border:1px solid var(--border); border-radius:10px; padding:5px 0; min-width:205px; box-shadow:var(--shadow-md, 0 8px 24px rgba(0,0,0,.18)); display:grid; }
+    .row-menu {
+      position:fixed;
+      inset:auto;
+      margin:0;
+      z-index:999;
+      background:var(--surface, #ffffff);
+      color:var(--text, #1d1d1f);
+      border:1px solid var(--border);
+      border-radius:10px;
+      padding:5px 0;
+      min-width:205px;
+      max-height:min(70dvh, 360px);
+      overflow-y:auto;
+      box-shadow:var(--shadow-md, 0 8px 24px rgba(0,0,0,.18));
+      display:grid;
+    }
+    .row-menu:not(:popover-open) { display:none; }
+    :host-context([data-theme="dark"]) .row-menu {
+      background:var(--surface, #1c1c1e);
+      color:var(--text, #f5f5f7);
+    }
     .row-menu button { display:block; width:100%; text-align:left; padding:8px 12px; border:none; border-radius:0; background:transparent; color:var(--text); white-space:nowrap; font-size:12.5px; cursor:pointer; }
     .row-menu button:hover:not(:disabled) { background:var(--surface-2, rgba(120,120,128,.1)); }
     .row-menu button:disabled { opacity:.42; cursor:not-allowed; }
@@ -174,12 +194,57 @@ export class QueueRow extends LitElement {
   connectedCallback() {
     super.connectedCallback();
     document.addEventListener('click', this.onDocumentClick);
+    window.addEventListener('resize', this.repositionMenu);
+    window.addEventListener('scroll', this.repositionMenu, true);
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
     document.removeEventListener('click', this.onDocumentClick);
+    window.removeEventListener('resize', this.repositionMenu);
+    window.removeEventListener('scroll', this.repositionMenu, true);
   }
+
+  protected updated() {
+    if (!this.menuOpen) return;
+    const menu = this.shadowRoot?.querySelector('.row-menu') as HTMLElement | null;
+    if (!menu) return;
+    if (typeof (menu as any).showPopover === 'function') {
+      try {
+        if (!menu.matches(':popover-open')) (menu as any).showPopover();
+      } catch {
+        /* Older browsers keep the fixed-position fallback. */
+      }
+    }
+    this.positionMenu(menu);
+  }
+
+  private positionMenu(menu: HTMLElement) {
+    const trigger = this.shadowRoot?.querySelector('.row-menu-trigger') as HTMLElement | null;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const menuRect = menu.getBoundingClientRect();
+    const width = menuRect.width || 207;
+    const height = menuRect.height || 222;
+    const margin = 8;
+    const left = Math.max(
+      margin,
+      Math.min(rect.right - width, window.innerWidth - width - margin)
+    );
+    let top = rect.bottom + 5;
+    if (top + height > window.innerHeight - margin) {
+      const above = rect.top - height - 5;
+      top = above >= margin ? above : Math.max(margin, window.innerHeight - height - margin);
+    }
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+  }
+
+  private repositionMenu = () => {
+    if (!this.menuOpen) return;
+    const menu = this.shadowRoot?.querySelector('.row-menu') as HTMLElement | null;
+    if (menu) this.positionMenu(menu);
+  };
 
   private setMenuOpen(open: boolean) {
     this.menuOpen = open;
@@ -571,7 +636,7 @@ export class QueueRow extends LitElement {
             >${icon('eye')}</button>
             <span class="row-menu-wrap">
               <button
-                class="icon-btn"
+                class="icon-btn row-menu-trigger"
                 type="button"
                 @click=${this.openMenu}
                 title="More actions"
@@ -581,7 +646,7 @@ export class QueueRow extends LitElement {
               >${icon('more')}</button>
               ${this.menuOpen
                 ? html`
-                    <div class="row-menu" role="menu">
+                    <div class="row-menu" role="menu" popover="manual">
                       <button role="menuitem" type="button" @click=${() => this.menuAction('preview')}>Preview content</button>
                       <button role="menuitem" type="button" @click=${() => this.menuAction('edit')} ?disabled=${this.isRunning}>Edit handoff, steps &amp; models…</button>
                       <button role="menuitem" type="button" @click=${() => this.menuAction('mode')} ?disabled=${this.isRunning}>

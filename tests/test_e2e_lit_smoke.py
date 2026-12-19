@@ -51,6 +51,7 @@ def test_lit_queue_row_menu_renders_above_following_tasks(e2e_page):
     row.locator('button[title="More actions"]').click()
     menu = row.locator(".row-menu")
     menu.wait_for(state="visible")
+    assert menu.evaluate("menu => menu.matches(':popover-open')")
     edit = menu.locator('button:has-text("Edit handoff")')
     assert edit.is_visible()
     edit.click()

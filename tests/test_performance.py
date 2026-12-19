@@ -617,6 +617,12 @@ def test_collector_samples_llama_token_request_and_context_activity(tmp_path, mo
     assert second["llama_decode_tps"] > 0
     assert second["llama_prompt_tokens"] == 160
     assert second["llama_predicted_tokens"] == 60
+    current = collector._current_payload()
+    assert current["run_id"] == 11
+    assert current["tokens_per_second"] is not None
+    assert current["prompt_tokens_per_second"] is not None
+    live_summary = collector.summary(include_details=False)
+    assert live_summary["current"]["tokens_per_second"] is not None
 
     collector._on_timing(
         {

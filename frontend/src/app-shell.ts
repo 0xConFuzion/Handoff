@@ -59,8 +59,12 @@ export class AppShell extends LitElement {
     .sidebar-footer .session-menu {
       position:absolute; bottom:calc(100% + 6px); left:0; z-index:80;
       min-width:170px; display:grid; gap:2px; padding:5px;
-      background:var(--surface, var(--bg)); border:1px solid var(--border);
+      background:var(--surface, #ffffff); color:var(--text, #1d1d1f);
+      border:1px solid var(--border);
       border-radius:9px; box-shadow:var(--shadow-md, 0 8px 24px rgba(0,0,0,.18));
+    }
+    :host-context([data-theme="dark"]) .sidebar-footer .session-menu {
+      background:var(--surface, #1c1c1e); color:var(--text, #f5f5f7);
     }
     .sidebar-footer .session-menu button {
       width:100%; text-align:left; padding:7px 10px; border:none;

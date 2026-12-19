@@ -254,7 +254,8 @@ export class QueuePanel extends LitElement {
     select, .field select, .field input, .field textarea { padding:7px 9px; border-radius:8px; border:1px solid var(--border); background:var(--bg); color:var(--text); font:inherit; }
     .runner-select { min-width:190px; font-weight:600; }
     .runner-meta { font-size:12px; color:var(--text-secondary); }
-    .runner-menu { position:absolute; top:calc(100% + 6px); left:0; z-index:40; background:var(--surface, var(--bg)); border:1px solid var(--border); border-radius:10px; padding:5px 0; box-shadow:var(--shadow-md, 0 8px 24px rgba(0,0,0,.18)); min-width:220px; display:grid; }
+    .runner-menu { position:absolute; top:calc(100% + 6px); left:0; z-index:40; background:var(--surface, #ffffff); color:var(--text, #1d1d1f); border:1px solid var(--border); border-radius:10px; padding:5px 0; box-shadow:var(--shadow-md, 0 8px 24px rgba(0,0,0,.18)); min-width:220px; display:grid; }
+    :host-context([data-theme="dark"]) .runner-menu { background:var(--surface, #1c1c1e); color:var(--text, #f5f5f7); }
     .runner-menu button { display:block; width:100%; text-align:left; padding:8px 12px; background:transparent; border:none; border-radius:0; cursor:pointer; color:var(--text); font-size:12.5px; }
     .runner-menu button:hover:not(:disabled) { background:var(--surface-2); }
     .runner-menu button:disabled { opacity:.45; cursor:not-allowed; }
