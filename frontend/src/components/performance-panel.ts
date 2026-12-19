@@ -173,24 +173,29 @@ function vramChartData(values: unknown[]): { points: string; min: number; max: n
     .map((value, index) => [index, Number(value)] as [number, number])
     .filter(([, value]) => value != null && Number.isFinite(value));
   if (points.length < 2) return null;
-  let min = Math.min(...points.map((point) => point[1]));
-  let max = Math.max(...points.map((point) => point[1]));
-  if (max - min < 1e-9) {
-    max = min + 1;
-    min = Math.max(0, min - 1);
+  const actualMin = Math.min(...points.map((point) => point[1]));
+  const actualMax = Math.max(...points.map((point) => point[1]));
+  let low = actualMin;
+  let high = actualMax;
+  if (high - low < 1e-9) {
+    const pad = Math.max(1, Math.abs(low) * 0.05);
+    low = Math.max(0, low - pad);
+    high = high + pad;
+    if (high - low < 1e-9) high = low + 1;
+  } else {
+    const pad = (high - low) * 0.08;
+    low = Math.max(0, low - pad);
+    high += pad;
   }
-  const range = max - min;
-  min -= range * 0.1;
-  max += range * 0.1;
-  const last = Math.max(1, (values || []).length - 1);
+  const last = Math.max(1, points.length - 1);
   const coords = points
     .map(([index, value]) => {
       const x = (index / last) * 100;
-      const y = 30 - ((value - min) / (max - min)) * 28;
+      const y = 32 - ((value - low) / (high - low)) * 28;
       return x.toFixed(2) + ',' + y.toFixed(2);
     })
     .join(' ');
-  return { points: coords, min, max };
+  return { points: coords, min: actualMin, max: actualMax };
 }
 
 function vramSvg(points: string) {
@@ -557,24 +562,55 @@ export class PerformancePanel extends LitElement {
     .perf-result.is-failed { background: var(--red-soft); color: var(--red); }
     .perf-result.is-cancelled { background: var(--surface-2); color: var(--text-secondary); }
 
-    .perf-chart-card { margin-top: 16px; }
+    .perf-chart-card { margin: 16px 0 18px; }
     .perf-chart-container {
       position: relative;
-      height: 32px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 0 4px;
+      height: 140px;
+      display: grid;
+      grid-template-columns: 72px minmax(0, 1fr);
+      gap: 10px;
+      align-items: stretch;
     }
-    .perf-chart-svg { flex: 1; height: 100%; width: 100%; }
+    .perf-chart-container > .muted,
+    .perf-chart-container > .perf-spark-empty {
+      grid-column: 1 / -1;
+      align-self: center;
+    }
+    .perf-chart-plot {
+      grid-column: 2;
+      grid-row: 1;
+      position: relative;
+      min-width: 0;
+      min-height: 0;
+      border-left: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      background-image:
+        linear-gradient(to bottom, var(--border) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--border) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--border) 1px, transparent 1px);
+      background-size: 100% 1px, 100% 1px, 100% 1px;
+      background-position: 0 25%, 0 50%, 0 75%;
+      background-repeat: no-repeat;
+    }
+    .perf-chart-svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+      color: var(--accent);
+    }
     .perf-chart-label {
-      position: absolute;
-      font-size: 9px;
+      grid-column: 1;
+      grid-row: 1;
+      font-size: 10px;
+      line-height: 1.2;
       color: var(--text-tertiary);
+      text-align: right;
+      padding-right: 2px;
       white-space: nowrap;
+      font-variant-numeric: tabular-nums;
     }
-    .perf-chart-min { top: 2px; left: 0; }
-    .perf-chart-max { top: 2px; right: 0; }
+    .perf-chart-max { align-self: start; }
+    .perf-chart-min { align-self: end; }
 
     .modal-backdrop {
       position: fixed;
@@ -648,6 +684,7 @@ export class PerformancePanel extends LitElement {
       .perf-spark-row:nth-child(2) { border-top: 1px solid var(--border); }
       .perf-spark-bounds span { font-size: 9px; gap: 3px; }
       .perf-spark-bounds small { font-size: 8px; }
+      .perf-chart-container { height: 120px; grid-template-columns: 62px minmax(0, 1fr); gap: 8px; }
       .perf-table { min-width: 560px; }
     }
     @media (max-width: 480px) {
@@ -1199,9 +1236,9 @@ export class PerformancePanel extends LitElement {
     const chart = vramChartData(values);
     if (!chart) return html`<span class="perf-spark-empty">not enough samples</span>`;
     return html`
-      <span class="perf-chart-label perf-chart-min">${formatBytes(chart.min)}</span>
-      ${vramSvg(chart.points)}
       <span class="perf-chart-label perf-chart-max">${formatBytes(chart.max)}</span>
+      <span class="perf-chart-label perf-chart-min">${formatBytes(chart.min)}</span>
+      <div class="perf-chart-plot">${vramSvg(chart.points)}</div>
     `;
   }
 

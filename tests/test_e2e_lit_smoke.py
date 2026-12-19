@@ -824,8 +824,12 @@ def test_lit_performance_trends_show_min_and_max(e2e_page):
     collector.stop()
     collector.reset()
     now = time.time()
-    collector.perf.insert_sample({"ts": now - 120, "cpu_pct": 11.0})
-    collector.perf.insert_sample({"ts": now, "cpu_pct": 73.0})
+    collector.perf.insert_sample(
+        {"ts": now - 120, "cpu_pct": 11.0, "gpu_mem_used": 2 * 1024**3}
+    )
+    collector.perf.insert_sample(
+        {"ts": now, "cpu_pct": 73.0, "gpu_mem_used": 4 * 1024**3}
+    )
 
     page.goto(e2e_page.base + "/#performance")
     page.wait_for_selector('performance-panel [data-perf-trend="cpu"]')
@@ -834,6 +838,14 @@ def test_lit_performance_trends_show_min_and_max(e2e_page):
     assert "MIN" in row.inner_text() or "Min" in row.inner_text()
     assert page.locator("performance-panel #perfMin-cpu").inner_text() == "11%"
     assert page.locator("performance-panel #perfMax-cpu").inner_text() == "73%"
+
+    vram_text = page.locator("performance-panel #perfVramChart").inner_text()
+    assert "2.0 GB" in vram_text
+    assert "4.0 GB" in vram_text
+    vram_card = page.locator("performance-panel .perf-chart-card").bounding_box()
+    columns = page.locator("performance-panel .perf-columns").bounding_box()
+    assert vram_card is not None and columns is not None
+    assert columns["y"] - (vram_card["y"] + vram_card["height"]) >= 12
 
 
 def test_lit_runner_delete_keeps_shared_file_and_confirms_global_removal(e2e_page):
