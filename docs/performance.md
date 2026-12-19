@@ -59,8 +59,9 @@ Turning tracking off stops the sampler immediately. The history stays in
 The Performance tab shows:
 
 - live cards for system CPU, app memory, AI memory, and GPU;
-- a 15-minute trend strip for CPU, RAM, GPU, power, temperatures, disk, and KV
-  cache (local llama.cpp only);
+- a 15-minute trend strip for CPU, RAM, GPU, power, temperatures, disk, KV
+  cache, tokens, requests, and context, with the latest value plus the min/max
+  for each selected time range;
 - **Models in use** — runs, success rate, average run time, tokens/second,
   peak context, TTFT, and last use per model;
 - **Health** — sampler state, storage size, and llama.cpp state;

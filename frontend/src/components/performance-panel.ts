@@ -391,25 +391,56 @@ export class PerformancePanel extends LitElement {
     }
     .perf-spark-row {
       display: grid;
-      grid-template-columns: 92px 66px minmax(0, 1fr);
+      grid-template-columns: 92px 72px minmax(0, 1fr) 96px;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       padding: 7px 0;
       border-top: 1px solid var(--border);
       min-width: 0;
     }
     .perf-spark-row:first-child,
     .perf-spark-row:nth-child(2) { border-top: 0; }
-    .perf-spark-label { font-size: 11.5px; color: var(--text-secondary); }
+    .perf-spark-label {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     .perf-spark-value {
       font-size: 12px;
       font-weight: 600;
       text-align: right;
       font-variant-numeric: tabular-nums;
+      white-space: nowrap;
     }
     .perf-spark-plot { height: 32px; min-width: 0; color: var(--accent); opacity: 0.9; }
     .perf-spark-svg { display: block; width: 100%; height: 32px; }
     .perf-spark-empty { font-size: 10.5px; color: var(--text-tertiary); }
+    .perf-spark-bounds {
+      display: grid;
+      gap: 2px;
+      min-width: 0;
+      font-variant-numeric: tabular-nums;
+    }
+    .perf-spark-bounds span {
+      display: flex;
+      align-items: baseline;
+      justify-content: flex-end;
+      gap: 4px;
+      font-size: 10px;
+      line-height: 1.25;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+    .perf-spark-bounds small {
+      font-size: 8.5px;
+      font-weight: 650;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--text-tertiary);
+    }
+    .perf-spark-bounds b { font-weight: 600; }
 
     .perf-columns {
       display: grid;
@@ -570,8 +601,10 @@ export class PerformancePanel extends LitElement {
       .page-head-actions { width: 100%; flex-wrap: wrap; }
       .card { padding: 18px; }
       .perf-sparks { grid-template-columns: minmax(0, 1fr); gap: 0; }
-      .perf-spark-row { grid-template-columns: 84px 62px minmax(0, 1fr); }
+      .perf-spark-row { grid-template-columns: 84px 62px minmax(0, 1fr) 86px; gap: 6px; }
       .perf-spark-row:nth-child(2) { border-top: 1px solid var(--border); }
+      .perf-spark-bounds span { font-size: 9px; gap: 3px; }
+      .perf-spark-bounds small { font-size: 8px; }
       .perf-table { min-width: 560px; }
     }
     @media (max-width: 480px) {
@@ -1055,15 +1088,22 @@ export class PerformancePanel extends LitElement {
         (value: unknown) => value != null && Number.isFinite(Number(value))
       );
       const latest = present.length ? present[present.length - 1] : null;
+      const numeric = present.map((value: unknown) => Number(value));
+      const min = numeric.length ? Math.min(...numeric) : null;
+      const max = numeric.length ? Math.max(...numeric) : null;
       const points = sparkPoints(values);
       return html`
-        <div class="perf-spark-row">
+        <div class="perf-spark-row" data-perf-trend=${trend.key}>
           <span class="perf-spark-label">${trend.label}</span>
-          <span class="perf-spark-value">${trend.format(latest)}</span>
+          <span class="perf-spark-value" title="Latest value">${trend.format(latest)}</span>
           <span class="perf-spark-plot">
             ${points
               ? sparkSvg(points)
               : html`<span class="perf-spark-empty">not enough samples</span>`}
+          </span>
+          <span class="perf-spark-bounds">
+            <span><small>Max</small><b id=${`perfMax-${trend.key}`}>${trend.format(max)}</b></span>
+            <span><small>Min</small><b id=${`perfMin-${trend.key}`}>${trend.format(min)}</b></span>
           </span>
         </div>
       `;

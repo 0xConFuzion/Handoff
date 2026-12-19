@@ -739,6 +739,28 @@ def test_lit_settings_sandbox_limits_category_renders_and_saves(e2e_page):
         raise AssertionError(f"sandbox limits were not saved: {values}")
 
 
+def test_lit_performance_trends_show_min_and_max(e2e_page):
+    import time
+
+    page, app = e2e_page.page, e2e_page.app
+    app.store.set_settings({"perf_enabled": "1", "perf_sample_seconds": "3600"})
+    app.deps.apply_performance_state()
+    collector = app.deps.performance
+    collector.stop()
+    collector.reset()
+    now = time.time()
+    collector.perf.insert_sample({"ts": now - 120, "cpu_pct": 11.0})
+    collector.perf.insert_sample({"ts": now, "cpu_pct": 73.0})
+
+    page.goto(e2e_page.base + "/#performance")
+    page.wait_for_selector('performance-panel [data-perf-trend="cpu"]')
+    row = page.locator('performance-panel [data-perf-trend="cpu"]')
+    assert "MAX" in row.inner_text() or "Max" in row.inner_text()
+    assert "MIN" in row.inner_text() or "Min" in row.inner_text()
+    assert page.locator("performance-panel #perfMin-cpu").inner_text() == "11%"
+    assert page.locator("performance-panel #perfMax-cpu").inner_text() == "73%"
+
+
 def test_lit_runner_delete_keeps_shared_file_and_confirms_global_removal(e2e_page):
     page, app = e2e_page.page, e2e_page.app
     (e2e_page.handoffs / "a.md").write_text("# A\n", encoding="utf-8")
