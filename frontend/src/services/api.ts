@@ -147,6 +147,17 @@ export const api = {
   async deleteFile(filename: string) {
     return requestJson(`/api/files/${encodeURIComponent(filename)}`, { method: 'DELETE' });
   },
+  async getQueueFileUsage(filename: string, runnerId?: string) {
+    return requestJson(
+      withRunnerQuery(`/api/queue/files/${encodeURIComponent(filename)}/usage`, runnerId)
+    );
+  },
+  async deleteQueueFile(filename: string, runnerId?: string, deleteFile = false) {
+    return requestJson(
+      withRunnerQuery(`/api/queue/files/${encodeURIComponent(filename)}`, runnerId),
+      { method: 'DELETE', body: { delete_file: Boolean(deleteFile) } }
+    );
+  },
   async runFile(filename: string, options?: { stepParser?: string; runnerId?: string }) {
     return requestJson('/api/run/start', {
       method: 'POST',

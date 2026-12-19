@@ -46,6 +46,14 @@ hashes are verified before anything is written.
 The queue order is saved immediately. Reordering is disabled while a run is
 active, because the current run already has its own frozen queue.
 
+### Removing handoffs
+
+Deleting a handoff from a runner's queue removes it only from that runner when
+another runner's queue still contains it; the shared markdown file remains on
+disk for the other runners and rescanning does not bring it back to the runner
+that removed it. If no other runner uses the handoff, the app asks for explicit
+confirmation before deleting the markdown file from the handoff folder for good.
+
 On mobile, actions wrap onto a second line and the up/down controls stay
 available, so touch users are not dependent on HTML5 drag-and-drop.
 

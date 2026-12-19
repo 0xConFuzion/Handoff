@@ -180,3 +180,97 @@ def test_patch_queue_file_replaces_step_models_scoped_by_runner(client):
         json={"replace_step_models": "yes", "step_models": {}},
     )
     assert bad.status_code == 400
+
+
+def test_deleting_shared_handoff_from_saved_runner_only_hides_it_there(client):
+    test_client, _app, handoffs = client
+    test_client.post("/api/queue/rescan")
+    runner_id = test_client.post(
+        "/api/runners", json={"name": "Second", "copy_from": "default"}
+    ).get_json()["runner"]["id"]
+
+    usage = test_client.get(
+        f"/api/queue/files/a.md/usage?runner_id={runner_id}"
+    ).get_json()
+    assert usage["shared"] is True
+    assert [entry["id"] for entry in usage["other_runners"]] == ["default"]
+
+    # Shared deletion removes only the saved runner's queue entry.
+    deleted = test_client.delete(f"/api/queue/files/a.md?runner_id={runner_id}")
+    assert deleted.status_code == 200
+    payload = deleted.get_json()
+    assert payload["shared"] is True
+    assert payload["file_deleted"] is False
+    assert (handoffs / "a.md").is_file()
+    assert [entry["id"] for entry in payload["other_runners"]] == ["default"]
+
+    second_files = test_client.get(f"/api/queue?runner_id={runner_id}").get_json()["files"]
+    assert "a.md" not in [file["filename"] for file in second_files]
+    default_files = test_client.get("/api/queue").get_json()["files"]
+    assert "a.md" in [file["filename"] for file in default_files]
+
+    # Rescanning must not resurrect the handoff in the runner that hid it.
+    rescanned = test_client.post(f"/api/queue/rescan?runner_id={runner_id}").get_json()
+    assert "a.md" not in [file["filename"] for file in rescanned["files"]]
+
+    # The other runner is now the last visible owner and must confirm global
+    # deletion before the shared file is unlinked.
+    usage_default = test_client.get("/api/queue/files/a.md/usage").get_json()
+    assert usage_default["shared"] is False
+    assert usage_default["other_runners"] == []
+    refused = test_client.delete("/api/queue/files/a.md")
+    assert refused.status_code == 409
+    assert (handoffs / "a.md").is_file()
+    deleted = test_client.delete("/api/queue/files/a.md", json={"delete_file": True})
+    assert deleted.status_code == 200
+    assert deleted.get_json()["file_deleted"] is True
+    assert not (handoffs / "a.md").exists()
+    assert [f["filename"] for f in test_client.get("/api/queue").get_json()["files"]] == ["b.md"]
+    assert [
+        f["filename"]
+        for f in test_client.get(f"/api/queue?runner_id={runner_id}").get_json()["files"]
+    ] == ["b.md"]
+
+
+def test_deleting_shared_handoff_from_default_runner_keeps_saved_runner_file(client):
+    test_client, _app, handoffs = client
+    test_client.post("/api/queue/rescan")
+    runner_id = test_client.post(
+        "/api/runners", json={"name": "Second", "copy_from": "default"}
+    ).get_json()["runner"]["id"]
+
+    usage = test_client.get("/api/queue/files/a.md/usage").get_json()
+    assert usage["shared"] is True
+    assert [entry["id"] for entry in usage["other_runners"]] == [runner_id]
+    deleted = test_client.delete("/api/queue/files/a.md")
+    assert deleted.status_code == 200
+    assert deleted.get_json()["file_deleted"] is False
+    assert (handoffs / "a.md").is_file()
+    default_files = test_client.get("/api/queue").get_json()["files"]
+    assert "a.md" not in [file["filename"] for file in default_files]
+    second_files = test_client.get(f"/api/queue?runner_id={runner_id}").get_json()["files"]
+    assert "a.md" in [file["filename"] for file in second_files]
+    rescanned = test_client.post("/api/queue/rescan").get_json()
+    assert "a.md" not in [file["filename"] for file in rescanned["files"]]
+
+
+def test_global_delete_requires_confirmation_and_clears_hidden_state(client):
+    test_client, _app, handoffs = client
+    test_client.post("/api/queue/rescan")
+    usage = test_client.get("/api/queue/files/a.md/usage").get_json()
+    assert usage["shared"] is False
+    assert usage["delete_file"] is True
+    refused = test_client.delete("/api/queue/files/a.md")
+    assert refused.status_code == 409
+    assert (handoffs / "a.md").is_file()
+    deleted = test_client.delete(
+        "/api/queue/files/a.md", json={"delete_file": True}
+    )
+    assert deleted.status_code == 200
+    assert deleted.get_json()["file_deleted"] is True
+    assert not (handoffs / "a.md").exists()
+
+    # Recreating the file later adds it back instead of keeping a stale hide.
+    (handoffs / "a.md").write_text("# A again\n", encoding="utf-8")
+    rescanned = test_client.post("/api/queue/rescan").get_json()
+    assert [file["filename"] for file in rescanned["files"]] == ["b.md", "a.md"]

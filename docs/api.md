@@ -784,6 +784,49 @@ query string.
 overrides exactly, so removed or re-keyed steps can be cleared in one save.
 Response: `{ "files": [] }` with the refreshed queue.
 
+### `GET /api/queue/files/<filename>/usage?runner_id=<id>`
+
+Before removing a handoff from a queue, report whether other runners still use
+it:
+
+```json
+{
+  "filename": "plan.md",
+  "runner_id": "fast-local",
+  "in_queue": true,
+  "shared": true,
+  "other_runners": [{ "id": "default", "name": "Default" }],
+  "delete_file": false
+}
+```
+
+### `DELETE /api/queue/files/<filename>?runner_id=<id>`
+
+Remove a handoff from one runner's queue. If another runner still contains it,
+only that runner's queue entry is removed and the shared markdown file stays on
+disk. Rescanning does not re-add it to the runner that removed it.
+
+When no other runner uses the file, send an explicit confirmation:
+
+```json
+{ "delete_file": true }
+```
+
+Only then is the markdown file unlinked from the handoff folder and removed
+from all queues. Without confirmation the request returns `409` and nothing is
+deleted.
+
+```json
+{
+  "filename": "plan.md",
+  "runner_id": "default",
+  "shared": false,
+  "file_deleted": true,
+  "other_runners": [],
+  "files": []
+}
+```
+
 ## Runs
 
 ### `POST /api/run/start`

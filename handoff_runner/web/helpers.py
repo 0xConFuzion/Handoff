@@ -171,8 +171,9 @@ def runner_queue_rows(runner_id: str | None = None) -> list[dict]:
     settings = raw_settings()
     directory = resolve_dir(settings["handoff_dir"])
     disk_rows = deps.store.sync_queue(directory)
+    hidden = deps.store.hidden_queue_filenames(rid)
     if rid == "default":
-        return disk_rows
+        return [row for row in disk_rows if row["filename"] not in hidden]
     runner = deps.store.get_runner(rid)
     if runner is None:
         return []
@@ -183,14 +184,14 @@ def runner_queue_rows(runner_id: str | None = None) -> list[dict]:
         if not isinstance(raw_entry, dict):
             continue
         name = str(raw_entry.get("filename") or "")
-        if not name or name in seen or name not in disk_by_name:
+        if not name or name in seen or name in hidden or name not in disk_by_name:
             continue
         row = _normalise_runner_queue_entry(raw_entry, disk_by_name[name])
         row["position"] = len(entries)
         entries.append(row)
         seen.add(name)
     for disk_row in disk_rows:
-        if disk_row["filename"] in seen:
+        if disk_row["filename"] in seen or disk_row["filename"] in hidden:
             continue
         row = _normalise_runner_queue_entry(disk_row, disk_row)
         row["position"] = len(entries)
@@ -211,6 +212,55 @@ def save_runner_queue_rows(runner_id: str, rows: list[dict]) -> list[dict]:
         cleaned.append(entry)
     deps.store.update_runner(str(runner_id), queue=cleaned)
     return cleaned
+
+
+def other_runners_with_file(filename: str, runner_id: str | None = None) -> list[dict]:
+    """Return saved/default runners whose visible queue still contains filename."""
+    rid = str(runner_id or "default")
+    others: list[dict] = []
+    for runner in deps.store.list_runners():
+        other_id = str(runner.get("id") or "")
+        if not other_id or other_id == rid:
+            continue
+        if any(row["filename"] == filename for row in runner_queue_rows(other_id)):
+            others.append(
+                {"id": other_id, "name": str(runner.get("name") or other_id)}
+            )
+    return others
+
+
+def hide_runner_queue_file(runner_id: str | None, filename: str) -> None:
+    """Remove a handoff from one runner without deleting its shared file."""
+    rid = str(runner_id or "default")
+    if is_default_runner(rid):
+        deps.store.hide_queue_file("default", filename)
+        return
+    rows = [
+        row for row in runner_queue_rows(rid) if row.get("filename") != filename
+    ]
+    save_runner_queue_rows(rid, rows)
+    deps.store.hide_queue_file(rid, filename)
+
+
+def remove_file_from_all_queues(filename: str) -> None:
+    """Clean queue state after the handoff file itself has been deleted."""
+    deps.store.remove_from_queue(filename)
+    deps.store.clear_hidden_queue_file(filename)
+    for runner in deps.store.list_runners():
+        rid = str(runner.get("id") or "")
+        if not rid or rid == "default":
+            continue
+        queue = runner.get("queue") or []
+        filtered = [
+            row
+            for row in queue
+            if not (
+                isinstance(row, dict)
+                and str(row.get("filename") or "") == filename
+            )
+        ]
+        if filtered != queue:
+            deps.store.update_runner(rid, queue=filtered)
 
 
 def runner_enabled_filenames(runner_id: str | None = None) -> list[str]:

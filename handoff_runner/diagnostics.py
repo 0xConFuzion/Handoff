@@ -81,6 +81,7 @@ def _route(value: Any) -> str:
         (r"^/api/runs/\d+/tasks/[^/]+$", "/api/runs/:id/tasks/:id"),
         (r"^/api/files/[^/]+/", "/api/files/:id/"),
         (r"^/api/files/[^/]+$", "/api/files/:id"),
+        (r"^/api/queue/files/[^/]+/usage$", "/api/queue/files/:id/usage"),
         (r"^/api/queue/files/[^/]+$", "/api/queue/files/:id"),
         (r"^/api/runners/[^/]+$", "/api/runners/:id"),
         (r"^/api/backups/[^/]+$", "/api/backups/:id"),

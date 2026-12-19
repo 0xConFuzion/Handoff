@@ -719,13 +719,24 @@ export class QueuePanel extends LitElement {
     const { filename } = e.detail as { filename: string };
     const runnerId = this.currentRunnerId();
     if (this.runActive) return;
-    if (!confirm(`Delete handoff "${filename}"? This removes the file from the handoff folder.`)) return;
     try {
-      await api.deleteFile(filename);
+      const usage = await api.getQueueFileUsage(filename, runnerId);
+      const runner = activeRunner();
+      const runnerName = runner?.name || runnerId;
+      const shared = Boolean(usage?.shared);
+      const otherNames = (usage?.other_runners || [])
+        .map((entry: any) => String(entry?.name || entry?.id || ''))
+        .filter(Boolean)
+        .join(', ');
+      const prompt = shared
+        ? `Remove handoff "${filename}" from runner "${runnerName}"? It will remain available in: ${otherNames}.`
+        : `Delete handoff "${filename}" globally? It is not used by any other runner. This removes the file from the handoff folder.`;
+      if (!confirm(prompt)) return;
+      const result = await api.deleteQueueFile(filename, runnerId, !shared);
       const files = queueState.getFiles(runnerId).filter((file) => file.filename !== filename);
       queueState.setFiles(files, runnerId);
       await loadRunners();
-      this.toast('Handoff deleted');
+      this.toast(result?.file_deleted ? 'Handoff deleted' : 'Removed from this runner');
     } catch (error: any) {
       trackAction('delete_handoff', { ok: false, error });
       queueState.setError(error?.message || 'Failed to delete handoff');

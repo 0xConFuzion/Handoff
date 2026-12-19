@@ -737,3 +737,44 @@ def test_lit_settings_sandbox_limits_category_renders_and_saves(e2e_page):
         page.wait_for_timeout(100)
     else:
         raise AssertionError(f"sandbox limits were not saved: {values}")
+
+
+def test_lit_runner_delete_keeps_shared_file_and_confirms_global_removal(e2e_page):
+    page, app = e2e_page.page, e2e_page.app
+    (e2e_page.handoffs / "a.md").write_text("# A\n", encoding="utf-8")
+    (e2e_page.handoffs / "b.md").write_text("# B\n", encoding="utf-8")
+    app.store.sync_queue(e2e_page.handoffs)
+    created = app.store.create_runner("Second", settings={}, queue=app.store.get_queue())
+    runner_id = created["id"]
+
+    dialogs: list[str] = []
+
+    def accept_dialog(dialog):
+        dialogs.append(dialog.message)
+        dialog.accept()
+
+    page.on("dialog", accept_dialog)
+    page.goto(e2e_page.base)
+    page.wait_for_selector("queue-panel .runner-select")
+    page.select_option("queue-panel .runner-select", value=runner_id)
+    page.wait_for_selector('queue-row:has-text("a.md")')
+
+    row = page.locator("queue-row").filter(has_text="a.md").first
+    row.locator('button[title="More actions"]').click()
+    row.locator('.row-menu button:has-text("Delete")').click()
+    page.wait_for_selector('queue-row:has-text("a.md")', state="detached")
+    assert (e2e_page.handoffs / "a.md").is_file()
+    assert "remain available" in dialogs[-1]
+    assert "Default" in dialogs[-1]
+    default_queue = app.store.get_queue()
+    assert "a.md" in {entry["filename"] for entry in default_queue}
+
+    page.select_option("queue-panel .runner-select", value="default")
+    page.wait_for_selector('queue-row:has-text("a.md")')
+    row = page.locator("queue-row").filter(has_text="a.md").first
+    row.locator('button[title="More actions"]').click()
+    row.locator('.row-menu button:has-text("Delete")').click()
+    page.wait_for_selector('queue-row:has-text("a.md")', state="detached")
+    assert "Delete handoff" in dialogs[-1]
+    assert "not used by any other runner" in dialogs[-1]
+    assert not (e2e_page.handoffs / "a.md").exists()

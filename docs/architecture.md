@@ -67,6 +67,7 @@ settings(key, value)
 
 queue(filename, position, enabled, mode, steps_importer, steps_mode,
       model, step_models)
+queue_hidden(runner_id, filename)
 
 runs(id, status, started_at, finished_at,
      total_items, completed_items, total_steps, completed_steps,
@@ -81,6 +82,9 @@ run_logs(id, run_id, item_id, ts, stream, text)
 ```
 
 - `queue` is reconciled against the `.md` files on disk on every rescan.
+- `queue_hidden` records handoffs removed from one runner's queue while the
+  shared file stays on disk for other runners; it is cleared when the file is
+  deleted.
 - `queue.mode` is `single` or `steps`; the model columns store only overrides.
 - `runs` and `run_items` are the durable record of execution.
 - `run_items.parent_id` links a child step to its parent handoff item;

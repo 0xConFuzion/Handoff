@@ -153,6 +153,12 @@ CREATE TABLE IF NOT EXISTS runners (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS queue_hidden (
+    runner_id TEXT NOT NULL,
+    filename  TEXT NOT NULL,
+    PRIMARY KEY (runner_id, filename)
+);
+
 CREATE TABLE IF NOT EXISTS run_runners (
     run_id      INTEGER PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
     runner_id   TEXT NOT NULL DEFAULT 'default',
@@ -404,8 +410,19 @@ class Store:
                     row["filename"]
                     for row in conn.execute("SELECT filename FROM queue").fetchall()
                 }
-                for name in existing - set(on_disk):
+                deleted = existing - set(on_disk)
+                for name in deleted:
                     conn.execute("DELETE FROM queue WHERE filename = ?", (name,))
+                # A handoff deleted outside the app (or globally from another
+                # runner) should become insertable again if it is recreated.
+                for row in conn.execute(
+                    "SELECT DISTINCT filename FROM queue_hidden"
+                ).fetchall():
+                    if row["filename"] not in set(on_disk):
+                        conn.execute(
+                            "DELETE FROM queue_hidden WHERE filename = ?",
+                            (row["filename"],),
+                        )
                 max_position = conn.execute(
                     "SELECT COALESCE(MAX(position), -1) FROM queue"
                 ).fetchone()[0]
@@ -674,6 +691,46 @@ class Store:
             finally:
                 conn.close()
 
+    def hide_queue_file(self, runner_id: str, filename: str) -> None:
+        """Keep a handoff out of one runner's queue while it stays on disk."""
+        rid = str(runner_id or "default")
+        with self._queue_lock:
+            conn = self.connect()
+            try:
+                conn.execute(
+                    "INSERT OR IGNORE INTO queue_hidden(runner_id, filename) "
+                    "VALUES (?, ?)",
+                    (rid, filename),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+    def hidden_queue_filenames(self, runner_id: str) -> set[str]:
+        """Filenames explicitly removed from one runner's queue."""
+        rid = str(runner_id or "default")
+        with self._queue_lock:
+            conn = self.connect()
+            try:
+                rows = conn.execute(
+                    "SELECT filename FROM queue_hidden WHERE runner_id = ?", (rid,)
+                ).fetchall()
+                return {row["filename"] for row in rows}
+            finally:
+                conn.close()
+
+    def clear_hidden_queue_file(self, filename: str) -> None:
+        """Drop exclusions for a filename (used when the file is deleted)."""
+        with self._queue_lock:
+            conn = self.connect()
+            try:
+                conn.execute(
+                    "DELETE FROM queue_hidden WHERE filename = ?", (filename,)
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
     def enabled_filenames(self) -> list[str]:
         with self._queue_lock:
             conn = self.connect()
@@ -869,6 +926,7 @@ class Store:
         conn = self.connect()
         try:
             cursor = conn.execute("DELETE FROM runners WHERE id = ?", (runner_id,))
+            conn.execute("DELETE FROM queue_hidden WHERE runner_id = ?", (runner_id,))
             conn.commit()
             return cursor.rowcount > 0
         finally:

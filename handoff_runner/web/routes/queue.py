@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from flask import Blueprint, jsonify, request
 
-from handoff_runner import task_import
+from handoff_runner import sandbox, task_import
 from handoff_runner.store import STEP_KEY_RE
 from handoff_runner.web import deps, helpers
 
@@ -249,6 +249,102 @@ def api_queue_files_patch(filename):
 
     helpers.save_runner_queue_rows(runner_id, rows)
     return jsonify({"files": helpers.queue_payload(runner_id)})
+
+
+def _bool_flag(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+@bp.get("/api/queue/files/<path:filename>/usage")
+def api_queue_file_usage(filename: str):
+    """Report which other runners still use a handoff before removal."""
+    runner_id, _runner, problem = _runner_context()
+    if problem is not None:
+        return problem
+    with deps.store.queue_lock():
+        rows = _runner_rows(runner_id)
+        if _runner_entry(rows, filename) is None:
+            return helpers.error("Handoff not found in the queue.", 404)
+        others = helpers.other_runners_with_file(filename, runner_id)
+    return jsonify(
+        {
+            "filename": filename,
+            "runner_id": runner_id,
+            "in_queue": True,
+            "shared": bool(others),
+            "other_runners": others,
+            "delete_file": not others,
+        }
+    )
+
+
+@bp.delete("/api/queue/files/<path:filename>")
+def api_queue_file_delete(filename: str):
+    """Remove a handoff from one runner, or delete its file when unshared.
+
+    A handoff present in another runner's queue is only hidden from the
+    selected runner. Deleting the shared markdown file requires both that no
+    other runner uses it and an explicit ``delete_file`` confirmation.
+    """
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        return helpers.error("Expected a JSON object.")
+    runner_id, _runner, problem = _runner_context(data)
+    if problem is not None:
+        return problem
+    delete_requested = _bool_flag(
+        data.get("delete_file", request.args.get("delete_file"))
+    )
+    with deps.store.queue_lock():
+        rows = _runner_rows(runner_id)
+        if _runner_entry(rows, filename) is None:
+            return helpers.error("Handoff not found in the queue.", 404)
+        others = helpers.other_runners_with_file(filename, runner_id)
+        if others:
+            helpers.hide_runner_queue_file(runner_id, filename)
+            return jsonify(
+                {
+                    "filename": filename,
+                    "runner_id": runner_id,
+                    "shared": True,
+                    "file_deleted": False,
+                    "other_runners": others,
+                    "files": helpers.queue_payload(runner_id),
+                }
+            )
+        if not delete_requested:
+            return helpers.error(
+                "This handoff is not used by another runner. Confirm global deletion to remove the file.",
+                409,
+            )
+        directory = helpers.resolve_dir(helpers.raw_settings()["handoff_dir"])
+        try:
+            path = sandbox.safe_join(directory, filename)
+        except sandbox.AccessError:
+            return helpers.error("Invalid filename.")
+        existed = path.is_symlink() or (path.exists() and path.is_file())
+        if existed:
+            try:
+                path.unlink()
+            except OSError as exc:
+                return helpers.error_from(exc, "Could not delete the file.")
+        helpers.remove_file_from_all_queues(filename)
+        return jsonify(
+            {
+                "filename": filename,
+                "runner_id": runner_id,
+                "shared": False,
+                "file_deleted": existed,
+                "other_runners": [],
+                "files": helpers.queue_payload(runner_id),
+            }
+        )
 
 
 @bp.post("/api/queue/order")
