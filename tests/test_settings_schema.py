@@ -79,6 +79,7 @@ LEGACY_NUMERIC = {
     "llama_parallel",
     "llama_main_gpu",
     "llama_cache_reuse",
+    "llama_reasoning_budget",
     "local_seed",
     "local_top_k",
     "local_top_p",
@@ -95,6 +96,7 @@ LEGACY_BOOLEAN = {
     "opencode_auto",
     "opencode_attach_file",
     "opencode_live_output",
+    "opencode_thinking",
     "stop_on_failure",
     "backup_before_run",
     "backup_per_substep",
@@ -134,6 +136,17 @@ def test_enum_settings_render_as_selects():
     ]
     assert by_key["llama_flash_attn"]["options"] == ["auto", "on", "off"]
     assert by_key["llama_jinja"]["options"] == ["auto", "on", "off"]
+    assert by_key["llama_reasoning"]["options"] == ["auto", "on", "off"]
+    assert by_key["llama_reasoning_effort"]["options"] == [
+        "default", "minimal", "low", "medium", "high", "xhigh", "max"
+    ]
+    assert by_key["llama_reasoning_format"]["options"] == [
+        "auto", "none", "deepseek", "deepseek-legacy"
+    ]
+    assert by_key["api_thinking"]["options"] == ["auto", "on", "off"]
+    assert by_key["api_reasoning_effort"]["options"] == [
+        "default", "none", "minimal", "low", "medium", "high", "xhigh", "max"
+    ]
     assert by_key["llama_split_mode"]["options"] == [
         "default",
         "none",

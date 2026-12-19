@@ -238,6 +238,8 @@ def chat_stream(
     messages: list[dict[str, Any]] | None = None,
     tools: list[dict[str, Any]] | None = None,
     tool_choice: str | dict[str, Any] | None = None,
+    reasoning_effort: str | None = None,
+    chat_template_kwargs: dict[str, Any] | None = None,
     timeout: float = 3600,
 ) -> ChatResult:
     """Stream one completion and return the assembled assistant turn.
@@ -269,6 +271,11 @@ def chat_stream(
     }
     if max_tokens and max_tokens > 0:
         payload["max_tokens"] = int(max_tokens)
+    effort = str(reasoning_effort or "").strip()
+    if effort:
+        payload["reasoning_effort"] = effort
+    if chat_template_kwargs:
+        payload["chat_template_kwargs"] = dict(chat_template_kwargs)
     tools_sent = bool(tools)
     if tools_sent:
         payload["tools"] = list(tools or [])

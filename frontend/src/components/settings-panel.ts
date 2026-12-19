@@ -3163,6 +3163,11 @@ export class SettingsPanel extends LitElement {
           'Better for long handoffs; the model is told to read the attachment.'
         )}
         ${this._renderSwitch(
+          'opencode_thinking',
+          'Show thinking blocks',
+          html`Passes <code>--thinking</code> so model reasoning blocks appear in the output.`
+        )}
+        ${this._renderSwitch(
           'opencode_live_output',
           'Stream output in a terminal',
           'Uses a pseudo-terminal so the OpenCode CLI flushes progress live.'
@@ -3295,6 +3300,23 @@ export class SettingsPanel extends LitElement {
             min: -1,
             step: 1,
           })}
+        </div>
+        <div class="field-grid two">
+          ${this._renderSelect('api_thinking', 'Thinking', [
+            { value: 'auto', label: 'auto (server default)' },
+            { value: 'on', label: 'on' },
+            { value: 'off', label: 'off' },
+          ])}
+          ${this._renderSelect('api_reasoning_effort', 'Thinking effort', [
+            { value: 'default', label: 'default' },
+            { value: 'none', label: 'none' },
+            { value: 'minimal', label: 'minimal' },
+            { value: 'low', label: 'low' },
+            { value: 'medium', label: 'medium' },
+            { value: 'high', label: 'high' },
+            { value: 'xhigh', label: 'xhigh' },
+            { value: 'max', label: 'max' },
+          ])}
         </div>
       </div>
     `;
@@ -3459,6 +3481,21 @@ export class SettingsPanel extends LitElement {
       { value: 'on', label: 'on' },
       { value: 'off', label: 'off' },
     ];
+    const effortOptions: SelectOption[] = [
+      { value: 'default', label: 'default' },
+      { value: 'minimal', label: 'minimal' },
+      { value: 'low', label: 'low' },
+      { value: 'medium', label: 'medium' },
+      { value: 'high', label: 'high' },
+      { value: 'xhigh', label: 'xhigh' },
+      { value: 'max', label: 'max' },
+    ];
+    const reasoningFormatOptions: SelectOption[] = [
+      { value: 'auto', label: 'auto (server default)' },
+      { value: 'none', label: 'none' },
+      { value: 'deepseek', label: 'deepseek' },
+      { value: 'deepseek-legacy', label: 'deepseek-legacy' },
+    ];
     const kvOptions: SelectOption[] = [
       { value: 'default', label: 'server default' },
       { value: 'f16', label: 'f16' },
@@ -3508,6 +3545,26 @@ export class SettingsPanel extends LitElement {
           spellcheck: false,
         })}
         ${this._renderField('llama_port', 'Port', { type: 'number', min: 1, max: 65535 })}
+
+        <div class="field-grid two">
+          ${this._renderSelect('llama_reasoning', 'Thinking', [
+            { value: 'auto', label: 'auto (template default)' },
+            { value: 'on', label: 'on' },
+            { value: 'off', label: 'off' },
+          ])}
+          ${this._renderSelect('llama_reasoning_effort', 'Thinking effort', effortOptions)}
+        </div>
+        <div class="field-grid two">
+          ${this._renderField('llama_reasoning_budget', 'Thinking budget', {
+            optional: 'tokens',
+            type: 'number',
+            min: -1,
+            max: 4000000,
+            step: 1,
+            placeholder: '-1',
+          })}
+          ${this._renderSelect('llama_reasoning_format', 'Thinking format', reasoningFormatOptions)}
+        </div>
 
         <details class="advanced">
           <summary>Advanced model options</summary>

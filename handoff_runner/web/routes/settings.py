@@ -183,6 +183,52 @@ def _clean_settings_payload(
         return None, helpers.error(
             "llama_split_mode must be one of: default, none, layer, row, tensor."
         )
+    if "llama_reasoning" in updated and updated["llama_reasoning"] not in {
+        "auto",
+        "on",
+        "off",
+    }:
+        return helpers.error("llama_reasoning must be one of: auto, on, off.")
+    if "llama_reasoning_effort" in updated and updated["llama_reasoning_effort"] not in {
+        "default",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+    }:
+        return helpers.error(
+            "llama_reasoning_effort must be one of: default, minimal, low, medium, high, xhigh, max."
+        )
+    if "llama_reasoning_format" in updated and updated["llama_reasoning_format"] not in {
+        "auto",
+        "none",
+        "deepseek",
+        "deepseek-legacy",
+    }:
+        return helpers.error(
+            "llama_reasoning_format must be one of: auto, none, deepseek, deepseek-legacy."
+        )
+    if "api_thinking" in updated and updated["api_thinking"] not in {
+        "auto",
+        "on",
+        "off",
+    }:
+        return helpers.error("api_thinking must be one of: auto, on, off.")
+    if "api_reasoning_effort" in updated and updated["api_reasoning_effort"] not in {
+        "default",
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+    }:
+        return helpers.error(
+            "api_reasoning_effort must be one of: default, none, minimal, low, medium, high, xhigh, max."
+        )
     if "llama_tensor_split" in updated and updated["llama_tensor_split"]:
         try:
             parts = [
@@ -381,6 +427,8 @@ def api_settings_save():
             "llama_batch_size", "llama_ubatch_size", "llama_parallel",
             "llama_jinja", "llama_mmap", "llama_mlock", "llama_split_mode",
             "llama_tensor_split", "llama_main_gpu", "llama_cache_reuse",
+            "llama_reasoning", "llama_reasoning_effort",
+            "llama_reasoning_budget", "llama_reasoning_format",
         )
     ) and any(
         updated.get(key, current.get(key)) != current.get(key)
@@ -390,6 +438,8 @@ def api_settings_save():
             "llama_batch_size", "llama_ubatch_size", "llama_parallel",
             "llama_jinja", "llama_mmap", "llama_mlock", "llama_split_mode",
             "llama_tensor_split", "llama_main_gpu", "llama_cache_reuse",
+            "llama_reasoning", "llama_reasoning_effort",
+            "llama_reasoning_budget", "llama_reasoning_format",
         )
     )
     if llama_changed:

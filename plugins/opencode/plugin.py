@@ -29,6 +29,7 @@ class OpenCodeProvider(BaseProvider):
         {"key": "opencode_plan_agent", "label": "Plan agent", "type": "text", "optional": True},
         {"key": "opencode_auto", "label": "Auto-approve tool actions", "type": "switch"},
         {"key": "opencode_attach_file", "label": "Attach file instead of inlining", "type": "switch"},
+        {"key": "opencode_thinking", "label": "Show thinking blocks", "type": "switch"},
     ]
 
     def validate(self, options: dict) -> None:
@@ -43,6 +44,8 @@ class OpenCodeProvider(BaseProvider):
         label = f"OpenCode · {model}"
         if options.get("opencode_attach_file"):
             label += " · attached file"
+        if options.get("opencode_thinking"):
+            label += " · thinking"
         if options.get("_plan_pass"):
             label += " · plan"
         return label
@@ -80,6 +83,7 @@ class OpenCodeProvider(BaseProvider):
                 agent=str(ctx.options.get("opencode_agent") or ""),
                 auto=bool(ctx.options.get("opencode_auto", True)),
                 attach_file=bool(ctx.options.get("opencode_attach_file", False)),
+                thinking=bool(ctx.options.get("opencode_thinking", False)),
                 file_path=str(ctx.path),
                 untrusted=_untrusted_roots(ctx.options),
             )

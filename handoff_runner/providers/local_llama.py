@@ -51,6 +51,10 @@ class LocalLlamaProvider(BaseProvider):
         {"key": "llama_tensor_split", "label": "Tensor split", "type": "text", "optional": True},
         {"key": "llama_main_gpu", "label": "Main GPU", "type": "number", "optional": True},
         {"key": "llama_cache_reuse", "label": "Prefix cache reuse", "type": "number", "optional": True},
+        {"key": "llama_reasoning", "label": "Thinking (auto/on/off)", "type": "text", "optional": True},
+        {"key": "llama_reasoning_effort", "label": "Thinking effort", "type": "text", "optional": True},
+        {"key": "llama_reasoning_budget", "label": "Thinking budget", "type": "number", "optional": True},
+        {"key": "llama_reasoning_format", "label": "Thinking format", "type": "text", "optional": True},
         {"key": "local_system_prompt", "label": "System prompt", "type": "textarea"},
         {"key": "local_temperature", "label": "Temperature", "type": "number"},
         {"key": "local_max_tokens", "label": "Max tokens", "type": "number"},
@@ -102,6 +106,14 @@ class LocalLlamaProvider(BaseProvider):
             "tensor_split": str(ctx.options.get("llama_tensor_split") or ""),
             "main_gpu": str(ctx.options.get("llama_main_gpu") or "0"),
             "cache_reuse": str(ctx.options.get("llama_cache_reuse") or "0"),
+            "reasoning": str(ctx.options.get("llama_reasoning") or "auto"),
+            "reasoning_effort": str(ctx.options.get("llama_reasoning_effort") or "default"),
+            "reasoning_budget": (
+                "-1"
+                if ctx.options.get("llama_reasoning_budget") in (None, "")
+                else str(ctx.options.get("llama_reasoning_budget"))
+            ),
+            "reasoning_format": str(ctx.options.get("llama_reasoning_format") or "auto"),
         }
         ctx.log("Loading local model if needed…", "system")
         before = ctx.llama.status()

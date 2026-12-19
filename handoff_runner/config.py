@@ -165,6 +165,7 @@ def default_settings() -> dict[str, str]:
         "opencode_plan_agent": "plan",
         "opencode_auto": "1",
         "opencode_attach_file": "0",
+        "opencode_thinking": "0",
         # llama.cpp engine
         "llama_binary": find_llama_binary(),
         "models_dir": str(MODELS_DIR),
@@ -188,6 +189,10 @@ def default_settings() -> dict[str, str]:
         "llama_tensor_split": "",
         "llama_main_gpu": "0",
         "llama_cache_reuse": "0",
+        "llama_reasoning": "auto",
+        "llama_reasoning_effort": "default",
+        "llama_reasoning_budget": "-1",
+        "llama_reasoning_format": "auto",
         "local_system_prompt": DEFAULT_LOCAL_SYSTEM_PROMPT,
         "local_temperature": "0.3",
         "local_max_tokens": "4096",
@@ -207,6 +212,8 @@ def default_settings() -> dict[str, str]:
         "api_system_prompt": DEFAULT_LOCAL_SYSTEM_PROMPT,
         "api_temperature": "0.3",
         "api_max_tokens": "4096",
+        "api_thinking": "auto",
+        "api_reasoning_effort": "default",
         # Local agent tool loop
         "local_max_steps": "25",
         "tool_approval_mode": "auto_safe",

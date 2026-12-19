@@ -31,12 +31,16 @@ class OpenAIChatClient:
         api_key: str = "",
         temperature: float = 0.3,
         max_tokens: int = 4096,
+        reasoning_effort: str = "",
+        chat_template_kwargs: dict[str, Any] | None = None,
     ) -> None:
         self.base_url = base_url
         self.model = model
         self.api_key = api_key
         self.temperature = temperature
         self.max_tokens = max_tokens
+        self.reasoning_effort = reasoning_effort
+        self.chat_template_kwargs = dict(chat_template_kwargs or {})
 
     def stream(
         self,
@@ -56,6 +60,8 @@ class OpenAIChatClient:
             api_key=self.api_key,
             temperature=self.temperature,
             max_tokens=self.max_tokens,
+            reasoning_effort=self.reasoning_effort,
+            chat_template_kwargs=self.chat_template_kwargs or None,
             tools=tools,
             tool_choice=tool_choice,
             stop_event=stop_event,

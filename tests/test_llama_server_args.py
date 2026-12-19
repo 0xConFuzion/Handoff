@@ -403,3 +403,45 @@ def test_non_bind_failure_still_retries_without_jinja(cfg, monkeypatch):
     with pytest.raises(LlamaError):
         server._start_locked(cfg)
     assert len(calls) == 2
+
+
+def test_thinking_flags_default_off_and_enabled(cfg):
+    default_args = base_argv(cfg)
+    for flag in ("--reasoning", "--reasoning-effort", "--reasoning-budget", "--reasoning-format"):
+        assert flag not in default_args
+
+    cfg.update(
+        {
+            "reasoning": "off",
+            "reasoning_effort": "high",
+            "reasoning_budget": "256",
+            "reasoning_format": "deepseek",
+        }
+    )
+    args = base_argv(cfg)
+    assert ["--reasoning", "off"] == args[args.index("--reasoning"):args.index("--reasoning") + 2]
+    assert ["--reasoning-effort", "high"] == args[args.index("--reasoning-effort"):args.index("--reasoning-effort") + 2]
+    assert ["--reasoning-budget", "256"] == args[args.index("--reasoning-budget"):args.index("--reasoning-budget") + 2]
+    assert ["--reasoning-format", "deepseek"] == args[args.index("--reasoning-format"):args.index("--reasoning-format") + 2]
+
+
+def test_thinking_budget_zero_is_forwarded(cfg):
+    cfg["reasoning_budget"] = "0"
+    args = base_argv(cfg)
+    assert args[args.index("--reasoning-budget") + 1] == "0"
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("reasoning", "sometimes"),
+        ("reasoning_effort", "extreme"),
+        ("reasoning_budget", "lots"),
+        ("reasoning_budget", "-2"),
+        ("reasoning_format", "xml"),
+    ],
+)
+def test_invalid_thinking_settings_are_rejected(cfg, key, value):
+    cfg[key] = value
+    with pytest.raises(LlamaError):
+        build_server_args(cfg)

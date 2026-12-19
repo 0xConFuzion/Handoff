@@ -345,6 +345,41 @@ def build_server_args(
                 "Set Jinja templates to off or auto, or upgrade llama.cpp."
             )
         args += ["--jinja"]
+    reasoning = str(config.get("reasoning") or "auto").strip().lower()
+    if reasoning not in {"auto", "on", "off"}:
+        raise LlamaError("reasoning must be auto, on, or off.")
+    if reasoning != "auto" and want("--reasoning", "--reasoning", "-rea"):
+        args += ["--reasoning", reasoning]
+
+    effort = str(config.get("reasoning_effort") or "default").strip().lower()
+    if effort not in {"default", "minimal", "low", "medium", "high", "xhigh", "max"}:
+        raise LlamaError(
+            "reasoning_effort must be one of: default, minimal, low, medium, high, xhigh, max."
+        )
+    if effort != "default" and want("--reasoning-effort", "--reasoning-effort"):
+        args += ["--reasoning-effort", effort]
+
+    raw_budget = config.get("reasoning_budget")
+    if raw_budget is not None and str(raw_budget).strip() != "":
+        try:
+            budget = int(str(raw_budget).strip())
+        except (TypeError, ValueError) as exc:
+            raise LlamaError("reasoning_budget must be an integer.") from exc
+        if budget < -1:
+            raise LlamaError(
+                "reasoning_budget must be -1 (unrestricted) or a non-negative token count."
+            )
+        if budget != -1 and want("--reasoning-budget", "--reasoning-budget"):
+            args += ["--reasoning-budget", str(budget)]
+
+    reasoning_format = str(config.get("reasoning_format") or "auto").strip().lower()
+    if reasoning_format not in {"auto", "none", "deepseek", "deepseek-legacy"}:
+        raise LlamaError(
+            "reasoning_format must be one of: auto, none, deepseek, deepseek-legacy."
+        )
+    if reasoning_format != "auto" and want("--reasoning-format", "--reasoning-format"):
+        args += ["--reasoning-format", reasoning_format]
+
     mmap_on = _is_enabled(config.get("mmap"), True)
     mlock_on = _is_enabled(config.get("mlock"), False)
     if caps is not None and caps.supports("--load-mode"):

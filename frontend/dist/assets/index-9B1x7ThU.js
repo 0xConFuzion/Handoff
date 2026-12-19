@@ -4452,6 +4452,7 @@ What should the next agent accomplish?
           ${N("alert")}<span>Auto-approve is on. The agent can change files without asking.</span>
         </div>
         ${this._renderSwitch("opencode_attach_file","Attach file instead of inlining","Better for long handoffs; the model is told to read the attachment.")}
+        ${this._renderSwitch("opencode_thinking","Show thinking blocks",o`Passes <code>--thinking</code> so model reasoning blocks appear in the output.`)}
         ${this._renderSwitch("opencode_live_output","Stream output in a terminal","Uses a pseudo-terminal so the OpenCode CLI flushes progress live.")}
         <div class="note" id="opencodeAuth">${t}</div>
       </div>
@@ -4510,6 +4511,10 @@ What should the next agent accomplish?
         <div class="field-grid two">
           ${this._renderField("api_temperature","Temperature",{type:"number",min:0,max:2,step:.1})}
           ${this._renderField("api_max_tokens","Max tokens",{type:"number",min:-1,step:1})}
+        </div>
+        <div class="field-grid two">
+          ${this._renderSelect("api_thinking","Thinking",[{value:"auto",label:"auto (server default)"},{value:"on",label:"on"},{value:"off",label:"off"}])}
+          ${this._renderSelect("api_reasoning_effort","Thinking effort",[{value:"default",label:"default"},{value:"none",label:"none"},{value:"minimal",label:"minimal"},{value:"low",label:"low"},{value:"medium",label:"medium"},{value:"high",label:"high"},{value:"xhigh",label:"xhigh"},{value:"max",label:"max"}])}
         </div>
       </div>
     `}_renderInstallerCard(){const e=this.installer||{},t=this.installOptions,s=this.meta?.llama_binary||"",a=["resolving","downloading","extracting","verifying","cancelling"].includes(e.state),n=!!s,i=e.state==="error"?"is-error":a?"is-loading":n?"is-running":"",r=n?"llama-server ready":"llama-server not found",d=n?s+(this.meta?.llama_variant?" · "+this._variantLabel(this.meta.llama_variant):""):"Download a managed build, or point the binary field at an existing llama-server.",l=t?.variants||[],u=this._effectiveVariant(),g=l.find(b=>b.recommended),h=a&&(e.percent!=null||e.state==="downloading"||e.state==="extracting");let c;return e.state==="error"?c=e.message||"Install failed.":a?c=(e.message||"Working…")+(e.percent!=null?" · "+e.percent+"%":"")+(e.bytes&&e.total?" · "+M(e.bytes)+" / "+M(e.total):"")+this._formatSpeed(e.speed):t?c=this._platformText()+" · "+t.tag+(g?" · recommended "+g.label+" ("+M(g.size)+")":""):this.llamaInstallOptionsError?c=this.llamaInstallOptionsError:c=this._platformText()||"Detecting platform and GPU…",o`
@@ -4579,7 +4584,7 @@ What should the next agent accomplish?
           >Stop</button>
         </div>
       </div>
-    `}_renderLocalPanel(e){const t=!!this.meta?.llama_binary,s=[{value:"auto",label:"auto"},{value:"on",label:"on"},{value:"off",label:"off"}],a=[{value:"default",label:"server default"},{value:"f16",label:"f16"},{value:"q8_0",label:"q8_0"},{value:"q4_0",label:"q4_0"},{value:"q4_1",label:"q4_1"},{value:"iq4_nl",label:"iq4_nl"},{value:"q5_0",label:"q5_0"},{value:"q5_1",label:"q5_1"}];return o`
+    `}_renderLocalPanel(e){const t=!!this.meta?.llama_binary,s=[{value:"auto",label:"auto"},{value:"on",label:"on"},{value:"off",label:"off"}],a=[{value:"default",label:"default"},{value:"minimal",label:"minimal"},{value:"low",label:"low"},{value:"medium",label:"medium"},{value:"high",label:"high"},{value:"xhigh",label:"xhigh"},{value:"max",label:"max"}],n=[{value:"auto",label:"auto (server default)"},{value:"none",label:"none"},{value:"deepseek",label:"deepseek"},{value:"deepseek-legacy",label:"deepseek-legacy"}],i=[{value:"default",label:"server default"},{value:"f16",label:"f16"},{value:"q8_0",label:"q8_0"},{value:"q4_0",label:"q4_0"},{value:"q4_1",label:"q4_1"},{value:"iq4_nl",label:"iq4_nl"},{value:"q5_0",label:"q5_0"},{value:"q5_1",label:"q5_1"}];return o`
       <div class="engine-panel" data-engine-panel="local" ?hidden=${e}>
         ${this._renderInstallerCard()}
 
@@ -4601,6 +4606,15 @@ What should the next agent accomplish?
         ${this._renderField("local_plan_model","Plan model",{optional:"optional, plan-then-code",placeholder:"A smaller GGUF, loaded only for planning",list:"ggufModels",spellcheck:!1,planOnly:!0,fieldHint:"The managed server swaps models between the plan and code passes."})}
         ${this._renderField("models_dir","Models folder",{placeholder:"/path/to/models",spellcheck:!1})}
         ${this._renderField("llama_port","Port",{type:"number",min:1,max:65535})}
+
+        <div class="field-grid two">
+          ${this._renderSelect("llama_reasoning","Thinking",[{value:"auto",label:"auto (template default)"},{value:"on",label:"on"},{value:"off",label:"off"}])}
+          ${this._renderSelect("llama_reasoning_effort","Thinking effort",a)}
+        </div>
+        <div class="field-grid two">
+          ${this._renderField("llama_reasoning_budget","Thinking budget",{optional:"tokens",type:"number",min:-1,max:4e6,step:1,placeholder:"-1"})}
+          ${this._renderSelect("llama_reasoning_format","Thinking format",n)}
+        </div>
 
         <details class="advanced">
           <summary>Advanced model options</summary>
@@ -4640,8 +4654,8 @@ What should the next agent accomplish?
             ${this._renderField("llama_cache_reuse","Prefix cache",{optional:"0 off",type:"number",min:0,max:65536,step:1})}
           </div>
           <div class="field-grid two">
-            ${this._renderSelect("llama_kv_type_k","KV cache K",a)}
-            ${this._renderSelect("llama_kv_type_v","KV cache V",a)}
+            ${this._renderSelect("llama_kv_type_k","KV cache K",i)}
+            ${this._renderSelect("llama_kv_type_v","KV cache V",i)}
           </div>
           ${this._renderSwitch("llama_mmap","Memory-map model file","Off loads the whole model into RAM instead of mapping it.")}
           ${this._renderSwitch("llama_mlock","Lock model in RAM","Prevents swapping; needs enough memory for the full model.")}

@@ -72,6 +72,7 @@ optional; without it the engine and model fields work as before.
 | Plan model | Optional `provider/model` used only for the planning pass |
 | Auto-approve tool actions | Adds `--auto` |
 | Attach file instead of inlining | Uses `--file` |
+| Show thinking blocks | Adds `--thinking` so model reasoning appears in output |
 
 **Refresh models** reports success or failure honestly. If the account is not
 signed in, the note explains what to run.
@@ -127,14 +128,25 @@ Basic fields:
 - Models folder
 - Port
 
+**Thinking** controls reasoning for chat templates that support it:
+
+| Setting | Meaning |
+| --- | --- |
+| Thinking | `auto` (template/server default), `on` (`--reasoning on`), or `off` (`--reasoning off`) |
+| Thinking effort | Optional `--reasoning-effort`: `minimal`, `low`, `medium`, `high`, `xhigh`, or `max` |
+| Thinking budget | Optional `--reasoning-budget` token cap; `-1` is unrestricted, `0` ends thinking immediately |
+| Thinking format | Optional `--reasoning-format`: `none`, `deepseek`, or `deepseek-legacy` |
+
+Unsupported flags are skipped automatically for older llama.cpp builds.
+
 **Advanced model options** contains threads, extra args, the system prompt,
 temperature, max tokens, and sampling (seed, top-k, top-p, repeat penalty).
 **Server tuning** contains the launch flags: flash attention, KV cache types,
 batch/micro-batch, parallel slots, Jinja, mmap/mlock, split placement, and
 prefix cache.
 
-Changing the binary, model, port, or context stops a running server so the next
-run starts with the new configuration.
+Changing the binary, model, port, context, or thinking flags stops a running
+server so the next run starts with the new configuration.
 
 ### Local API
 
@@ -146,6 +158,8 @@ run starts with the new configuration.
 | API key | Optional bearer token; stored server-side, never returned to the browser |
 | System prompt | Sent with every handoff |
 | Temperature / Max tokens | Generation controls |
+| Thinking | `auto` leaves the server default; `on`/`off` sends `chat_template_kwargs.enable_thinking` |
+| Thinking effort | `default` omits the field; otherwise sends `reasoning_effort` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) |
 
 Press **Load models** to query the server. Works with LM Studio, Ollama, vLLM,
 and existing llama.cpp servers.

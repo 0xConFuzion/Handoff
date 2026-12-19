@@ -155,6 +155,7 @@ def build_command(
     attach_file: bool = False,
     file_path: str = "",
     *,
+    thinking: bool = False,
     untrusted: tuple[Path, ...] = (),
 ) -> str:
     """Build a shell-safe `opencode run` command for one handoff.
@@ -178,6 +179,8 @@ def build_command(
         args += ["--agent", agent.strip()]
     if auto:
         args.append("--auto")
+    if thinking:
+        args.append("--thinking")
     if file_path:
         args += ["--file", file_path]
         args.append(

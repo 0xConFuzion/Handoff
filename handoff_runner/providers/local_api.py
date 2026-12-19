@@ -22,6 +22,8 @@ class LocalApiProvider(BaseProvider):
         {"key": "api_system_prompt", "label": "System prompt", "type": "textarea"},
         {"key": "api_temperature", "label": "Temperature", "type": "number"},
         {"key": "api_max_tokens", "label": "Max tokens", "type": "number"},
+        {"key": "api_thinking", "label": "Thinking (auto/on/off)", "type": "text", "optional": True},
+        {"key": "api_reasoning_effort", "label": "Thinking effort", "type": "text", "optional": True},
     ]
 
     def validate(self, options: dict) -> None:
@@ -33,12 +35,23 @@ class LocalApiProvider(BaseProvider):
         return f"Local API · {options.get('api_model') or 'model'}"
 
     def run(self, ctx: ProviderContext, *, system_prompt: str = "", capture=None, read_only: bool = False) -> ProviderResult:
+        thinking = str(ctx.options.get("api_thinking") or "auto").strip().lower()
+        chat_template_kwargs: dict[str, object] = {}
+        if thinking == "on":
+            chat_template_kwargs["enable_thinking"] = True
+        elif thinking == "off":
+            chat_template_kwargs["enable_thinking"] = False
+        effort = str(ctx.options.get("api_reasoning_effort") or "default").strip().lower()
+        if effort == "default":
+            effort = ""
         client = OpenAIChatClient(
             str(ctx.options.get("api_base_url") or ""),
             str(ctx.options.get("api_model") or ""),
             api_key=str(ctx.options.get("api_key") or ""),
             temperature=float(ctx.options.get("api_temperature") or 0.3),
             max_tokens=int(ctx.options.get("api_max_tokens") or 0),
+            reasoning_effort=effort,
+            chat_template_kwargs=chat_template_kwargs,
         )
         ctx.log("Sending handoff to the local API…", "system")
         return run_agent_loop(

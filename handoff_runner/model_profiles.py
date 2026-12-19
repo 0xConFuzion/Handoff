@@ -36,6 +36,7 @@ PROFILE_KEYS = frozenset(
         "opencode_plan_model",
         "opencode_agent",
         "opencode_plan_agent",
+        "opencode_thinking",
         "llama_binary",
         "model_path",
         "local_plan_model",
@@ -58,6 +59,10 @@ PROFILE_KEYS = frozenset(
         "llama_tensor_split",
         "llama_main_gpu",
         "llama_cache_reuse",
+        "llama_reasoning",
+        "llama_reasoning_effort",
+        "llama_reasoning_budget",
+        "llama_reasoning_format",
         "local_system_prompt",
         "local_temperature",
         "local_max_tokens",
@@ -71,6 +76,8 @@ PROFILE_KEYS = frozenset(
         "api_system_prompt",
         "api_temperature",
         "api_max_tokens",
+        "api_thinking",
+        "api_reasoning_effort",
     }
 )
 
