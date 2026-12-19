@@ -94,6 +94,31 @@ function perfDate(iso?: string | null): string {
 
 type PerfTrend = { key: string; label: string; format: (value: unknown) => string };
 
+const HISTORY_LIMIT_OPTIONS = [10, 25, 50, 100];
+const HISTORY_LIMIT_DEFAULT = 10;
+
+function prefGet(key: string, fallback: string): string {
+  try {
+    const value = localStorage.getItem(key);
+    return value === null ? fallback : value;
+  } catch {
+    return fallback;
+  }
+}
+
+function prefSet(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* ignore */
+  }
+}
+
+function initialHistoryLimit(): number {
+  const parsed = Number(prefGet('hr-perf-history-limit', String(HISTORY_LIMIT_DEFAULT)));
+  return HISTORY_LIMIT_OPTIONS.includes(parsed) ? parsed : HISTORY_LIMIT_DEFAULT;
+}
+
 const PERF_TRENDS: PerfTrend[] = [
   { key: 'cpu', label: 'System CPU', format: perfPct },
   { key: 'rss', label: 'App RAM', format: formatBytes },
@@ -467,6 +492,24 @@ export class PerformancePanel extends LitElement {
       min-width: 0;
     }
 
+    .perf-pagination {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+    .perf-pagination-info {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+    .perf-pagination-actions { display: flex; align-items: center; gap: 6px; }
+    .perf-page-size { display: inline-flex; align-items: center; gap: 6px; }
+
     .table-wrap { overflow-x: auto; margin: 0 -4px; }
     .perf-table {
       width: 100%;
@@ -622,6 +665,9 @@ export class PerformancePanel extends LitElement {
   @state() modelsError = '';
   @state() seriesRange = 900;
   @state() historyDays = 14;
+  @state() historyLimit = initialHistoryLimit();
+  @state() historyPage = 1;
+  @state() historyTotal = 0;
   @state() modelDays = 30;
   @state() settings: Record<string, any> = {};
   @state() llama: any = {};
@@ -763,11 +809,24 @@ export class PerformancePanel extends LitElement {
   private async _loadHistory() {
     const stamp = ++this.historyRequestId;
     const days = this.historyDays;
+    const limit = this.historyLimit;
+    const offset = Math.max(0, (this.historyPage - 1) * limit);
     try {
-      const data = await api.getPerformanceHistory(days, 50);
+      const data = await api.getPerformanceHistory(days, limit, offset);
       if (stamp !== this.historyRequestId) return;
-      this.runs =
+      const runs =
         data && data.enabled !== false && Array.isArray(data.runs) ? data.runs : [];
+      const rawTotal = Number(data?.total);
+      const total = Number.isFinite(rawTotal) ? Math.max(0, rawTotal) : runs.length;
+      const pages = Math.max(1, Math.ceil(total / limit));
+      if (this.historyPage > pages) {
+        this.historyTotal = total;
+        this.historyPage = pages;
+        void this._loadHistory();
+        return;
+      }
+      this.runs = runs;
+      this.historyTotal = total;
       this.historyError = '';
     } catch (error: any) {
       if (stamp !== this.historyRequestId) return;
@@ -797,8 +856,27 @@ export class PerformancePanel extends LitElement {
 
   private _onHistoryRangeChange = (e: Event) => {
     this.historyDays = Number((e.target as HTMLSelectElement).value) || 14;
+    this.historyPage = 1;
     void this._loadHistory();
   };
+
+  private _onHistoryLimitChange = (e: Event) => {
+    const next = Number((e.target as HTMLSelectElement).value) || HISTORY_LIMIT_DEFAULT;
+    this.historyLimit = HISTORY_LIMIT_OPTIONS.includes(next)
+      ? next
+      : HISTORY_LIMIT_DEFAULT;
+    prefSet('hr-perf-history-limit', String(this.historyLimit));
+    this.historyPage = 1;
+    void this._loadHistory();
+  };
+
+  private _goHistoryPage(page: number) {
+    const pages = Math.max(1, Math.ceil(this.historyTotal / this.historyLimit));
+    const next = Math.max(1, Math.min(pages, page));
+    if (next === this.historyPage) return;
+    this.historyPage = next;
+    void this._loadHistory();
+  }
 
   private _onModelsRangeChange = (e: Event) => {
     this.modelDays = Number((e.target as HTMLSelectElement).value) || 30;
@@ -878,6 +956,8 @@ export class PerformancePanel extends LitElement {
       const data = await api.resetPerformance();
       this.summary = data.summary || null;
       this.error = '';
+      this.historyPage = 1;
+      this.historyTotal = 0;
       await Promise.allSettled([this._loadSeries(), this._loadHistory(), this._loadModels()]);
       this.resetOpen = false;
       this.resetPending = false;
@@ -1125,6 +1205,40 @@ export class PerformancePanel extends LitElement {
     `;
   }
 
+  private _renderHistoryPagination() {
+    if (this.historyError || !this.historyTotal || !this.runs.length) return nothing;
+    const pages = Math.max(1, Math.ceil(this.historyTotal / this.historyLimit));
+    const page = Math.min(Math.max(1, this.historyPage), pages);
+    const start = (page - 1) * this.historyLimit + 1;
+    const end = Math.min(
+      this.historyTotal,
+      (page - 1) * this.historyLimit + this.runs.length
+    );
+    return html`
+      <div class="perf-pagination" id="perfHistoryPagination">
+        <span class="perf-pagination-info" id="perfHistoryPageInfo">
+          Showing ${start}–${end} of ${this.historyTotal} run${this.historyTotal === 1 ? '' : 's'} · Page ${page} of ${pages}
+        </span>
+        <div class="perf-pagination-actions">
+          <button
+            class="btn btn-small btn-secondary"
+            id="perfHistoryPrev"
+            type="button"
+            ?disabled=${page <= 1}
+            @click=${() => this._goHistoryPage(page - 1)}
+          >Previous</button>
+          <button
+            class="btn btn-small btn-secondary"
+            id="perfHistoryNext"
+            type="button"
+            ?disabled=${page >= pages}
+            @click=${() => this._goHistoryPage(page + 1)}
+          >Next</button>
+        </div>
+      </div>
+    `;
+  }
+
   private _renderModels() {
     if (this.modelsError) return html`<p class="muted">${this.modelsError}</p>`;
     const models = this.models || [];
@@ -1346,8 +1460,8 @@ export class PerformancePanel extends LitElement {
       ? '—'
       : sampleParts.join(' · ') || 'Waiting for samples…';
 
-    const runCount = this.runs.length;
-    const historyMeta = `${runCount} run${runCount === 1 ? '' : 's'} in the last ${this.historyDays} day${this.historyDays === 1 ? '' : 's'}`;
+    const runCount = this.historyTotal || this.runs.length;
+    const historyMeta = `${runCount.toLocaleString()} run${runCount === 1 ? '' : 's'} in the last ${this.historyDays} day${this.historyDays === 1 ? '' : 's'}`;
     const modelsMeta = `Last ${this.modelDays} day${this.modelDays === 1 ? '' : 's'}`;
     const seriesTitle = this._seriesRangeLabel();
 
@@ -1470,6 +1584,21 @@ export class PerformancePanel extends LitElement {
           </div>
           <div class="perf-card-controls">
             <span class="perf-window" id="perfHistoryMeta">${historyMeta}</span>
+            <label class="perf-page-size">
+              <span class="perf-window">Max</span>
+              <select
+                class="perf-select"
+                id="perfHistoryLimit"
+                aria-label="Maximum runs per page"
+                .value=${String(this.historyLimit)}
+                @change=${this._onHistoryLimitChange}
+              >
+                ${HISTORY_LIMIT_OPTIONS.map(
+                  (option) =>
+                    html`<option value=${String(option)} .selected=${option === this.historyLimit}>${option}</option>`
+                )}
+              </select>
+            </label>
             <select
               class="perf-select"
               id="perfHistoryRange"
@@ -1486,6 +1615,7 @@ export class PerformancePanel extends LitElement {
           </div>
         </div>
         <div id="perfRuns">${this._renderRuns()}</div>
+        ${this._renderHistoryPagination()}
       </section>
 
       ${this._renderResetModal()}

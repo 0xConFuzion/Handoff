@@ -55,10 +55,21 @@ def api_performance_series():
 def api_performance_history():
     enabled, collector = _state()
     if collector is None:
-        return _unavailable(enabled, {"runs": []})
+        return _unavailable(
+            enabled, {"runs": [], "total": 0, "limit": 0, "offset": 0}
+        )
     days = _int_arg("days", 14, 1, 3650)
     limit = _int_arg("limit", 50, 1, 500)
-    return jsonify({"enabled": True, "runs": collector.history(days, limit)})
+    offset = _int_arg("offset", 0, 0, 1_000_000)
+    return jsonify(
+        {
+            "enabled": True,
+            "runs": collector.history(days, limit, offset),
+            "total": collector.history_total(days),
+            "limit": limit,
+            "offset": offset,
+        }
+    )
 
 
 @bp.get("/api/performance/models")

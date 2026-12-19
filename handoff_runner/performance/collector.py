@@ -232,9 +232,17 @@ class PerfCollector:
             )
         return payload
 
-    def history(self, days: int = 14, limit: int = 50) -> list[dict[str, Any]]:
+    def history(
+        self, days: int = 14, limit: int = 50, offset: int = 0
+    ) -> list[dict[str, Any]]:
         seconds = max(1, int(days)) * 86400
-        return self.perf.run_history(limit, since_ts=time.time() - seconds)
+        return self.perf.run_history(
+            limit, since_ts=time.time() - seconds, offset=offset
+        )
+
+    def history_total(self, days: int = 14) -> int:
+        seconds = max(1, int(days)) * 86400
+        return self.perf.run_history_count(since_ts=time.time() - seconds)
 
     def models(self, days: int = 30) -> list[dict[str, Any]]:
         return self.perf.model_stats(max(1, int(days)) * 86400)

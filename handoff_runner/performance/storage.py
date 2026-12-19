@@ -591,14 +591,20 @@ class PerfStore:
         )
         return {key: _round(value) for key, value in zip(keys, row)}
 
-    def run_history(self, limit: int = 50, since_ts: float | None = None) -> list[dict[str, Any]]:
+    def run_history(
+        self,
+        limit: int = 50,
+        since_ts: float | None = None,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
         query = "SELECT * FROM run_stats"
         params: list[Any] = []
         if since_ts:
             query += " WHERE COALESCE(started_ts, 0) >= ?"
             params.append(float(since_ts))
-        query += " ORDER BY run_id DESC LIMIT ?"
+        query += " ORDER BY run_id DESC LIMIT ? OFFSET ?"
         params.append(max(1, min(int(limit), 500)))
+        params.append(max(0, int(offset)))
         with self._connect() as connection:
             rows = [dict(row) for row in connection.execute(query, params).fetchall()]
             if rows:
@@ -616,6 +622,16 @@ class PerfStore:
                 for row in rows:
                     row["models"] = models.get(int(row["run_id"]), [])
         return rows
+
+    def run_history_count(self, since_ts: float | None = None) -> int:
+        query = "SELECT COUNT(*) FROM run_stats"
+        params: list[Any] = []
+        if since_ts:
+            query += " WHERE COALESCE(started_ts, 0) >= ?"
+            params.append(float(since_ts))
+        with self._connect() as connection:
+            row = connection.execute(query, params).fetchone()
+        return int(row[0] or 0) if row is not None else 0
 
     def model_stats(self, seconds: float = 0.0) -> list[dict[str, Any]]:
         since = time.time() - float(seconds) if seconds else 0.0

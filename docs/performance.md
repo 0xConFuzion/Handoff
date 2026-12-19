@@ -66,7 +66,8 @@ The Performance tab shows:
   peak context, TTFT, and last use per model;
 - **Health** — sampler state, storage size, and llama.cpp state;
 - **Run history** — per-run peaks, totals, and peak context, linking into
-  History.
+  History. Shows 10 runs per page by default; choose 10, 25, 50, or 100 per
+  page and use Previous/Next to browse older runs.
 
 **Export** downloads the latest samples and summaries as JSON. **Reset** deletes
 all performance history after a confirmation.

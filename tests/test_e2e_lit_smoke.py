@@ -659,7 +659,7 @@ def test_lit_performance_panel_uses_dedicated_ranged_endpoints(e2e_page):
         for url in requests
     )
     assert saw("/api/performance/series?seconds=900&points=60")
-    assert saw("/api/performance/history?days=14&limit=50")
+    assert saw("/api/performance/history?days=14&limit=10")
     assert saw("/api/performance/models?days=30")
 
     page.select_option("performance-panel #perfSeriesRange", "3600")
@@ -668,7 +668,7 @@ def test_lit_performance_panel_uses_dedicated_ranged_endpoints(e2e_page):
     for _ in range(60):
         if (
             saw("/api/performance/series?seconds=3600&points=60")
-            and saw("/api/performance/history?days=7&limit=50")
+            and saw("/api/performance/history?days=7&limit=10")
             and saw("/api/performance/models?days=90")
         ):
             break
@@ -676,6 +676,81 @@ def test_lit_performance_panel_uses_dedicated_ranged_endpoints(e2e_page):
     else:
         raise AssertionError(f"range endpoints not requested: {requests}")
     assert "Last hour" in page.locator("performance-panel #perfSeriesTitle").inner_text()
+
+
+def test_lit_performance_run_history_paginates_with_page_size(e2e_page):
+    import time
+
+    page, app = e2e_page.page, e2e_page.app
+    app.store.set_settings({"perf_enabled": "1", "perf_sample_seconds": "3600"})
+    app.deps.apply_performance_state()
+    collector = app.deps.performance
+    collector.stop()
+    collector.reset()
+    now = time.time()
+    for run_id in range(1, 24):
+        collector.perf.upsert_run(
+            {
+                "run_id": run_id,
+                "engine": "preview",
+                "started_at": "2026-01-01T00:00:00+00:00",
+                "started_ts": now - 10,
+                "finished_at": "2026-01-01T00:01:00+00:00",
+                "wall_s": 1.0,
+                "items": 1,
+                "success": 1,
+                "failed": 0,
+                "cancelled": 0,
+                "skipped": 0,
+            }
+        )
+
+    page.goto(e2e_page.base + "/#performance")
+    page.wait_for_selector("performance-panel #perfHistoryPageInfo")
+    assert page.locator("performance-panel #perfHistoryLimit").input_value() == "10"
+    info = page.locator("performance-panel #perfHistoryPageInfo").inner_text()
+    assert "Showing 1–10 of 23 runs" in info
+    assert "Page 1 of 3" in info
+    rows = page.locator("performance-panel #perfRuns tbody tr")
+    assert rows.count() == 10
+    assert "#23" in rows.first.inner_text()
+
+    page.click("performance-panel #perfHistoryNext")
+    page.locator(
+        "performance-panel #perfRuns tbody tr", has_text="#13"
+    ).first.wait_for()
+    page.locator(
+        "performance-panel #perfHistoryPageInfo", has_text="Page 2 of 3"
+    ).wait_for()
+    assert "Showing 11–20 of 23 runs" in page.locator("performance-panel #perfHistoryPageInfo").inner_text()
+    rows = page.locator("performance-panel #perfRuns tbody tr")
+    assert rows.count() == 10
+    assert "#13" in rows.first.inner_text()
+
+    page.click("performance-panel #perfHistoryNext")
+    page.locator(
+        "performance-panel #perfRuns tbody tr", has_text="#3"
+    ).last.wait_for()
+    page.locator(
+        "performance-panel #perfHistoryPageInfo", has_text="Page 3 of 3"
+    ).wait_for()
+    assert "Showing 21–23 of 23 runs" in page.locator("performance-panel #perfHistoryPageInfo").inner_text()
+    assert page.locator("performance-panel #perfRuns tbody tr").count() == 3
+    assert "#3" in page.locator("performance-panel #perfRuns tbody tr").first.inner_text()
+    assert page.locator("performance-panel #perfHistoryNext").is_disabled()
+
+    page.select_option("performance-panel #perfHistoryLimit", "25")
+    page.locator(
+        "performance-panel #perfRuns tbody tr"
+    ).nth(22).wait_for()
+    page.locator(
+        "performance-panel #perfHistoryPageInfo", has_text="Page 1 of 1"
+    ).wait_for()
+    info = page.locator("performance-panel #perfHistoryPageInfo").inner_text()
+    assert "Showing 1–23 of 23 runs" in info
+    assert "Page 1 of 1" in info
+    assert page.locator("performance-panel #perfHistoryPrev").is_disabled()
+    assert page.locator("performance-panel #perfHistoryNext").is_disabled()
 
 
 def test_lit_session_menu_logout_clears_session_and_shows_checkin(e2e_page):

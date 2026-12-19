@@ -324,6 +324,32 @@ def test_storage_run_history_models_and_totals(store):
     assert store.counts() == {"samples": 0, "timings": 0, "runs": 0}
 
 
+def test_storage_run_history_paginates(store):
+    now = time.time()
+    for run_id in range(1, 8):
+        store.upsert_run(
+            {
+                "run_id": run_id,
+                "engine": "preview",
+                "started_at": "2026-01-01T00:00:00+00:00",
+                "started_ts": now - 5,
+                "finished_at": "2026-01-01T00:01:00+00:00",
+                "wall_s": 1.0,
+                "items": 1,
+                "success": 1,
+                "failed": 0,
+                "cancelled": 0,
+                "skipped": 0,
+            }
+        )
+    since = now - 60
+    assert store.run_history_count(since_ts=since) == 7
+    assert [row["run_id"] for row in store.run_history(3, since_ts=since, offset=0)] == [7, 6, 5]
+    assert [row["run_id"] for row in store.run_history(3, since_ts=since, offset=3)] == [4, 3, 2]
+    assert [row["run_id"] for row in store.run_history(3, since_ts=since, offset=6)] == [1]
+    assert store.run_history(3, since_ts=since, offset=99) == []
+
+
 def test_existing_database_gains_context_columns(tmp_path):
     """An old perf.db keeps its history after the context migration."""
     import sqlite3
@@ -814,6 +840,40 @@ def test_enabling_performance_starts_the_collector_and_api(app_module):
     response = client.post("/api/settings", json={"perf_enabled": False})
     assert response.status_code == 200
     assert app_module.deps.performance is None
+
+
+def test_performance_history_api_paginates(app_module):
+    from auth_util import authenticate
+
+    client = app_module.app.test_client()
+    authenticate(client, app_module)
+    assert client.post("/api/settings", json={"perf_enabled": True}).status_code == 200
+    now = time.time()
+    perf = app_module.deps.performance.perf
+    for run_id in range(1, 8):
+        perf.upsert_run(
+            {
+                "run_id": run_id,
+                "engine": "preview",
+                "started_at": "2026-01-01T00:00:00+00:00",
+                "started_ts": now - 5,
+                "finished_at": "2026-01-01T00:01:00+00:00",
+                "wall_s": 1.0,
+                "items": 1,
+                "success": 1,
+                "failed": 0,
+                "cancelled": 0,
+                "skipped": 0,
+            }
+        )
+    response = client.get("/api/performance/history?days=1&limit=3&offset=3")
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["enabled"] is True
+    assert data["total"] == 7
+    assert data["limit"] == 3
+    assert data["offset"] == 3
+    assert [row["run_id"] for row in data["runs"]] == [4, 3, 2]
 
 
 def test_healthz_is_public_and_minimal(app_module):

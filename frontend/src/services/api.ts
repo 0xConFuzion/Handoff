@@ -520,11 +520,12 @@ export const api = {
     });
     return requestJson(`/api/performance/series?${query.toString()}`);
   },
-  async getPerformanceHistory(days = 14, limit = 50): Promise<any> {
+  async getPerformanceHistory(days = 14, limit = 50, offset = 0): Promise<any> {
     const query = new URLSearchParams({
       days: String(days),
       limit: String(limit),
     });
+    if (offset > 0) query.set('offset', String(offset));
     return requestJson(`/api/performance/history?${query.toString()}`);
   },
   async getPerformanceModels(days = 30): Promise<any> {

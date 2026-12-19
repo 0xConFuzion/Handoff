@@ -220,10 +220,15 @@ sections from their dedicated ranged endpoints below.
 
 Downsampled trend data. `seconds` is clamped to 60–604800 and `points` to 3–240.
 
-### `GET /api/performance/history?days=14&limit=50`
+### `GET /api/performance/history?days=14&limit=50&offset=0`
 
-Tracked runs within the window, newest first. `days` is clamped to 1–3650 and
-`limit` to 1–500.
+Tracked runs within the window, newest first. `days` is clamped to 1–3650,
+`limit` to 1–500, and `offset` to 0–1,000,000. The response includes pagination
+metadata:
+
+```json
+{ "enabled": true, "runs": [], "total": 23, "limit": 10, "offset": 10 }
+```
 
 ### `GET /api/performance/models?days=30`
 
