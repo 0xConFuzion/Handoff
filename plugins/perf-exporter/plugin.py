@@ -5,7 +5,9 @@ The service is deliberately read-only with respect to the collector: it opens
 does nothing while tracking is disabled. Every tick:
 
 * writes ``data/perf-export/latest.json`` (atomic replace) with the latest
-  sample, totals, recent runs, and model aggregates;
+  sample, recent samples, series averages, totals, recent runs, model
+  aggregates, and recent per-step timings (including context window, KV-cache,
+  and GPU memory);
 * optionally POSTs the same JSON to a configured webhook;
 * evaluates thermal/memory/stall thresholds and publishes ``alert`` events on
   the app event bus, which the bundled notifications service can deliver.
@@ -42,6 +44,8 @@ MAX_INTERVAL = 3600.0
 DEFAULT_INTERVAL = 60.0
 ALERT_TICK = 15.0
 FAILURE_ALERT_AFTER = 3
+TIMING_LIMIT = 500
+SAMPLE_LIMIT = 500
 
 LATEST_FIELDS = SAMPLE_FIELDS
 
@@ -276,12 +280,16 @@ class PerfExporterService(BaseService):
                 "db_bytes": stats.get("bytes") or 0,
             },
             "latest": {field: latest.get(field) for field in LATEST_FIELDS},
+            "samples": store.recent_samples(SAMPLE_LIMIT),
+            "series": store.series(900, 60),
+            "averages": store.averages(900),
             "totals": {
                 "today": store.totals(86_400),
                 "all": store.totals(0),
             },
             "runs": store.run_history(limit),
             "models": store.model_stats(7 * 86_400),
+            "timings": store.recent_timings(TIMING_LIMIT),
         }
         return payload
 

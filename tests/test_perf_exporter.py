@@ -220,6 +220,87 @@ class TestExport:
         # The file is private to the app user.
         assert path.stat().st_mode & 0o077 == 0
 
+    def test_tick_exports_new_context_and_gpu_metrics(self, exporter, tmp_path):
+        store = _seed_db(tmp_path)
+        now = time.time()
+        store.insert_sample(
+            {
+                "ts": now,
+                "cpu_pct": 18.0,
+                "rss_bytes": 1024,
+                "gpu_mem_used": 2 * 1024**3,
+                "gpu_mem_total": 8 * 1024**3,
+                "kv_cache_pct": 42.5,
+                "model": "qwen",
+            }
+        )
+        store.upsert_run(
+            {
+                "run_id": 1,
+                "engine": "local",
+                "started_at": "2026-01-01T00:00:00+00:00",
+                "started_ts": now - 60,
+                "finished_at": "2026-01-01T00:01:00+00:00",
+                "wall_s": 60,
+                "items": 1,
+                "success": 1,
+                "failed": 0,
+                "cancelled": 0,
+                "skipped": 0,
+                "completion_tokens": 100,
+                "tokens_per_second": 20.0,
+                "models": '["qwen"]',
+                "peak_context_tokens": 1200,
+                "context_window": 4096,
+                "peak_kv_cache_pct": 42.5,
+            },
+            [("qwen", "code")],
+        )
+        store.insert_timing(
+            {
+                "ts": now,
+                "run_id": 1,
+                "item_id": 1,
+                "step": 1,
+                "model": "qwen",
+                "role": "code",
+                "wall_ms": 1000,
+                "ttft_ms": 200,
+                "prompt_tokens": 30,
+                "completion_tokens": 100,
+                "decode_tps": 10.0,
+                "context_tokens": 1200,
+                "context_window": 4096,
+                "kv_cache_pct": 42.5,
+            }
+        )
+        manager = FakeManager()
+        config = {"export_enabled": "1", "export_interval_seconds": "60", "export_runs": "5"}
+        service = _service(exporter, _ctx(manager, tmp_path, config), tmp_path)
+
+        service._tick(service._ctx, config)
+
+        payload = json.loads((tmp_path / "perf-export" / "latest.json").read_text())
+        assert payload["latest"]["kv_cache_pct"] == 42.5
+        assert payload["latest"]["gpu_mem_used"] == 2 * 1024**3
+        assert payload["latest"]["gpu_mem_total"] == 8 * 1024**3
+        assert payload["samples"][-1]["kv_cache_pct"] == 42.5
+        assert payload["averages"]["kv_cache_pct"] == 42.5
+        assert payload["averages"]["peak_kv_cache_pct"] == 42.5
+        assert payload["series"]["kv_cache"][-1] == 42.5
+        assert payload["series"]["gpu_mem_used"][-1] == 2 * 1024**3
+        assert payload["runs"][0]["peak_context_tokens"] == 1200
+        assert payload["runs"][0]["context_window"] == 4096
+        assert payload["runs"][0]["peak_kv_cache_pct"] == 42.5
+        assert payload["models"][0]["peak_context_tokens"] == 1200
+        assert payload["models"][0]["context_window"] == 4096
+        assert payload["models"][0]["peak_kv_cache_pct"] == 42.5
+        timing = payload["timings"][0]
+        assert timing["context_tokens"] == 1200
+        assert timing["context_window"] == 4096
+        assert timing["kv_cache_pct"] == 42.5
+        assert timing["ttft_ms"] == 200
+
     def test_disabled_tracking_writes_nothing(self, exporter, tmp_path):
         _seed_db(tmp_path)
         manager = FakeManager()

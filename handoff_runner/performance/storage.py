@@ -799,22 +799,41 @@ class PerfStore:
             return {key: None for key in keys} | {"sample_count": 0}
         return {key: _round(value) for key, value in zip(keys, row)}
 
-    def export(self, sample_limit: int = 5000) -> dict[str, Any]:
-        limit = max(1, min(int(sample_limit), 20000))
+    def recent_timings(self, limit: int = 500) -> list[dict[str, Any]]:
+        """Return the most recent per-step timing rows, newest first."""
+        bounded = max(1, min(int(limit), 5000))
+        with self._connect() as connection:
+            return [
+                dict(row)
+                for row in connection.execute(
+                    "SELECT * FROM timings ORDER BY ts DESC, id DESC LIMIT ?",
+                    (bounded,),
+                ).fetchall()
+            ]
+
+    def recent_samples(self, limit: int = 500) -> list[dict[str, Any]]:
+        """Return the most recent samples in chronological order."""
+        bounded = max(1, min(int(limit), 20000))
         with self._connect() as connection:
             samples = [
                 dict(row)
                 for row in connection.execute(
-                    "SELECT * FROM samples ORDER BY ts DESC LIMIT ?", (limit,)
+                    "SELECT * FROM samples ORDER BY ts DESC, id DESC LIMIT ?",
+                    (bounded,),
                 ).fetchall()
             ]
         samples.reverse()
+        return samples
+
+    def export(self, sample_limit: int = 5000) -> dict[str, Any]:
+        limit = max(1, min(int(sample_limit), 20000))
         return {
             "exported_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "totals": self.totals(0),
             "runs": self.run_history(500),
             "models": self.model_stats(0),
-            "samples": samples,
+            "samples": self.recent_samples(limit),
+            "timings": self.recent_timings(limit),
         }
 
     def counts(self) -> dict[str, int]:

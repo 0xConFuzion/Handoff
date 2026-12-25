@@ -113,8 +113,13 @@ browser session:
 
 - every interval (default 60 seconds) it writes
   `data/perf-export/latest.json` atomically, owner-readable only. The snapshot
-  contains the tracking summary, the latest sample, today/all totals, recent
-  runs, and per-model aggregates from the last seven days;
+  contains the tracking summary, the latest sample (including KV-cache fill
+  and GPU memory), the latest 500 raw samples, the last 15 minutes of series
+  and averages, today/all totals, recent runs (including peak context, context
+  window, and KV-cache peak), per-model aggregates from the last seven days
+  (including peak context, context window, and KV-cache peak), and the latest
+  500 per-step timings (including prefill/decode, TTFT, context tokens,
+  context window, and KV-cache fill);
 - an optional **POST snapshot URL** receives the same JSON. Use `https://`
   anywhere; plain `http://` is accepted only for loopback addresses;
 - **Export now** in the plugin's actions writes/pushes immediately.
