@@ -11,13 +11,18 @@ app.py          Flask routes, JSON API, SSE entry point, settings validation
 handoff_runner/
   config.py     Filesystem paths, defaults, CLI/llama detection
   store.py      SQLite access: settings, queue, runs, items, logs
+                (areas split into store_settings/queue/runners/runs.py mixins)
   runner.py     Core queue execution, subprocess lifecycle, cancellation
+                (approvals.py broker, runner_logging.py log writer,
+                runner_execution.py execution mixin, runner_helpers.py)
   auth policy   web/auth.py (ControlChannel), envpolicy.py, binary_policy.py
   plugin_api.py Provider/importer/workflow/service interfaces and result types
   plugin_registry.py  Built-in + external extension discovery/validation/config
   task_import.py  Importer sources, rendering, safe writes, queue sync
   file_names.py Safe handoff filename helpers
   agent/        Chat assembly, textual parsers, tool executor, bounded loop
+                (tools.py core + tool_specs/tool_validation/tool_helpers,
+                executor mixins in tools_mcp/files/tasks/command.py)
   providers/    Preview, custom CLI, local llama.cpp, local API
   sandbox.py    Path allowlist and optional bubblewrap confinement
   backup.py     Pre-run working-directory snapshots
