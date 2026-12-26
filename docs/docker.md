@@ -198,9 +198,11 @@ services:
 ```
 
 The app binds `0.0.0.0` inside the container either way (so the published
-port works); the Host guard and the one-time first-run session are what keep
-it operator-only. Without `HANDOFF_ALLOWED_HOSTS`, remote browsers are
-rejected even when the port is reachable.
+port works); the Host guard and the operator password login are what keep it
+operator-only. Without `HANDOFF_ALLOWED_HOSTS`, remote browsers are rejected
+even when the port is reachable. The password hash lives in `/app/data`
+(persisted by the data volume), or set `HANDOFF_PASSWORD` in the service
+environment to supply it directly.
 
 ## Test tooling in the image
 
@@ -228,7 +230,7 @@ download is needed at runtime.
   backups - the same SQLite database and the same folders.
 - The `--host`, `--port`, and `--no-open` flags, and `--allow-host` for a
   deliberate LAN deployment.
-- The security posture: a one-time first-run sign-in gates every API and SSE
+- The security posture: an operator password sign-in gates every API and SSE
   endpoint, and the Host guard keeps it loopback-only unless you explicitly
   approve LAN hosts.
 - The sandbox: bubblewrap confines every command the same way in both

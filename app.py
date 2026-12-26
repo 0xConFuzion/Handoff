@@ -128,14 +128,12 @@ def _guard_request():
     # Control-channel authentication. Every /api/* route — GET, mutating, and
     # the SSE stream — requires the operator's browser session, so a coding
     # agent that can reach loopback can neither read nor mutate the app and
-    # cannot mint its own session (the only issuer is the one-time first-run
-    # URL, which is single-use and never reaches agent-visible surfaces).
+    # cannot mint its own session (only the operator password issues one).
     if request.path.startswith("/api/"):
         if not control.validate_session(request.cookies.get(auth.COOKIE_NAME)):
             return (
                 jsonify({
-                    "error": "Authentication required. Open the first-run URL "
-                             "printed in the terminal where the app started."
+                    "error": "Authentication required. Sign in at /login."
                 }),
                 401,
             )
@@ -158,51 +156,27 @@ def _guard_request():
             return jsonify({"error": "Forbidden origin."}), 403
     return None
 
-@app.get("/first-run")
-def first_run():
-    """Show the operator check-in page, with a sign-in button for live tokens.
-
-    The token arrives only as a query parameter of the URL the operator read
-    from the terminal.  Rendering the button does NOT consume the token, so
-    prefetchers, antivirus scanners, and opening the URL in a second browser
-    cannot burn the single use — only the explicit POST below does.  The
-    resulting session cookie is HttpOnly + SameSite=Strict so pages and
-    agent processes can neither read nor replay it.
-    """
-    from flask import render_template, request
-    token = request.args.get("bootstrap") or ""
-    if not token or not control.check_bootstrap(token):
-        return (
-            render_template(
-                "first-run.html",
-                version=config.VERSION,
-                error="That first-run link is invalid, expired, or was already used.",
-            ),
-            403,
-        )
-    return render_template(
-        "first-run.html", version=config.VERSION, error="", token=token
+def _login_error(message: str, status: int, *, setup_mode: bool | None = None):
+    from flask import jsonify, render_template, request
+    if request.is_json:
+        return jsonify({"error": message}), status
+    if setup_mode is None:
+        setup_mode = not control.has_password
+    return (
+        render_template(
+            "login.html",
+            version=config.VERSION,
+            error=message,
+            setup_mode=setup_mode,
+            password_source=control.password_source,
+        ),
+        status,
     )
 
 
-@app.post("/first-run")
-def first_run_exchange():
-    """Exchange the one-time bootstrap token for an operator session."""
-    from flask import make_response, redirect, render_template, request
-    payload = request.get_json(silent=True) if request.is_json else None
-    token = (payload or {}).get("bootstrap") if payload else None
-    token = token or request.form.get("bootstrap") or ""
-    session_id = control.consume_bootstrap(token)
-    if not session_id:
-        return (
-            render_template(
-                "first-run.html",
-                version=config.VERSION,
-                error="That first-run link is invalid, expired, or was already used.",
-            ),
-            403,
-        )
-    response = make_response(redirect("/"))
+def _login_success(session_id: str, *, is_json: bool):
+    from flask import jsonify, make_response, redirect
+    response = make_response(jsonify({"ok": True}) if is_json else redirect("/"))
     response.set_cookie(
         auth.COOKIE_NAME,
         session_id,
@@ -212,6 +186,66 @@ def first_run_exchange():
         path="/",
     )
     return response
+
+
+@app.get("/login")
+def login_page():
+    """Show the password sign-in page, or the first-run password setup form."""
+    from flask import redirect, render_template, request
+    if control.validate_session(request.cookies.get(auth.COOKIE_NAME)):
+        return redirect("/")
+    return render_template(
+        "login.html",
+        version=config.VERSION,
+        error="",
+        setup_mode=not control.has_password,
+        password_source=control.password_source,
+    )
+
+
+@app.get("/first-run")
+def first_run():
+    """Keep old first-run bookmarks working; the password login replaces them."""
+    from flask import redirect
+    return redirect("/login", code=302)
+
+
+@app.post("/login")
+def login_submit():
+    """Set the first operator password or sign in with an existing one."""
+    from flask import request
+    payload = request.get_json(silent=True) if request.is_json else None
+    if isinstance(payload, dict):
+        password = payload.get("password")
+        confirm = payload.get("confirm")
+    else:
+        password = request.form.get("password")
+        confirm = request.form.get("confirm")
+
+    if not control.has_password:
+        try:
+            control.set_password(
+                password if isinstance(password, str) else "",
+                confirm if confirm is not None else password,
+            )
+        except auth.PasswordError as exc:
+            return _login_error(str(exc), 400, setup_mode=True)
+    elif control.login_locked():
+        return _login_error(
+            "Too many failed attempts. Wait a moment and try again.",
+            429,
+            setup_mode=False,
+        )
+
+    session_id = control.login(password if isinstance(password, str) else None)
+    if not session_id:
+        message = (
+            "Could not sign in. Try again."
+            if not control.has_password
+            else "Incorrect password."
+        )
+        return _login_error(message, 401, setup_mode=not control.has_password)
+    return _login_success(session_id, is_json=request.is_json)
 
 
 @app.post("/api/auth/logout")
@@ -281,20 +315,29 @@ def main() -> None:
     # the generated URL).
     browser_host = deployment.loopback_browser_host(args.host)
     url = f"http://{browser_host}:{args.port}"
-    bootstrap_url = control.bootstrap_url(browser_host, args.port)
+    login_url = control.login_url(browser_host, args.port)
     print(f"\n  Handoff Runner {config.VERSION}")
     print(f"  {url}\n")
     extra_hosts = deployment.allowed_hosts() - deployment.LOOPBACK_HOSTS
     if extra_hosts:
         print(f"  LAN opt-in: extra allowed Hosts: {', '.join(sorted(extra_hosts))}")
-        print("  (Every visitor still needs the one-time first-run sign-in.)\n")
-    print(f"  First run: open this URL and press Sign in (single-use, expires in a few minutes):")
-    print(f"  {bootstrap_url}\n")
+        print("  (Every visitor still needs the operator password.)\n")
+    if control.has_password:
+        source = (
+            "configured via HANDOFF_PASSWORD"
+            if control.password_source == "environment"
+            else "configured"
+        )
+        print(f"  Operator password: {source}")
+        print(f"  Sign in: {login_url}\n")
+    else:
+        print("  First run: open this URL to create the operator password:")
+        print(f"  {login_url}\n")
     print(f"  Handoffs: {resolve_dir(raw_settings()['handoff_dir'])}")
     print(f"  Engine:   {raw_settings()['engine']}\n")
 
     if not args.no_open:
-        threading.Timer(1.0, lambda: webbrowser.open(bootstrap_url)).start()
+        threading.Timer(1.0, lambda: webbrowser.open(login_url)).start()
 
     try:
         app.run(

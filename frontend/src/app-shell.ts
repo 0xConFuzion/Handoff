@@ -305,15 +305,15 @@ export class AppShell extends LitElement {
     this.sessionExpired = true;
     this.sessionExpiredMessage =
       e.detail?.message ||
-      'The operator session is no longer valid. Open the fresh first-run URL printed in the terminal.';
+      'The operator session is no longer valid. Sign in again to continue.';
   };
 
   private _reloadSession = () => {
     window.location.reload();
   };
 
-  private _openCheckin = () => {
-    window.location.assign('/');
+  private _openLogin = () => {
+    window.location.assign('/login');
   };
 
   private _toggleSessionMenu = () => {
@@ -329,7 +329,7 @@ export class AppShell extends LitElement {
       await api.logout();
       appEvents.disconnect();
       resetClientStores();
-      window.location.replace('/');
+      window.location.replace('/login');
     } catch (error: any) {
       this.loggingOut = false;
       window.dispatchEvent(
@@ -447,16 +447,16 @@ export class AppShell extends LitElement {
                 <h2 id="sessionExpiredTitle">Operator session expired</h2>
                 <p id="sessionExpiredBody">
                   Your browser session is no longer authorized, so live updates and actions have
-                  stopped. Open the fresh first-run URL printed in the terminal where Handoff Runner
-                  is running, or restart the app to print a new one. Nothing is lost — running
-                  processes continue on the server.
+                  stopped. Sign in again with the operator password to continue — the app does
+                  not need to be restarted. Nothing is lost; running processes continue on the
+                  server.
                 </p>
                 ${this.sessionExpiredMessage
                   ? html`<p><code>${this.sessionExpiredMessage}</code></p>`
                   : nothing}
                 <div class="session-actions">
                   <button type="button" @click=${this._reloadSession}>Reload</button>
-                  <button type="button" class="primary" @click=${this._openCheckin}>Open check-in page</button>
+                  <button type="button" class="primary" @click=${this._openLogin}>Sign in again</button>
                 </div>
               </div>
             </div>

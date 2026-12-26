@@ -40,7 +40,7 @@ async function requestJson(path: string, options: RequestOptions = {}): Promise<
   }
   if (!response.ok) {
     if (response.status === 401) {
-      const message = data?.error || 'Your operator session has expired.';
+      const message = data?.error || 'Your operator session has expired. Sign in again.';
       notifySessionExpired(message);
       throw new SessionExpiredError(message);
     }
@@ -432,7 +432,7 @@ export const api = {
     let data: any = {};
     try { data = await response.json(); } catch { data = {}; }
     if (response.status === 401) {
-      const message = data?.error || 'Your operator session has expired.';
+      const message = data?.error || 'Your operator session has expired. Sign in again.';
       notifySessionExpired(message);
       throw new SessionExpiredError(message);
     }

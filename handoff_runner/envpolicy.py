@@ -13,6 +13,7 @@ import sys
 
 # Environment variables a coding agent legitimately needs. Everything else in
 # the parent environment (API keys, tokens, cloud credentials) is withheld.
+SECRET_ENV_KEYS = ("HANDOFF_PASSWORD",)
 ENV_ALLOWLIST = (
     "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "LC_ALL",
     "LC_CTYPE", "TERM", "COLORTERM", "TMPDIR", "TZ", "XDG_CONFIG_HOME",
@@ -55,8 +56,11 @@ def allowlisted_environ() -> dict[str, str]:
             hit = upper.get(key.upper())
             if hit is not None:
                 env[hit[0]] = hit[1]
-    # Keep anything the user explicitly exported for handoffs.
+    # Keep anything the user explicitly exported for handoffs, except
+    # credentials named in SECRET_ENV_KEYS.
     for key, value in os.environ.items():
+        if key in SECRET_ENV_KEYS:
+            continue
         if key.startswith(("HANDOFF_", "OPENCODE_", "LLAMA_")):
             env[key] = value
     return env

@@ -222,9 +222,9 @@ def initialize() -> None:
     stop_performance()
     services = []
 
-    # A fresh one-time bootstrap token per app import: each process start
-    # prints a new first-run URL, and old sessions from another process are
-    # meaningless anyway (in-memory, process-local).
+    # Sessions are process-local, but the operator password hash persists in
+    # DATA_DIR (or comes from HANDOFF_PASSWORD), so a restarted app or a
+    # disconnected browser can sign in again without a fresh startup URL.
     control = ControlChannel()
 
     store = Store(config.DB_PATH)

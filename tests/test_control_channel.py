@@ -11,16 +11,16 @@ is active.
 from __future__ import annotations
 
 import shutil
+import stat
 import sys
 
 import pytest
 
-from auth_util import authenticate
+from auth_util import authenticate, operator_password
 from handoff_runner.web import auth
 
 
-@pytest.fixture()
-def client(tmp_path, monkeypatch):
+def _patch_app_paths(tmp_path, monkeypatch):
     from handoff_runner import config
 
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
@@ -30,6 +30,9 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "BACKUPS_DIR", tmp_path / "data" / "backups")
     monkeypatch.setattr(config, "TOOLS_DIR", tmp_path / "data" / "tools")
 
+
+def _import_app(tmp_path, monkeypatch):
+    _patch_app_paths(tmp_path, monkeypatch)
     sys.modules.pop("app", None)
     import app as app_module  # noqa: E402
 
@@ -38,8 +41,23 @@ def client(tmp_path, monkeypatch):
     app_module.store.set_settings(
         {"handoff_dir": str(handoffs), "workdir": str(tmp_path), "engine": "preview"}
     )
+    return app_module
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    app_module = _import_app(tmp_path, monkeypatch)
     with app_module.app.test_client() as test_client:
         authenticate(test_client, app_module)
+        yield test_client, app_module, tmp_path
+    sys.modules.pop("app", None)
+
+
+@pytest.fixture()
+def unconfigured_client(tmp_path, monkeypatch):
+    """A fresh app whose operator password has not been created yet."""
+    app_module = _import_app(tmp_path, monkeypatch)
+    with app_module.app.test_client() as test_client:
         yield test_client, app_module, tmp_path
     sys.modules.pop("app", None)
 
@@ -88,64 +106,94 @@ def test_unauthenticated_loopback_calls_are_rejected(anon_client, method, path):
     assert "Authentication required" in response.get_json()["error"]
 
 
-# -- session minting ----------------------------------------------------------
+# -- password login / session minting ----------------------------------------
 
 
-def test_cannot_mint_session_without_the_bootstrap_token(anon_client, client):
-    _test_client, app_module, _tmp = client
-    response = anon_client.get("/first-run")
-    assert response.status_code == 403
+def test_login_page_requires_a_password(anon_client, client):
+    _test_client, _app_module, _tmp = client
+    page = anon_client.get("/login")
+    assert page.status_code == 200
+    assert "Set-Cookie" not in page.headers
+    assert 'id="loginPassword"' in page.get_data(as_text=True)
+    # Old first-run bookmarks redirect to the login page.
+    old = anon_client.get("/first-run?bootstrap=old-token")
+    assert old.status_code == 302
+    assert old.headers["Location"].endswith("/login")
+
+
+def test_cannot_mint_session_without_the_password(anon_client, client):
+    _test_client, _app_module, _tmp = client
+    response = anon_client.get("/login")
+    assert response.status_code == 200
     assert "Set-Cookie" not in response.headers
-    response = anon_client.get("/first-run?bootstrap=attacker-guess")
-    assert response.status_code == 403
+    response = anon_client.post("/login", data={"password": "wrong-password"})
+    assert response.status_code == 401
     assert "Set-Cookie" not in response.headers
-    response = anon_client.post("/first-run", data={"bootstrap": "attacker-guess"})
-    assert response.status_code == 403
+    response = anon_client.post("/login", data={"password": ""})
+    assert response.status_code == 401
     assert "Set-Cookie" not in response.headers
-    # Failed attempts leave the real token usable.
+    # Failed attempts leave the real password usable.
     response = anon_client.post(
-        "/first-run", data={"bootstrap": app_module.control.bootstrap_token}
+        "/login", data={"password": operator_password()}
     )
     assert response.status_code == 302
     assert auth.COOKIE_NAME in response.headers.get("Set-Cookie", "")
 
 
-def test_opening_the_url_does_not_consume_the_token(client):
-    # Prefetchers, antivirus scanners, and opening the URL in a second
-    # browser only GET. The sign-in form renders without burning the
-    # single use; the explicit POST below still mints the session.
-    test_client, app_module, _tmp = client
-    query = app_module.control.bootstrap_query()
-    first = test_client.get(f"/first-run?{query}")
-    assert first.status_code == 200
-    assert "Set-Cookie" not in first.headers
-    assert 'id="firstRunSignin"' in first.get_data(as_text=True)
-    second = test_client.get(f"/first-run?{query}")
-    assert second.status_code == 200
+def test_first_run_creates_persistent_password_and_reconnects(unconfigured_client):
+    test_client, app_module, tmp_path = unconfigured_client
+    page = test_client.get("/")
+    assert page.status_code == 200
+    body = page.get_data(as_text=True)
+    assert 'id="loginConfirm"' in body
+    assert "<app-shell>" not in body
+
+    # Setup rejects short and mismatched passwords without setting a cookie.
+    short = test_client.post(
+        "/login", data={"password": "short", "confirm": "short"}
+    )
+    assert short.status_code == 400
+    assert "Set-Cookie" not in short.headers
+    mismatch = test_client.post(
+        "/login", data={"password": "long-enough-password", "confirm": "different-password"}
+    )
+    assert mismatch.status_code == 400
+    assert "Set-Cookie" not in mismatch.headers
+
+    password = "first-run-operator-password"
     response = test_client.post(
-        "/first-run", data={"bootstrap": app_module.control.bootstrap_token}
+        "/login", data={"password": password, "confirm": password}
     )
     assert response.status_code == 302
     assert auth.COOKIE_NAME in response.headers.get("Set-Cookie", "")
+    assert test_client.get("/api/settings").status_code == 200
+
+    password_file = tmp_path / "data" / auth.PASSWORD_FILE_NAME
+    assert password_file.is_file()
+    assert stat.S_IMODE(password_file.stat().st_mode) == 0o600
+    raw = password_file.read_text(encoding="utf-8")
+    assert password not in raw
+    assert "pbkdf2_sha256" in raw
+    assert auth.ControlChannel(password_path=password_file).verify_password(password)
+
+    # A disconnected/new browser can sign in again with the same password,
+    # and the hash survives a server restart (new ControlChannel instance).
+    restarted = auth.ControlChannel(password_path=password_file)
+    assert restarted.has_password
+    with app_module.app.test_client() as fresh:
+        wrong = fresh.post("/login", data={"password": "not-the-password"})
+        assert wrong.status_code == 401
+        assert "Set-Cookie" not in wrong.headers
+        signed_in = fresh.post("/login", data={"password": password})
+        assert signed_in.status_code == 302
+        assert auth.COOKIE_NAME in signed_in.headers.get("Set-Cookie", "")
+        assert fresh.get("/api/settings").status_code == 200
 
 
-def test_bootstrap_token_is_single_use(client):
-    test_client, app_module, _tmp = client
-    token = app_module.control.bootstrap_token
-    assert test_client.post("/first-run", data={"bootstrap": token}).status_code == 302
-    # The token rotated on success; a replay mints no session.
-    response = test_client.post("/first-run", data={"bootstrap": token})
-    assert response.status_code == 403
-    assert "Set-Cookie" not in response.headers
-    # The rotated token no longer renders the form either.
-    assert test_client.get(f"/first-run?bootstrap={token}").status_code == 403
-
-
-def test_bootstrap_cookie_is_broader_safe(client):
-    test_client, app_module, _tmp = client
-    response = test_client.post(
-        "/first-run", data={"bootstrap": app_module.control.bootstrap_token}
-    )
+def test_login_cookie_is_browser_safe(client):
+    test_client, _app_module, _tmp = client
+    assert test_client.post("/api/auth/logout").status_code == 200
+    response = test_client.post("/login", data={"password": operator_password()})
     cookie = response.headers["Set-Cookie"]
     assert "HttpOnly" in cookie
     assert "SameSite=Strict" in cookie
@@ -154,25 +202,69 @@ def test_bootstrap_cookie_is_broader_safe(client):
     assert "Secure" not in cookie
 
 
+def test_env_password_overrides_and_is_hidden_from_agents(monkeypatch, tmp_path):
+    monkeypatch.setenv(auth.ENV_PASSWORD, "env-operator-password")
+    control = auth.ControlChannel(password_path=tmp_path / "operator-auth.json")
+    assert control.password_source == "environment"
+    assert control.has_password
+    assert control.login("wrong-password") is None
+    session = control.login("env-operator-password")
+    assert session and control.validate_session(session)
+    with pytest.raises(auth.PasswordError):
+        control.set_password("another-operator-password")
+
+    from handoff_runner.envpolicy import allowlisted_environ
+
+    monkeypatch.setenv("HANDOFF_EXTRA_SETTING", "keep-me")
+    env = allowlisted_environ()
+    assert auth.ENV_PASSWORD not in env
+    assert env["HANDOFF_EXTRA_SETTING"] == "keep-me"
+
+
+def test_env_password_signs_in_without_setup_form(tmp_path, monkeypatch):
+    monkeypatch.setenv(auth.ENV_PASSWORD, "env-operator-password")
+    app_module = _import_app(tmp_path, monkeypatch)
+    with app_module.app.test_client() as client:
+        page = client.get("/login")
+        assert page.status_code == 200
+        body = page.get_data(as_text=True)
+        assert 'id="loginConfirm"' not in body
+        assert "HANDOFF_PASSWORD" in body
+        assert client.post(
+            "/login", data={"password": "wrong-password"}
+        ).status_code == 401
+        response = client.post(
+            "/login", data={"password": "env-operator-password"}
+        )
+        assert response.status_code == 302
+        assert client.get("/api/settings").status_code == 200
+    sys.modules.pop("app", None)
+
+
 def test_index_requires_a_session_and_carry_no_credential(anon_client, client):
-    test_client, app_module, _tmp = client
-    token = app_module.control.bootstrap_token
+    test_client, _app_module, _tmp = client
+    password = operator_password()
     response = anon_client.get("/")
     assert response.status_code == 200
     body = response.get_data(as_text=True)
-    assert "operator check-in" in body
+    assert "operator sign in" in body
+    assert 'id="loginPassword"' in body
     assert 'id="terminal"' not in body
-    assert token not in body
+    assert password not in body
     # The signed-in operator gets the application.
     body = test_client.get("/").get_data(as_text=True)
     assert "<app-shell>" in body
-    assert token not in body
+    assert password not in body
 
 
-def test_logout_invalidates_the_session(client):
+def test_logout_invalidates_the_session_and_password_allows_relogin(client):
     test_client, _app_module, _tmp = client
     assert test_client.post("/api/auth/logout").status_code == 200
     assert test_client.get("/api/settings").status_code == 401
+    assert test_client.post(
+        "/login", data={"password": operator_password()}
+    ).status_code == 302
+    assert test_client.get("/api/settings").status_code == 200
 
 
 # -- helper binaries ------------------------------------------------------------

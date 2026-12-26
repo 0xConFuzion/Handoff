@@ -26,17 +26,17 @@ handoff_runner/
   performance/  Opt-in sampler: probes.py, storage.py, collector.py
 plugins/        Bundled OpenCode, Markdown Tasks, plan-then-code, watchdog, perf exporter, extensions
 frontend/       Lit + TypeScript UI source, public assets, and committed dist/ build
-templates/      Operator first-run check-in page
+templates/      Operator password sign-in page
 ```
 
 ## Request flow
 
 ```text
 Browser
-  │  GET /first-run?bootstrap=<token>   (once, at startup)
+  │  GET /login, POST /login (password)          (and again after disconnect)
   ▼
 ControlChannel (web/auth.py)
-  │  validates the single-use token, sets the hr_session cookie
+  │  verifies the password hash, sets the hr_session cookie
   │
   │  GET /api/state, /api/history, /api/system
   │  POST queue/run/settings/files      (every request carries the session)
@@ -348,12 +348,15 @@ download at a time. The UI can poll their status endpoints after a reconnect.
 ## Control channel
 
 The control API is operator-only. `handoff_runner/web/auth.py`
-(`ControlChannel`) mints a high-entropy, single-use bootstrap token at startup
-(10-minute TTL); the app prints the resulting first-run URL in the terminal.
-Exchanging it at `GET /first-run` rotates the token and sets the `hr_session`
-cookie (HttpOnly, SameSite=Strict, 12-hour sliding). Every `/api/*` endpoint
-and the SSE stream require a valid session; the unauthenticated root URL serves
-an explanation page that never contains the token.
+(`ControlChannel`) verifies the operator password and manages in-memory
+sessions. The password is set on the first visit at `/login` and stored as a
+salted PBKDF2-HMAC-SHA256 hash in `data/operator-auth.json` (mode `0600`), or
+supplied with `HANDOFF_PASSWORD`. Signing in sets the `hr_session` cookie
+(HttpOnly, SameSite=Strict, 12-hour sliding). Every `/api/*` endpoint and the
+SSE stream require a valid session; the unauthenticated root URL serves the
+password sign-in page, which never contains the password or hash. Because the
+password persists, a disconnected browser or restarted process signs in again
+without a fresh startup token.
 
 Defense in depth around the API:
 

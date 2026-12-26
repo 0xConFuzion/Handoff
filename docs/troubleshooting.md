@@ -1,20 +1,19 @@
 # Troubleshooting
 
-## The page says “operator check-in” / the API returns 401
+## The page says “operator sign in” / the API returns 401
 
-The app requires a browser session, obtained once from the first-run URL
-printed in the terminal at startup.
+The app requires a browser session, obtained by signing in with the operator
+password at `/login`.
 
-- Open the **first-run URL** from the terminal output of the running app.
-  It is single-use and expires after a few minutes, so an old link will not
-  work.
-- If you missed it, stop the app and start it again; a fresh URL is printed
-  every startup. (`./run.sh --no-open` still prints the URL, it just does not
-  open a browser for you.)
-- A new browser, a private window, or a cleared cookie store needs a fresh
-  link again.
-- The token never appears in the page, logs, or agent output; if you suspect
-  you lost it, restart is the only way to get one.
+- Open `http://127.0.0.1:8765/login` (the URL printed at startup) and enter
+  the operator password. The password persists, so an expired session, a new
+  browser, a private window, or a cleared cookie store just needs signing in
+  again — no app restart is required.
+- If you forgot the password, stop the app, remove `data/operator-auth.json`,
+  and start it again to get the setup form; or start with
+  `HANDOFF_PASSWORD=<new-password>` and sign in with it.
+- `HANDOFF_PASSWORD` supplies the password without creating
+  `data/operator-auth.json`; it is withheld from agent subprocesses.
 - A signed-in browser can be signed out with `POST /api/auth/logout`
   (for example via `curl`), or simply by closing the browser and clearing its
   cookies.

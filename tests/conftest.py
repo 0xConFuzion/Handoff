@@ -221,20 +221,28 @@ def _open_browser():
 
 
 def _sign_in(page, app_module, url: str) -> None:
-    """Open the one-time first-run URL so the page holds the operator session.
+    """Sign the browser in with the operator password.
 
-    The browser is the operator; everything it loads afterwards carries the
-    HttpOnly session cookie.  Tests that simulate an unauthenticated agent
-    caller open their own fresh context instead.
+    On a fresh temp data folder the first sign-in creates the password; later
+    sign-ins verify it.  The browser is the operator; everything it loads
+    afterwards carries the HttpOnly session cookie.  Tests that simulate an
+    unauthenticated agent caller open their own fresh context instead.
     """
     from urllib.parse import urlsplit
 
+    from auth_util import operator_password
+
     parts = urlsplit(url)
-    response = page.goto(app_module.control.bootstrap_url(parts.hostname, parts.port))
-    assert response is not None and response.ok, "bootstrap exchange failed"
-    # The URL only renders the sign-in button; the explicit POST consumes
-    # the single-use token (prefetching the URL must never burn it).
-    page.click("#firstRunSignin")
+    control = app_module.control
+    password = operator_password()
+    response = page.goto(control.login_url(parts.hostname, parts.port))
+    assert response is not None and response.ok, "login page failed"
+    if not control.has_password:
+        page.fill("#loginPassword", password)
+        page.fill("#loginConfirm", password)
+    else:
+        page.fill("#loginPassword", password)
+    page.click("#loginSubmit")
     page.wait_for_url("**/", wait_until="domcontentloaded")
     # Leave the page at about:blank so each test's goto is a real navigation
     # (init scripts, hash-only gotos, ...) exactly as before sessions existed.

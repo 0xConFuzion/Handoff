@@ -28,7 +28,8 @@ operators can decide what to enable.
 - **Environment allowlist** (`handoff_runner/envpolicy.py`): every helper
   subprocess (agent commands, OpenCode CLI, llama-server, installer probes)
   gets only a fixed allowlist plus `HANDOFF_` / `OPENCODE_` / `LLAMA_`
-  variables. Parent-process secrets never leak into agent-visible processes.
+  variables, with `HANDOFF_PASSWORD` explicitly withheld. Parent-process
+  secrets never leak into agent-visible processes.
 - **Bound host paths** (`handoff_runner/sandbox.py`): when bubblewrap is
   available and confinement is on, the run sees the host read-only and only
   the working directory (plus the tool's own config dirs) writable. App code,

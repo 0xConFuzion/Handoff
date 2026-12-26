@@ -6,26 +6,33 @@ you understand the exposure.
 ## Authentication
 
 Every `/api/*` endpoint - GET, mutating, and the SSE stream - requires the
-operator's browser session. The only way to obtain one is the one-time
-first-run URL printed in the terminal when the app starts:
+operator's browser session. Sessions are created by signing in with the
+operator password:
 
-- `GET /first-run?bootstrap=<token>` - exchange the token for a session and
-  sign the calling browser in.
+- `GET /login` - show the password sign-in form (or the first-run password
+  setup form when no password exists yet).
+- `POST /login` - create the first password or verify the current one; on
+  success it returns `302` to `/` with a `Set-Cookie: hr_session=...` header.
+- `GET /first-run` - legacy alias that redirects to `/login`.
 - `POST /api/auth/logout` - invalidate the session.
 
-The token is high-entropy, single-use (it rotates the moment it is consumed),
-and expires if not opened within a few minutes. It is never embedded in the
-HTML/JS payload, written to logs or handoffs, or passed to agent subprocesses,
-so the agents the app runs cannot mint a session or call the API. Sessions
-slide for 12 hours of activity; a signed-in browser keeps working across
-reloads. Requests without a session get:
+The first-run setup stores a salted PBKDF2-HMAC-SHA256 hash in
+`data/operator-auth.json` (mode `0600`). Alternatively, set
+`HANDOFF_PASSWORD` in the app's environment to supply the password directly;
+it is withheld from agent/helper subprocesses and never exposed by the API.
+The plaintext password is never logged or embedded in the HTML/JS payload, so
+the agents the app runs cannot mint a session or call the API. Because the
+password persists, a disconnected browser or restarted process can sign in
+again without generating a new startup token. Sessions slide for 12 hours of
+activity; a signed-in browser keeps working across reloads. Requests without
+a session get:
 
 ```json
-{ "error": "Authentication required. Open the first-run URL printed in the terminal where the app started." }
+{ "error": "Authentication required. Sign in at /login." }
 ```
 
-with status `401`. To script the API, capture the `Set-Cookie` from the
-first-run exchange (cookie name `hr_session`) and send it on every request.
+with status `401`. To script the API, sign in with the password, capture the
+`Set-Cookie` header (cookie name `hr_session`), and send it on every request.
 
 Mutating routes additionally enforce session-aware CSRF protection: the
 `Origin` header, when present, must name this exact deployment (scheme, host,
@@ -57,18 +64,29 @@ model downloads, and `GET /api/opencode/models?refresh=1`) return:
 with status `409`. Status reads, the SSE stream, approvals, and stop keep
 working so the operator can supervise and abort the run.
 
-### `GET /first-run?bootstrap=<token>`
+### `GET /login`
 
-Exchanges the current one-time token for a session. On success returns `302`
-to `/` with `Set-Cookie: hr_session=...; HttpOnly; SameSite=Strict` (no
-`Secure` flag on loopback deployments; the session TTL is 12 hours sliding).
-A missing, wrong, expired, or already-used token renders an explanation page
-with status `403` and no cookie.
+Renders `login.html`. When no password is configured it renders the password
+setup form (password + confirmation); otherwise it renders the sign-in form.
+An already-authenticated request redirects to `/`. No cookie is set by a GET.
+
+### `POST /login`
+
+Accepts either an HTML form (`password` and, during first-run setup,
+`confirm`) or JSON (`{"password": "...", "confirm": "..."}`). On first-run
+setup it validates the password (at least 8 characters), stores the hash, and
+signs in. Otherwise it verifies the password. On success it sets
+`hr_session` (`HttpOnly`, `SameSite=Strict`, 12-hour sliding TTL; no `Secure`
+flag on loopback deployments) and returns `302` to `/` for form requests or
+`{ "ok": true }` for JSON requests. Setup validation errors return `400`, a
+wrong password returns `401`, and repeated failures are temporarily rate
+limited with `429`. Failed responses set no cookie.
 
 ### `POST /api/auth/logout`
 
 Deletes the caller's session. Returns `{ "ok": true }` with the session
-cookie cleared.
+cookie cleared. Sign in again at `/login` with the same password; no restart
+is needed.
 
 ## Errors
 

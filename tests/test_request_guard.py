@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from auth_util import authenticate
+from auth_util import authenticate, operator_password
 
 
 @pytest.fixture()
@@ -114,15 +114,15 @@ def test_foreign_host_is_rejected(client):
 # -- host allowlist: LAN opt-in and IPv6 parsing (fix plan step 2) ----------
 
 def _sign_in_for_host(test_client, app_module, host: str) -> None:
-    """Exchange the current one-time token as a visitor arriving via `host`.
+    """Sign in with the operator password as a visitor arriving via `host`.
 
     The session cookie is host-only, exactly like a browser that opened the
-    first-run link printed for that host, so per-host sign-in is the
-    realistic way to test non-localhost Host values.
+    login page for that host, so per-host sign-in is the realistic way to
+    test non-localhost Host values.
     """
     response = test_client.post(
-        "/first-run",
-        data={"bootstrap": app_module.control.bootstrap_token},
+        "/login",
+        data={"password": operator_password()},
         headers={"Host": host},
     )
     assert response.status_code == 302
@@ -243,10 +243,10 @@ def test_loopback_browser_host_mapping():
     assert deployment.loopback_browser_host("::1") == "::1"
 
 
-def test_ipv6_bootstrap_url_is_bracketed(client):
+def test_ipv6_login_url_is_bracketed(client):
     _test_client, app_module = client
-    url = app_module.control.bootstrap_url("::1", 8765)
-    assert url.startswith("http://[::1]:8765/first-run?bootstrap=")
+    url = app_module.control.login_url("::1", 8765)
+    assert url == "http://[::1]:8765/login"
 
 
 # -- compose regression -------------------------------------------------------

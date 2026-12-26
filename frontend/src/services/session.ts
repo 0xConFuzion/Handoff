@@ -32,7 +32,7 @@ export function notifySessionExpired(message?: string): void {
   const detail = {
     message:
       message ||
-      'The operator session is no longer valid. Open the fresh first-run URL printed in the terminal.',
+      'The operator session is no longer valid. Sign in again to continue.',
   };
   window.dispatchEvent(new CustomEvent('session-expired', { detail, bubbles: false }));
 }

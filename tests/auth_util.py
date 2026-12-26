@@ -1,30 +1,35 @@
-"""Shared test helper for the control-channel authentication gate.
+"""Shared test helper for the operator password authentication gate.
 
-The real app issues operator sessions exactly one way: the operator opens
-the one-time first-run URL printed at startup and presses Sign in.  Merely
-opening the URL never consumes the token (prefetchers and double-opens
-must not burn the single use); only the explicit POST exchanges it.
-Test fixtures mint a session the same way.  The Werkzeug test client
-persists the resulting cookie, so one call authenticates the client for
-its whole lifetime.
+The real app signs in with the operator password: the first POST sets the
+password in the temp data folder, later POSTs verify it and mint a session
+cookie.  Test fixtures use the same path so route tests exercise the real
+login handler.  The Werkzeug test client persists the resulting cookie, so
+one call authenticates the client for its whole lifetime.
 """
 from __future__ import annotations
 
+import os
+
 from handoff_runner.web import auth  # noqa: F401  (re-exported for callers)
+
+TEST_PASSWORD = "test-operator-password"
+
+
+def operator_password() -> str:
+    return os.environ.get(auth.ENV_PASSWORD) or TEST_PASSWORD
 
 
 def authenticate(client, app_module) -> None:
-    """Exchange the one-time bootstrap token so *client* holds a session."""
+    """Sign *client* in, creating the temp test password on first use."""
     control = app_module.control
-    page = client.get(f"/first-run?{control.bootstrap_query()}")
-    assert page.status_code == 200, (
-        f"first-run page failed: {page.status_code} "
-        f"{getattr(page, 'data', b'')[:200]!r}"
-    )
-    response = client.post(
-        "/first-run", data={"bootstrap": control.bootstrap_token}
-    )
+    password = operator_password()
+    if control.has_password:
+        response = client.post("/login", data={"password": password})
+    else:
+        response = client.post(
+            "/login", data={"password": password, "confirm": password}
+        )
     assert response.status_code == 302, (
-        f"bootstrap exchange failed: {response.status_code} "
+        f"password sign-in failed: {response.status_code} "
         f"{getattr(response, 'data', b'')[:200]!r}"
     )

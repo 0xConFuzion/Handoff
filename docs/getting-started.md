@@ -56,41 +56,50 @@ deliberately, approve the hostnames or IPs you will actually browse with:
 - `--allow-host mynas.lan --allow-host 192.168.1.50` (repeatable), or
 - the environment variable `HANDOFF_ALLOWED_HOSTS=mynas.lan,192.168.1.50`.
 
-Approved hosts are printed at startup. The one-time first-run sign-in still
-applies to every visitor, and the printed URL points at loopback so your own
-browser always gets a session; LAN visitors open the first-run URL with their
-approved hostname (or you can hand them a second link from a fresh start).
-Optional: pin the exact origins you expect with
-`HANDOFF_EXPECTED_ORIGINS=http://mynas.lan:8765`.
+Approved hosts are printed at startup. The operator password still applies to
+every visitor, and the login URL points at loopback so your own browser always
+reaches it; LAN visitors open `http://<approved-host>:8765/login` and enter the
+same password. Create the password on loopback (or set `HANDOFF_PASSWORD`)
+before exposing the app on the LAN. Optional: pin the exact origins you expect
+with `HANDOFF_EXPECTED_ORIGINS=http://mynas.lan:8765`.
 
 Runtime data is created in `./data/`:
 
 ```text
-data/app.db             SQLite settings, queue, runs, items, logs
-data/backups/           Optional pre-handoff working-directory snapshots
+data/app.db               SQLite settings, queue, runs, items, logs
+data/operator-auth.json   Salted hash of the operator password
+data/backups/             Optional pre-handoff working-directory snapshots
 ```
 
-The database and backups are ignored by git.
+The database, password hash, and backups are ignored by git.
 
-## Signing in (first run)
+## Signing in (operator password)
 
-The control API is operator-only. When the app starts it prints a
-**first-run URL** in the terminal and (unless you pass `--no-open`) opens it
-for you:
+The control API is operator-only. On the first visit, the login page asks you
+to create an operator password:
 
 ```text
-  First run: open this URL to sign in (single-use, expires in a few minutes):
-  http://127.0.0.1:8765/first-run?bootstrap=<token>
+  First run: open this URL to create the operator password:
+  http://127.0.0.1:8765/login
 ```
 
-- Opening the link signs **that browser** in and the link stops working.
-- The token expires if nobody opens it within a few minutes.
-- If you missed it, close the app and start it again to print a fresh link.
+- The password is stored as a salted PBKDF2 hash in
+  `data/operator-auth.json`; the plaintext is never stored, logged, or exposed
+  by the API.
+- After setup, sign in with that password whenever a browser is new, a
+  private window opens, or a session expires. The app does not need to be
+  restarted, and running work continues on the server.
+- To choose the password ahead of time (for example in a container), set the
+  `HANDOFF_PASSWORD` environment variable. Helpers and agent subprocesses do
+  not inherit it.
+- To reset a forgotten password, stop the app, remove
+  `data/operator-auth.json`, and start it again to get the setup form (or set
+  `HANDOFF_PASSWORD`).
 
-Until a browser is signed in, opening the app shows a short "operator
-check-in" page instead of the UI. The link is the only way to get a session:
-it never appears in the app's HTML, logs, or the environment of the commands
-it runs, so the coding agents cannot sign themselves in or drive the API.
+Until a browser signs in, opening the app shows the "operator sign in" page
+instead of the UI. The password never appears in the app's HTML, logs, or the
+environment of the commands it runs, so the coding agents cannot sign
+themselves in or drive the API.
 
 ## First run
 

@@ -9,7 +9,7 @@ Handoff Runner: a local Flask + SQLite app that runs ordered markdown handoffs t
 - One test: `.venv/bin/pytest tests/test_queue.py::test_name -q`.
 - E2E tests: `python -m playwright install chromium`, then `.venv/bin/pytest -m e2e`. Fixtures skip instead of failing when Playwright/Chromium is absent.
 - Lit frontend: `cd frontend && npm install && npm run typecheck && npm run build`. There is no lint script even though `.eslintrc.json` exists.
-- Lit dev server: `./ui-dev-run.sh` (Vite on 5173, proxies `/api` and `/first-run` to Flask on 8765). Start `./run.sh` separately; the script only starts Vite.
+- Lit dev server: `./ui-dev-run.sh` (Vite on 5173, proxies `/api`, `/login`, and `/first-run` to Flask on 8765). Start `./run.sh` separately; the script only starts Vite.
 - Containers: `docker compose up --build`. Compose publishes `127.0.0.1:8765` only; the container itself binds `0.0.0.0` behind the app's Host allowlist.
 
 ## Frontend gotchas
@@ -28,11 +28,11 @@ Handoff Runner: a local Flask + SQLite app that runs ordered markdown handoffs t
 
 - `app.py` wires Flask, blueprints, request guards, and the entrypoint. Routes are in `handoff_runner/web/routes/`; shared singletons are created in `handoff_runner/web/deps.py` and re-exported from `app.py` for tests/monkeypatching.
 - `handoff_runner/` holds the core (store, runner, sandbox, backups, plugins, engines, agent loop). Extensions live in `plugins/<id>/` with a `plugin.json` manifest.
-- Runtime state is gitignored: `data/` (app.db, backups, substep scratch), `handoffs/`, `models/`, `frontend/node_modules/`. Do not commit them.
+- Runtime state is gitignored: `data/` (app.db, operator-auth.json, backups, substep scratch), `handoffs/`, `models/`, `frontend/node_modules/`. Do not commit them.
 
 ## Conventions and gotchas
 
 - Python 3.10+ is the support floor (the local `.venv` may be newer). Keep syntax compatible with 3.10.
-- Every `/api/*` route and the SSE stream requires the operator session from the one-time first-run URL printed at startup; a plain `curl` gets 401. `/healthz` is the unauthenticated exception.
+- Every `/api/*` route and the SSE stream requires an operator session from `/login` (password hash in `data/operator-auth.json`, or `HANDOFF_PASSWORD`); a plain `curl` gets 401. `/healthz` is the unauthenticated exception.
 - The version is defined in `handoff_runner/config.py` (`VERSION`), not package metadata. `README.md` and `release-plan.md` disagree on the target version; do not bump it unless asked.
 - Docs worth checking before changing behavior: `docs/architecture.md` (backend flow and data model), `docs/api.md` (endpoints/SSE), `docs/plugins.md` (extension contracts), `docs/settings.md` (safety settings).

@@ -753,7 +753,7 @@ def test_lit_performance_run_history_paginates_with_page_size(e2e_page):
     assert page.locator("performance-panel #perfHistoryNext").is_disabled()
 
 
-def test_lit_session_menu_logout_clears_session_and_shows_checkin(e2e_page):
+def test_lit_session_menu_logout_clears_session_and_shows_login(e2e_page):
     page = e2e_page.page
     page.goto(e2e_page.base)
     page.wait_for_selector("queue-panel")
@@ -762,9 +762,10 @@ def test_lit_session_menu_logout_clears_session_and_shows_checkin(e2e_page):
     page.click("#sessionMenuBtn")
     page.wait_for_selector("#logoutBtn")
     page.click("#logoutBtn")
-    page.wait_for_url(e2e_page.base + "/")
+    page.wait_for_url(e2e_page.base + "/login")
     page.wait_for_selector("#main")
-    assert "operator check-in" in page.locator("#main").inner_text()
+    assert "operator sign in" in page.locator("#main").inner_text()
+    assert page.locator("#loginPassword").is_visible()
     assert page.evaluate("localStorage.getItem('hr-active-runner')") is None
     assert page.evaluate("fetch('/api/state').then((r) => r.status)") == 401
 

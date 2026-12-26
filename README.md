@@ -38,21 +38,22 @@ pip install -r requirements.txt
 ./run.sh
 ```
 
-At startup the app prints a **first-run URL** and opens it in your browser:
+At startup the app opens the **login page** in your browser:
 
 ```text
   Handoff Runner 0.1.2-alpha
   http://127.0.0.1:8765
 
-  First run: open this URL to sign in (single-use, expires in a few minutes):
-  http://127.0.0.1:8765/first-run?bootstrap=<token>
+  First run: open this URL to create the operator password:
+  http://127.0.0.1:8765/login
 ```
 
-Opening that one-time link signs the browser in. Every API call - including
-reads - then requires the resulting session, so the coding agents the app runs
-cannot drive it. If you missed the link, restart the app to print a fresh one.
-Handoffs live in `./handoffs/`; runtime data (queue, history, backups) lives in
-`./data/`.
+Create an operator password on first visit (or supply `HANDOFF_PASSWORD` to skip
+the setup form). Every API call - including reads - requires the resulting
+browser session, so the coding agents the app runs cannot drive it. If a
+session expires or disconnects, sign in again with the same password; there is
+no need to restart the app. Handoffs live in `./handoffs/`; runtime data (queue,
+history, backups, password hash) lives in `./data/`.
 
 ```bash
 ./run.sh --no-open          # don't launch a browser
@@ -64,7 +65,7 @@ Handoffs live in `./handoffs/`; runtime data (queue, history, backups) lives in
 LAN exposure is opt-in: binding `0.0.0.0` alone still rejects every Host
 except loopback names. Approve the hostnames/IPs you actually use with
 `--allow-host` (repeatable) or `HANDOFF_ALLOWED_HOSTS=host1,host2`; each
-visitor still needs the one-time first-run sign-in.
+visitor still needs the operator password.
 
 Sample handoffs are included - try the whole flow safely with the **Preview (cat)** engine, which only prints each file.
 
@@ -86,7 +87,7 @@ Full setup for each engine: [docs/engines.md](docs/engines.md).
 
 This app executes commands on your machine. Treat handoffs as code.
 
-- **Operator-only control API.** The app signs in through a single-use first-run URL printed at startup; every API and SSE endpoint requires that browser session, so the agents it runs can neither read nor steer the app. Keep it on `127.0.0.1`; LAN exposure is a deliberate `--allow-host` opt-in on top of that session.
+- **Operator-only control API.** The app signs in with a persistent operator password (set on first visit or via `HANDOFF_PASSWORD`); every API and SSE endpoint requires that browser session, so the agents it runs can neither read nor steer the app. Keep it on `127.0.0.1`; LAN exposure is a deliberate `--allow-host` opt-in on top of that session.
 - **Approval modes.** `auto_safe` (default) asks before writes and commands; `always` asks for every tool; `never` runs unattended; `command_review` lets the Command Review service auto-decide safe commands and prompts for the rest.
 - **Confinement.** With bubblewrap installed, commands can only write inside the working directory; the app's own code and plugins are mounted read-only there too.
 - **Backups.** Every handoff - and every sub-step by default - is snapshotted before it runs.
@@ -112,10 +113,10 @@ app.py          Flask app, JSON API, SSE stream, entry point
 handoff_runner/ core: config, sandbox, backups, store, runner, plugins, importers, engines
 plugins/        bundled OpenCode, Markdown Tasks, plan-then-code, Watchdog, Hugging Face, ModelScope, extensions
 frontend/       Lit + TypeScript UI source, public assets, and committed dist/ build
-templates/      first-run.html (operator check-in page)
+templates/      login.html (operator password sign-in page)
 tests/          pytest unit and Playwright end-to-end tests
 handoffs/       your markdown handoffs (samples included)
-data/           app.db, backups/, transient substep prompts
+data/           app.db, operator-auth.json, backups/, transient substep prompts
 models/         optional GGUF models
 docs/           user, operator, and API documentation
 ```

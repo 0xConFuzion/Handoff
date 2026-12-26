@@ -25,6 +25,7 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': 'http://127.0.0.1:8765',
+      '/login': 'http://127.0.0.1:8765',
       '/first-run': 'http://127.0.0.1:8765'
     }
   }

@@ -59,7 +59,7 @@ partial path. Planned follow-ups:
    - The sidebar footer **Session** menu has **Log out**, which revokes the
      server session, disconnects SSE, clears the client queue/runner/history/
      models/runners/settings stores (and the saved active-runner key), then
-     navigates to the first-run check-in page.
+     navigates to the `/login` password sign-in page.
 6. **Sandbox & limits settings parity — implemented**
    - Added the **Sandbox & limits** Settings category (`#settings/sandbox`)
      covering `sandbox_runs`, `sandbox_unshare_net`, `sandbox_unshare_pid`,

@@ -44,10 +44,16 @@ def healthz():
 @bp.get("/")
 def index():
     # Signed-in operators get the app; everyone else (including any process
-    # that can reach loopback) gets an explanation page that carries no
-    # session material and exposes no API.
+    # that can reach loopback) gets the password sign-in page, which carries
+    # no session material and exposes no API.
     if not deps.control.validate_session(request.cookies.get(auth.COOKIE_NAME)):
-        return render_template("first-run.html", version=config.VERSION, error="")
+        return render_template(
+            "login.html",
+            version=config.VERSION,
+            error="",
+            setup_mode=not deps.control.has_password,
+            password_source=deps.control.password_source,
+        )
     dist_path = os.path.join(current_app.root_path, "frontend", "dist")
     return send_from_directory(dist_path, "index.html")
 
