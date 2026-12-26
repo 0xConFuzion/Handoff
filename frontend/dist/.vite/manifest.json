@@ -1,6 +1,6 @@
 {
-  "_icons-B9aDHBYe.js": {
-    "file": "assets/icons-B9aDHBYe.js",
+  "_icons-Cb03E7cP.js": {
+    "file": "assets/icons-Cb03E7cP.js",
     "name": "icons",
     "imports": [
       "index.html"
@@ -11,7 +11,7 @@
     "name": "prefs"
   },
   "index.html": {
-    "file": "assets/index-BM95c7ys.js",
+    "file": "assets/index-Dfn87PaP.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
@@ -28,7 +28,7 @@
     ]
   },
   "src/components/history-panel.ts": {
-    "file": "assets/history-panel-D4EJMya9.js",
+    "file": "assets/history-panel-DYoRMVLS.js",
     "name": "history-panel",
     "src": "src/components/history-panel.ts",
     "isDynamicEntry": true,
@@ -37,7 +37,7 @@
     ]
   },
   "src/components/models-panel.ts": {
-    "file": "assets/models-panel-qTfV2gAW.js",
+    "file": "assets/models-panel-ChE1_msY.js",
     "name": "models-panel",
     "src": "src/components/models-panel.ts",
     "isDynamicEntry": true,
@@ -46,46 +46,46 @@
     ]
   },
   "src/components/performance-panel.ts": {
-    "file": "assets/performance-panel-BxPR1EU_.js",
+    "file": "assets/performance-panel-Df7eeIR4.js",
     "name": "performance-panel",
     "src": "src/components/performance-panel.ts",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_icons-B9aDHBYe.js",
+      "_icons-Cb03E7cP.js",
       "_prefs-DcheTJYc.js"
     ]
   },
   "src/components/queue-panel.ts": {
-    "file": "assets/queue-panel-BDqsl7LI.js",
+    "file": "assets/queue-panel-xXhaz6cy.js",
     "name": "queue-panel",
     "src": "src/components/queue-panel.ts",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_icons-B9aDHBYe.js"
+      "_icons-Cb03E7cP.js"
     ]
   },
   "src/components/runner-panel.ts": {
-    "file": "assets/runner-panel-BFyij3F9.js",
+    "file": "assets/runner-panel-CqoDp_jA.js",
     "name": "runner-panel",
     "src": "src/components/runner-panel.ts",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_icons-B9aDHBYe.js",
+      "_icons-Cb03E7cP.js",
       "_prefs-DcheTJYc.js"
     ]
   },
   "src/components/settings-panel.ts": {
-    "file": "assets/settings-panel-Cxr5b22f.js",
+    "file": "assets/settings-panel-A3Z6_2Xj.js",
     "name": "settings-panel",
     "src": "src/components/settings-panel.ts",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
       "_prefs-DcheTJYc.js",
-      "_icons-B9aDHBYe.js"
+      "_icons-Cb03E7cP.js"
     ]
   }
 }

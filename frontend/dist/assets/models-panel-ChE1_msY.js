@@ -1,4 +1,4 @@
-import{$ as e,C as t,D as n,E as r,F as i,H as a,Q as o,R as s,S,T as l,Y as u,_,b,et as p,g,it as h,nt as m,q as d,r as C,rt as c,tt as f,v,w,x,y}from"./index-BM95c7ys.js";var T=class extends f{constructor(...e){super(...e),this.selected=!1}use(){this.dispatchEvent(new CustomEvent(`model-use`,{detail:{path:this.model.path},bubbles:!0,composed:!0}))}async copyPath(){try{await navigator.clipboard.writeText(this.model.path),d(`Model path copied.`,`success`)}catch{d(`Could not copy the model path.`,`error`)}}render(){let e=this.model,t=function(e){let t=String(e||``).match(/(IQ\d+_[A-Z0-9]+|Q\d+_K_[SML]|Q\d+_K|Q\d+_\d|Q\d+_[A-Z0-9]+)/i);return t?t[0].toUpperCase():`GGUF`}(e.name);return c`
+import{$ as e,C as t,D as n,E as r,F as i,H as a,Q as o,R as s,S,T as l,Y as u,_,b,et as p,g,it as h,nt as m,q as d,r as C,rt as c,tt as f,v,w,x,y}from"./index-Dfn87PaP.js";var T=class extends f{constructor(...e){super(...e),this.selected=!1}use(){this.dispatchEvent(new CustomEvent(`model-use`,{detail:{path:this.model.path},bubbles:!0,composed:!0}))}async copyPath(){try{await navigator.clipboard.writeText(this.model.path),d(`Model path copied.`,`success`)}catch{d(`Could not copy the model path.`,`error`)}}render(){let e=this.model,t=function(e){let t=String(e||``).match(/(IQ\d+_[A-Z0-9]+|Q\d+_K_[SML]|Q\d+_K|Q\d+_\d|Q\d+_[A-Z0-9]+)/i);return t?t[0].toUpperCase():`GGUF`}(e.name);return c`
       <div class="row ${this.selected?`is-selected`:``}">
         <div class="main">
           <div class="name">
@@ -447,7 +447,7 @@ import{$ as e,C as t,D as n,E as r,F as i,H as a,Q as o,R as s,S,T as l,Y as u,_
     .source-chip { display:inline-flex; align-items:center; gap:6px; padding:3px 7px; border:1px solid var(--border); border-radius:999px; background:var(--bg); }
     .source-chip.is-disabled { opacity:.75; }
     .dot { width:7px; height:7px; border-radius:50%; background:var(--green, #16803c); flex:none; }
-    .dot.is-off { background:var(--muted, #999); }
+    .dot.is-off { background:var(--text-tertiary); }
     .dot.is-error { background:var(--red, #c00); }
     .source-error { color:var(--red, #c00); font-size:11px; }
     .filters { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }

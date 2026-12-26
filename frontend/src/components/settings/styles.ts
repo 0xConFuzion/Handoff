@@ -124,7 +124,7 @@ export const settingsStyles = css`
     font-style: normal;
     font-weight: 500;
     font-size: 0.78rem;
-    color: var(--muted, var(--text-secondary));
+    color: var(--text-secondary);
   }
   .settings-subhead + .field-grid,
   .settings-subhead + .field { margin-top: 0; }

@@ -80,7 +80,7 @@ export class ModelsPanel extends LitElement {
     .source-chip { display:inline-flex; align-items:center; gap:6px; padding:3px 7px; border:1px solid var(--border); border-radius:999px; background:var(--bg); }
     .source-chip.is-disabled { opacity:.75; }
     .dot { width:7px; height:7px; border-radius:50%; background:var(--green, #16803c); flex:none; }
-    .dot.is-off { background:var(--muted, #999); }
+    .dot.is-off { background:var(--text-tertiary); }
     .dot.is-error { background:var(--red, #c00); }
     .source-error { color:var(--red, #c00); font-size:11px; }
     .filters { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }

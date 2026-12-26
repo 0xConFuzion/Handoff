@@ -152,6 +152,7 @@ def default_settings() -> dict[str, str]:
     return {
         "handoff_dir": str(HANDOFFS_DIR),
         "workdir": default_workdir(),
+        "workspace_root": "",  # blank = placed under the working directory
         "engine": engine,
         # Custom CLI engine
         "command_template": template,
