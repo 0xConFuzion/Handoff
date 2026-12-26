@@ -1,9 +1,7 @@
 """Mock-server integration tests for the local chat clients and the loop."""
 from __future__ import annotations
 
-import json
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -12,7 +10,6 @@ from handoff_runner.agent.loop import AgentLoop
 from handoff_runner.agent.tools import TOOL_SPECS, ToolExecutor
 from handoff_runner.engines import openai_api
 from handoff_runner.engines.llamacpp import LlamaServer
-
 from tests.agent_mock_server import MockOpenAIServer, delta, fragment
 
 

@@ -13,9 +13,9 @@ import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
-from unittest import mock
 
 PLUGIN_PATH = (
     Path(__file__).resolve().parent.parent / "plugins" / "command-review" / "plugin.py"

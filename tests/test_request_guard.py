@@ -5,7 +5,6 @@ import stat
 import sys
 
 import pytest
-
 from auth_util import authenticate, operator_password
 
 

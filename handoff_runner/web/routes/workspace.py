@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import logging
 import threading
-from datetime import datetime
 from typing import Any
 
 from flask import Blueprint, jsonify, request
 
 from handoff_runner.integrations import repo_import
 from handoff_runner.runner import RunnerConflict
+from handoff_runner.values import now_iso_local as _now
 from handoff_runner.web import deps, helpers
 from handoff_runner.web.workspace_state import (
     ACTIVE_STATES,
@@ -23,10 +23,6 @@ bp = Blueprint("workspace", __name__)
 logger = logging.getLogger(__name__)
 
 MAX_URL_LENGTH = 2048
-
-
-def _now() -> str:
-    return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def _payload() -> dict[str, Any]:

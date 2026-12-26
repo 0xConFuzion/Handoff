@@ -14,6 +14,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from handoff_runner.values import truthy as _truthy
+
 MAX_BATCH = 100
 MAX_EVENTS = 5000
 MAX_AGE_SECONDS = 30 * 86400
@@ -36,10 +38,6 @@ PRIVACY_NOTE = (
     "API status counts, tab/session usage, and action failures; never prompts, "
     "file contents, request bodies, query strings, or model data."
 )
-
-
-def _truthy(value: Any) -> bool:
-    return str(value).strip().lower() in {"1", "true", "on", "yes"}
 
 
 def diagnostics_enabled(settings: dict[str, Any] | None) -> bool:

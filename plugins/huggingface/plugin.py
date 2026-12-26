@@ -5,7 +5,6 @@ the core owns destination paths, resume, checksums, and progress.
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import urllib.error
@@ -14,13 +13,18 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from handoff_runner.integrations.gguf_files import (
+    get_json,
+    quant_label,
+    shard_info,
+)
+from handoff_runner.integrations.gguf_files import score_file as _score_file
+from handoff_runner.integrations.gguf_files import shard_group as _shard_group
+from handoff_runner.integrations.gguf_files import validate_repo as _validate_repo
 from handoff_runner.plugin_api import BaseModelSource, ModelSourceError
 
 API_BASE = "https://huggingface.co/api"
 USER_AGENT = "HandoffRunner/1.4"
-REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}/[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$")
-SHARD_RE = re.compile(r"^(?P<prefix>.+)-(?P<index>\d{5})-of-(?P<count>\d{5})\.gguf$", re.I)
-QUANT_RE = re.compile(r"(IQ\d+_[A-Z0-9]+|Q\d+_K_[SML]|Q\d+_K|Q\d+_\d|Q\d+_[A-Z0-9]+)", re.I)
 
 
 class HuggingFaceError(ModelSourceError):
@@ -39,33 +43,18 @@ def token(config: dict[str, Any] | None = None) -> str:
 
 
 def _get_json(url: str, config: dict[str, Any] | None = None, timeout: int = 20) -> Any:
-    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
-    auth = token(config)
-    if auth:
-        headers["Authorization"] = f"Bearer {auth}"
-    request = urllib.request.Request(url, headers=headers)
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        if exc.code == 401:
-            raise HuggingFaceError("This model requires a Hugging Face token.") from exc
-        if exc.code == 404:
-            raise HuggingFaceError("Model or file not found on Hugging Face.") from exc
-        if exc.code == 429:
-            raise HuggingFaceError("Hugging Face rate limit reached. Try again shortly.") from exc
-        raise HuggingFaceError(f"Hugging Face returned HTTP {exc.code}.") from exc
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise HuggingFaceError(f"Could not reach Hugging Face: {exc}") from exc
-    except json.JSONDecodeError as exc:
-        raise HuggingFaceError("Hugging Face returned invalid JSON.") from exc
+    return get_json(
+        url,
+        auth_token=token(config),
+        error_cls=HuggingFaceError,
+        source_name="Hugging Face",
+        user_agent=USER_AGENT,
+        timeout=timeout,
+    )
 
 
 def validate_repo(repo_id: str) -> str:
-    repo = str(repo_id or "").strip().strip("/")
-    if not REPO_RE.match(repo):
-        raise HuggingFaceError("Invalid Hugging Face repository id.")
-    return repo
+    return _validate_repo(repo_id, HuggingFaceError, "Hugging Face")
 
 
 def _file_entry(sibling: dict[str, Any]) -> dict[str, Any] | None:
@@ -78,58 +67,16 @@ def _file_entry(sibling: dict[str, Any]) -> dict[str, Any] | None:
         size = int(size)
     except (TypeError, ValueError):
         size = 0
-    quant = ""
-    match = QUANT_RE.search(name)
-    if match:
-        quant = match.group(1).upper()
-    lower = name.lower()
-    shard = SHARD_RE.match(name)
+    shard = shard_info(name)
     return {
         "name": name,
         "size": size,
         "sha256": (lfs.get("sha256") or "").lower() or None,
-        "quant": quant,
-        "is_mmproj": "mmproj" in lower,
+        "quant": quant_label(name),
+        "is_mmproj": "mmproj" in name.lower(),
         "split": bool(shard),
-        "shard": shard.groupdict() if shard else None,
+        "shard": shard,
     }
-
-
-def _score_file(file: dict[str, Any]) -> int:
-    if file["is_mmproj"] or file["split"]:
-        return -1000
-    quant = file["quant"].upper()
-    scores = {
-        "Q4_K_M": 100,
-        "Q5_K_M": 95,
-        "Q4_K_S": 90,
-        "Q5_K_S": 85,
-        "Q4_0": 80,
-        "Q6_K": 75,
-        "Q8_0": 60,
-        "IQ4_XS": 88,
-        "IQ4_NL": 86,
-        "IQ3_XXS": 50,
-        "Q3_K_M": 40,
-        "Q2_K": 20,
-    }
-    return scores.get(quant, 10)
-
-
-def _shard_group(files: list[dict[str, Any]], selected: dict[str, Any]) -> list[dict[str, Any]]:
-    shard = selected.get("shard")
-    if not shard:
-        return [selected]
-    prefix = shard["prefix"]
-    count = shard["count"]
-    group = [
-        item for item in files
-        if item.get("shard")
-        and item["shard"].get("prefix") == prefix
-        and item["shard"].get("count") == count
-    ]
-    group.sort(key=lambda item: item["shard"].get("index") or "")
-    return group
 
 
 def _safe_name(name: str) -> str:

@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import contextlib
-import ipaddress
-import json
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

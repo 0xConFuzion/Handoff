@@ -21,7 +21,6 @@ import threading
 import time
 import traceback
 from collections import deque
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +31,6 @@ from handoff_runner.alerts import (
     duration,
     now_iso,
     number,
-    parse_ts,
     post_json,
     safe_error,
     severity_at_least,

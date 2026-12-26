@@ -8,11 +8,8 @@ from __future__ import annotations
 
 import shlex
 
-from handoff_runner.agent.mcp import McpToolSource, TRUST_CONFIG_FIELDS
-
-
-def _truthy(value: object) -> bool:
-    return str(value).strip().lower() in {"1", "true", "on", "yes"}
+from handoff_runner.agent.mcp import TRUST_CONFIG_FIELDS, McpToolSource
+from handoff_runner.values import truthy as _truthy
 
 
 class PlaywrightToolSource(McpToolSource):

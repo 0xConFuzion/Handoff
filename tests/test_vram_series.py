@@ -4,7 +4,9 @@
 import tempfile
 import time
 from pathlib import Path
+
 from handoff_runner.performance.storage import PerfStore
+
 
 def test_series_includes_vram_fields():
     """Test that the series method includes gpu_mem_used and gpu_mem_total fields."""

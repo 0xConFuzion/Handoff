@@ -884,7 +884,6 @@ class TestLazyLoading:
         assert reg.errors == []
 
     def test_disabled_provider_is_not_imported_by_runner_start(self, plugins_dir, tmp_path):
-        from handoff_runner import config
         from handoff_runner.runner import RunManager, RunnerError
         from handoff_runner.store import Store
 

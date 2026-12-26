@@ -1,0 +1,14 @@
+# Ruff lint configuration. Deliberately narrow: pyflakes (F) catches unused
+# imports/variables and undefined names (which caught a real NameError in
+# web/routes/installer.py), and isort (I) keeps import blocks sorted. Broader
+# rule families (try-except-pass, blind-except, ...) are not enabled yet so
+# the gate stays green while the codebase is cleaned up incrementally.
+target-version = "py310"
+line-length = 120
+
+[lint]
+select = ["F", "I"]
+
+[lint.per-file-ignores]
+# Backwards-compatibility shim: intentionally re-exports the real API by star.
+"plugin_api.py" = ["F403"]

@@ -12,6 +12,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from auth_util import authenticate
 
 from handoff_runner.backup import (
     ARCHIVE_SUFFIX,
@@ -25,8 +26,6 @@ from handoff_runner.backup import (
     prune_backups,
     restore_backup,
 )
-
-from auth_util import authenticate
 
 
 def _write(path: Path, text: str, mode: int | None = None) -> Path:

@@ -294,8 +294,8 @@ def test_prepare_launch_refuses_limits_without_prlimit(monkeypatch, tmp_path):
 
 def test_string_zero_disables_sandbox_fail_open_direction(monkeypatch, tmp_path):
     """Regression: bool("0") is True — string "0" must mean confinement OFF."""
-    from handoff_runner.runner import _sandbox_enabled
     from handoff_runner.agent.tools import _sandbox_setting_enabled
+    from handoff_runner.runner import _sandbox_enabled
 
     for falsy in ("0", "false", "False", "no", "off", "OFF", "", "  "):
         assert _sandbox_enabled(falsy) is False

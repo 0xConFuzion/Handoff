@@ -1,5 +1,5 @@
 """Tests for the data-driven settings schema."""
-from handoff_runner.web.settings_schema import SETTINGS_SCHEMA, ALLOWED_SETTINGS
+from handoff_runner.web.settings_schema import ALLOWED_SETTINGS, SETTINGS_SCHEMA
 
 
 def test_settings_schema_unique_keys():

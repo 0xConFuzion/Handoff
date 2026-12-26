@@ -23,9 +23,11 @@ from pathlib import Path
 from typing import Any, Iterable
 from urllib.parse import unquote, urljoin, urlsplit
 
+from handoff_runner import step_actions
 from handoff_runner.file_names import sanitize_filename, write_text_unique
 from handoff_runner.plugin_api import ParsedTask
-from handoff_runner import step_actions
+from handoff_runner.values import slugify as _slug
+from handoff_runner.values import truthy
 
 MAX_SOURCE_BYTES = 5 * 1024 * 1024
 MAX_SOURCE_LINES = 20_000
@@ -53,7 +55,6 @@ VALID_MODES = {
     "file",
 }
 
-_SLUG_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _PREVIEW_KEY = secrets.token_bytes(32)
 
 
@@ -87,15 +88,6 @@ class Source:
     name: str
     hash: str
     bytes: int
-
-
-def truthy(value: Any) -> bool:
-    return str(value).strip().lower() in {"1", "true", "on", "yes"}
-
-
-def _slug(value: str, limit: int = 60) -> str:
-    slug = _SLUG_RE.sub("-", str(value or "")).strip("._-")
-    return (slug or "task")[:limit]
 
 
 def _clean_source_name(name: str, fallback: str = "pasted.md") -> str:

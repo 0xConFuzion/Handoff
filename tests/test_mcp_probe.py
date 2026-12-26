@@ -58,7 +58,6 @@ def test_probe_timeout():
 
 
 def test_probe_http_auth_failure():
-    import json
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 

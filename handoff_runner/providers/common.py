@@ -7,7 +7,6 @@ import time
 from pathlib import Path
 from typing import Callable
 
-
 COMMAND_PATTERN = re.compile(r"\{(file|filename|content|dir|workdir|model)\}")
 
 

@@ -10,7 +10,6 @@ import re
 import sys
 
 import pytest
-
 from auth_util import authenticate
 
 CHECKBOX_DOC = """# Plan

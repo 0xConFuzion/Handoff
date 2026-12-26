@@ -1,7 +1,7 @@
 """Tavily MCP tool source (search and extract)."""
 from __future__ import annotations
 
-from handoff_runner.agent.mcp import McpToolSource, TRUST_CONFIG_FIELDS
+from handoff_runner.agent.mcp import TRUST_CONFIG_FIELDS, McpToolSource
 
 TOOL_SOURCE = McpToolSource(
     id="mcp-tavily",

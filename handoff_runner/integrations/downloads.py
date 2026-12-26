@@ -108,7 +108,6 @@ def download_file(
     if expected_size and not part.exists():
         check_disk_space(dest, expected_size)
 
-    last_error: Exception | None = None
     for attempt in range(max_attempts + 1):
         if cancel_event is not None and cancel_event.is_set():
             raise DownloadCancelled("Download cancelled.")
@@ -182,7 +181,6 @@ def download_file(
         except DownloadCancelled:
             raise
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            last_error = exc
             if attempt >= max_attempts:
                 raise DownloadError(f"Download failed: {exc}") from exc
             # Try again; the partial file lets the next request resume.

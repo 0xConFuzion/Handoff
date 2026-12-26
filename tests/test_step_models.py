@@ -15,14 +15,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from auth_util import authenticate
 
 from handoff_runner import config, task_import
 from handoff_runner.plugin_api import BaseProvider, ProviderResult
 from handoff_runner.plugin_registry import PluginRegistry
 from handoff_runner.runner import RunManager, RunnerError
 from handoff_runner.store import Store
-
-from auth_util import authenticate
 
 ROOT = Path(__file__).resolve().parents[1]
 

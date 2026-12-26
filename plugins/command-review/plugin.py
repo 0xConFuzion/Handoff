@@ -30,12 +30,13 @@ import time
 import traceback
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from handoff_runner import config as core_config
 from handoff_runner.plugin_api import BaseService, ServiceContext
+from handoff_runner.values import now_iso_utc as _now
+from handoff_runner.values import truthy as _truthy
 
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 TOOL_COMMAND_RE = re.compile(r"→\s+run_command\s+·\s+(.+)")
@@ -1255,14 +1256,6 @@ class CommandReviewService(BaseService):
                 os.chmod(path, 0o600)
             except OSError:
                 pass
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def _truthy(value: Any) -> bool:
-    return str(value).strip().lower() in {"1", "true", "on", "yes"}
 
 
 SERVICE = CommandReviewService()

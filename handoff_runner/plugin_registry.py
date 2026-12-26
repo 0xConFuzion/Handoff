@@ -9,16 +9,12 @@ from pathlib import Path
 from typing import Any
 
 from handoff_runner import config
+from handoff_runner.values import truthy as _truthy
 
 PLUGIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 API_VERSION = 1
 
 KINDS = ("provider", "workflow", "importer", "service", "model_source", "tool_source")
-
-
-def _truthy(value: Any) -> bool:
-    return str(value).strip().lower() in {"1", "true", "on", "yes"}
-
 
 SECRET_FIELD_TYPES = {"secret", "secret_textarea"}
 

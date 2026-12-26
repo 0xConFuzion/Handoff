@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from handoff_runner import backup, config
+from handoff_runner import config
 from handoff_runner.integrations import repo_import
 
 GIT = shutil.which("git")

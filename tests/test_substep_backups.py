@@ -216,7 +216,7 @@ def test_master_switch_off_creates_no_backups(env, per_substep):
 
 
 def test_parent_backup_failure_skips_the_group(env, monkeypatch):
-    import handoff_runner.runner as runner_module
+    import handoff_runner.runner_execution as runner_module
 
     def fail_backup(*args, **kwargs):
         raise RuntimeError("disk full")
@@ -239,7 +239,7 @@ def test_parent_backup_failure_skips_the_group(env, monkeypatch):
 
 
 def test_child_backup_failure_skips_the_rest_of_the_group(env, monkeypatch):
-    import handoff_runner.runner as runner_module
+    import handoff_runner.runner_execution as runner_module
 
     def fail_backup(*args, **kwargs):
         raise RuntimeError("disk full")
@@ -267,7 +267,7 @@ def test_child_backup_failure_skips_the_rest_of_the_group(env, monkeypatch):
 def test_single_file_still_snapshots_once(env, per_substep):
     _queue_file(env, "single.md", SINGLE, mode="single")
 
-    snapshot = _start(env, ["single.md"], per_substep=per_substep)
+    _start(env, ["single.md"], per_substep=per_substep)
 
     assert _archive_names(env) == ["01-single.zip"]
     assert len(env.manager.snapshot()["run"]["backups"]) == 1

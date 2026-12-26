@@ -14,13 +14,12 @@ import time
 from pathlib import Path
 
 import pytest
+from auth_util import authenticate
 
 from handoff_runner import backup as backup_module
 from handoff_runner.backup import create_backup
 from handoff_runner.providers.preview import PreviewProvider
 from handoff_runner.runner import RunnerConflict
-
-from auth_util import authenticate
 
 
 @pytest.fixture()

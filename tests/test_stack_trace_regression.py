@@ -9,9 +9,7 @@ Regression tests for:
 """
 from __future__ import annotations
 
-import json
 import sys
-from pathlib import Path
 
 import pytest
 
@@ -90,6 +88,7 @@ class TestStackTraceRegression:
         
         # Mock the openai_api.list_models to raise a LlamaError
         from unittest.mock import patch
+
         from handoff_runner.engines import openai_api
         
         with patch('handoff_runner.engines.openai_api.list_models') as mock_list:

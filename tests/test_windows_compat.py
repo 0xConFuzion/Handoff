@@ -77,7 +77,6 @@ def test_runner_terminate_falls_back_to_handle(monkeypatch):
 
 
 def test_windows_system_paths_pass_through_without_secrets(monkeypatch):
-    import os
     import sys
 
     from handoff_runner import envpolicy
@@ -198,8 +197,8 @@ def test_stdio_command_untouched_off_windows(monkeypatch):
 
 
 def test_tools_terminate_falls_back_to_handle(monkeypatch):
-    from handoff_runner.agent import tools
     from handoff_runner import tasks
+    from handoff_runner.agent import tools
 
     monkeypatch.setattr(tasks, "_KILLPG", None)
     monkeypatch.setattr(tasks, "_GETPGID", None)
@@ -274,8 +273,8 @@ def test_terminate_tree_skips_taskkill_off_windows(monkeypatch):
 
 
 def test_mcp_stop_falls_back_to_handle(monkeypatch):
-    from handoff_runner.agent.mcp import _StdioClient
     from handoff_runner import tasks
+    from handoff_runner.agent.mcp import _StdioClient
 
     monkeypatch.setattr(tasks, "_KILLPG", None)
     monkeypatch.setattr(tasks, "_GETPGID", None)

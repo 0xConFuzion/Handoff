@@ -57,7 +57,6 @@ def test_previous_downloads_markup_and_client_wiring():
 
 def test_downloads_api_lists_manifests_and_orphans(api_client, tmp_path):
     client, app_module, _ = api_client
-    from handoff_runner.integrations import model_downloads as md
 
     models_dir = Path(tmp_path) / "models"
     manifest_dir = models_dir / "huggingface" / "a" / "b"

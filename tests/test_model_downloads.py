@@ -12,7 +12,6 @@ import socketserver
 import threading
 import time
 from http.server import BaseHTTPRequestHandler
-from pathlib import Path
 
 import pytest
 

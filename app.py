@@ -14,7 +14,6 @@ from handoff_runner import config
 from handoff_runner.web import auth, deployment, deps
 from handoff_runner.web.constants import MAX_REQUEST_BYTES
 from handoff_runner.web.helpers import raw_settings, resolve_dir
-
 from handoff_runner.web.routes import (
     backups,
     diagnostics,
@@ -76,7 +75,6 @@ def _create_app() -> Flask:
         application.register_blueprint(module.bp)
     
     # Add helper function to Jinja2 context so it's available in templates
-    from handoff_runner.web import helpers
     @application.context_processor
     def inject_helpers():
         from flask import g as _g
@@ -117,7 +115,7 @@ _MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 @app.before_request
 def _guard_request():
-    from flask import request, jsonify
+    from flask import jsonify, request
     # Host allowlist (DNS rebinding / spoofed Host).  Loopback names always
     # pass; anything else must be explicitly approved for this deployment
     # (--allow-host or HANDOFF_ALLOWED_HOSTS).  Binding 0.0.0.0/:: alone
@@ -250,7 +248,7 @@ def login_submit():
 
 @app.post("/api/auth/logout")
 def api_auth_logout():
-    from flask import make_response, jsonify, request
+    from flask import jsonify, make_response, request
     control.logout(request.cookies.get(auth.COOKIE_NAME))
     response = make_response(jsonify({"ok": True}))
     response.delete_cookie(auth.COOKIE_NAME, path="/")
@@ -258,7 +256,7 @@ def api_auth_logout():
 
 @app.after_request
 def _security_headers(response):
-    from flask import g as _g, request
+    from flask import g as _g
     nonce = getattr(_g, "csp_nonce", "")
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
@@ -280,14 +278,14 @@ def _security_headers(response):
 
 @app.errorhandler(404)
 def _api_404(error):
-    from flask import request, jsonify
+    from flask import jsonify, request
     if request.path.startswith('/api/'):
         return jsonify({'error': 'Not found.'}), 404
     return error
 
 @app.errorhandler(405)
 def _api_405(error):
-    from flask import request, jsonify
+    from flask import jsonify, request
     if request.path.startswith('/api/'):
         return jsonify({'error': 'Method not allowed.'}), 405
     return error

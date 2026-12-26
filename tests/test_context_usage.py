@@ -10,8 +10,6 @@ import threading
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from handoff_runner.agent.chat import ChatResult
 from handoff_runner.performance import set_sink
 from handoff_runner.plugin_api import ProviderContext

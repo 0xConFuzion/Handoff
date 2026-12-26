@@ -15,7 +15,6 @@ import re
 import shutil
 import stat
 import tarfile
-import tempfile
 import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path

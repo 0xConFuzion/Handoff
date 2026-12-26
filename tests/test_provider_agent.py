@@ -14,7 +14,6 @@ from handoff_runner.plugin_api import ProviderContext
 from handoff_runner.providers.local_api import LocalApiProvider
 from handoff_runner.runner import RunManager
 from handoff_runner.store import Store
-
 from tests.agent_mock_server import MockOpenAIServer, delta, fragment
 
 

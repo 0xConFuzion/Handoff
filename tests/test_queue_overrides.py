@@ -2,9 +2,7 @@
 
 Tests the PATCH /api/queue/files/<filename> endpoint to ensure all override logic works correctly via HTTP calls.
 """
-import json
 import sys
-from pathlib import Path
 
 import pytest
 

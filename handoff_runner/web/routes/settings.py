@@ -294,6 +294,7 @@ def _clean_settings_payload(
         updated["model_path"] = str(model.resolve())
     if "llama_extra_args" in updated and updated["llama_extra_args"]:
         import shlex as _shlex
+
         from handoff_runner.engines.llamacpp import validate_extra_args
         try:
             tokens = _shlex.split(updated["llama_extra_args"])

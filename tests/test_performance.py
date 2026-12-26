@@ -4,11 +4,11 @@ from __future__ import annotations
 import sys
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 
 import pytest
 
 from handoff_runner.performance import probes, storage
+
 
 # -- parsers -----------------------------------------------------------------
 def test_proc_stat_and_cpu_percent():

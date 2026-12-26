@@ -1,6 +1,5 @@
 """Simple HTTP API tests for queue overrides functionality."""
 import sys
-from pathlib import Path
 
 import pytest
 

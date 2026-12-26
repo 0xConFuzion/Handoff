@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 from pathlib import Path
 
@@ -14,7 +13,6 @@ from handoff_runner.agent.tools import (
     MAX_READ_BYTES,
     MAX_SEARCH_MATCHES,
     ParsedToolCall,
-    ToolCallError,
     ToolExecutor,
     ToolValidationError,
     normalize_tool_name,

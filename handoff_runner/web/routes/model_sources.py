@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import traceback
+
 from flask import Blueprint, jsonify, request
 
 from handoff_runner import config

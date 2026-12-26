@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import sys
-from pathlib import Path
 
 import pytest
 
@@ -108,8 +107,7 @@ def test_disabled_plugin_config_returns_400(api_client):
             }
         ]
     }
-    
-    import json
+
     (plugin_dir / "plugin.json").write_text(json.dumps(manifest_content))
     
     # Create a minimal plugin.py file

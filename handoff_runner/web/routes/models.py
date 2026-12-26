@@ -11,7 +11,7 @@ from typing import Any
 from flask import Blueprint, jsonify, request
 
 from handoff_runner import binary_policy, config
-from handoff_runner.engines import opencode, openai_api
+from handoff_runner.engines import openai_api, opencode
 from handoff_runner.engines.llamacpp import (
     LlamaError,
     build_server_args,

@@ -15,6 +15,13 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
 
+from handoff_runner.values import now_iso_utc as now_iso
+
+# Re-exported (redundant aliases mark intentional re-exports for the linter):
+# service plugins import ``truthy``/``number`` from this module.
+from handoff_runner.values import number as number
+from handoff_runner.values import truthy as truthy
+
 ALERT_EVENT = "alert"
 HTTP_USER_AGENT = "HandoffRunner/1.0"
 
@@ -23,17 +30,8 @@ LEVELS = {"errors": 3, "important": 2, "everything": 1}
 
 
 # -- small value helpers -----------------------------------------------------
-def truthy(value: Any) -> bool:
-    return str(value).strip().lower() in {"1", "true", "on", "yes"}
-
-
-def number(value: Any, default: float) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
-
-
+# ``truthy`` and ``number`` are re-exported from handoff_runner.values (see
+# the imports above) so existing consumers of this module keep working.
 def parse_ts(value: Any) -> datetime | None:
     if not value:
         return None
@@ -58,10 +56,6 @@ def duration(start: Any, end: Any) -> str:
         return f"{minutes}m {seconds:02d}s"
     hours, minutes = divmod(minutes, 60)
     return f"{hours}h {minutes:02d}m"
-
-
-def now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def severity_at_least(severity: str, level: str) -> bool:

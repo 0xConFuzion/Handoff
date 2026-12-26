@@ -9,7 +9,6 @@ import sys
 from pathlib import Path
 
 import pytest
-
 from auth_util import authenticate
 
 

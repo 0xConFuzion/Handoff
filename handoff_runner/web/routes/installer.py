@@ -1,6 +1,7 @@
 """llama.cpp installer options, install, status, and cancel routes."""
 from __future__ import annotations
 
+import logging
 import threading
 from datetime import datetime
 from typing import Any
@@ -18,6 +19,7 @@ from handoff_runner.web.installer_state import (
 )
 
 bp = Blueprint("installer", __name__)
+logger = logging.getLogger(__name__)
 
 
 def _run_install(variant: str, generation: int) -> None:
@@ -78,7 +80,7 @@ def _run_install(variant: str, generation: int) -> None:
     except llama_installer.InstallerError as exc:
         progress({"state": "error", "message": str(exc)})
     except Exception:  # noqa: BLE001 - the worker must report, not crash
-        logger.exception("Workspace install failed")
+        logger.exception("llama.cpp install failed")
         progress({"state": "error", "message": "Install failed. Check the server log."})
 
 

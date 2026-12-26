@@ -11,7 +11,6 @@ from handoff_runner.engines.llamacpp import (
     LlamaError,
     LlamaServer,
     ServerCapabilities,
-    _ServerExited,
     build_server_args,
     cached_capabilities,
     probe_capabilities,

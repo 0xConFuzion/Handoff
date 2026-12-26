@@ -555,6 +555,7 @@ def test_lit_models_download_status_polls_after_visibility_return(e2e_page):
 
 def test_lit_runner_tab_recovers_tasks_from_run_tasks_endpoint(e2e_page):
     import time
+
     from handoff_runner.web import helpers
 
     page, app = e2e_page.page, e2e_page.app
@@ -771,7 +772,7 @@ def test_lit_session_menu_logout_clears_session_and_shows_login(e2e_page):
 
 
 def test_lit_settings_sandbox_limits_category_renders_and_saves(e2e_page):
-    page, app = e2e_page.page, e2e_page.app
+    page = e2e_page.page
     page.goto(e2e_page.base + "/#settings/sandbox")
     page.wait_for_selector("settings-panel")
     page.wait_for_selector('[name="sandbox_memory_limit_mb"]')

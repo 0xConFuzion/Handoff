@@ -7,7 +7,6 @@ This file tests:
 from __future__ import annotations
 
 import importlib.util
-import json
 import queue
 import sys
 from pathlib import Path

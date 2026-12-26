@@ -7,9 +7,9 @@ from flask import Blueprint, jsonify, request
 
 from handoff_runner import config
 from handoff_runner.diagnostics import (
-    DiagnosticsStore,
     MAX_BATCH,
     PRIVACY_NOTE,
+    DiagnosticsStore,
     diagnostics_enabled,
 )
 from handoff_runner.performance.collector import perf_enabled

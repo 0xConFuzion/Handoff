@@ -8,7 +8,6 @@ from __future__ import annotations
 import sys
 
 import pytest
-
 from auth_util import authenticate
 
 PLAN = "# Plan\n\n- [ ] First task\n- [ ] Second task\n"
@@ -421,7 +420,6 @@ def test_run_start_dedupes_duplicate_filenames(client, monkeypatch):
     from handoff_runner.web.routes import runs as runs_module
 
     captured = {}
-    original = runs_module.deps.manager.start
 
     def fake_start(names, options, **kwargs):
         captured["names"] = list(names)

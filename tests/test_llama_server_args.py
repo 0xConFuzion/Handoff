@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import pytest
 
-from handoff_runner.engines import llamacpp
 from handoff_runner.engines.llamacpp import (
     LlamaError,
     LlamaServer,
@@ -260,7 +259,6 @@ def test_start_locked_reports_av_when_nothing_binds(cfg, monkeypatch):
 def test_ensure_running_reuses_server_when_requested_port_blocked(cfg, monkeypatch):
     import socket as _socket
 
-    from handoff_runner.engines import llamacpp as engine
 
     holder = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
     try:

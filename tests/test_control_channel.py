@@ -15,8 +15,8 @@ import stat
 import sys
 
 import pytest
-
 from auth_util import authenticate, operator_password
+
 from handoff_runner.web import auth
 
 

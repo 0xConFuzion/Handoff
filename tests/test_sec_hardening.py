@@ -111,7 +111,6 @@ def test_model_scan_cache_and_describe(tmp_path):
 
 def test_download_manifest_api_and_cleanup(api_client, tmp_path):
     client, app_module, _ = api_client
-    from handoff_runner.integrations import model_downloads as md
 
     models_dir = Path(tmp_path) / "models"
     manifest_dir = models_dir / "huggingface" / "a" / "b"

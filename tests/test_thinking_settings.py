@@ -1,7 +1,6 @@
 """Engine thinking/reasoning settings: OpenCode, llama.cpp, and Local API."""
 from __future__ import annotations
 
-import json
 import threading
 
 from handoff_runner import config

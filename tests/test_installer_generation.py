@@ -11,15 +11,13 @@ that keeps generations from overlapping is what makes clearing it safe.
 from __future__ import annotations
 
 import sys
-import threading
 import time
 
 import pytest
+from auth_util import authenticate
 
 from handoff_runner.integrations import llama_installer
 from handoff_runner.integrations.downloads import DownloadCancelled
-
-from auth_util import authenticate
 
 
 @pytest.fixture()

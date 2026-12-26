@@ -10,11 +10,8 @@ every write tool. Limits can only narrow what the token allows, never widen it.
 """
 from __future__ import annotations
 
-from handoff_runner.agent.mcp import McpToolSource, TRUST_CONFIG_FIELDS
-
-
-def _truthy(value: object) -> bool:
-    return str(value).strip().lower() in {"1", "true", "on", "yes"}
+from handoff_runner.agent.mcp import TRUST_CONFIG_FIELDS, McpToolSource
+from handoff_runner.values import truthy as _truthy
 
 
 class GithubToolSource(McpToolSource):

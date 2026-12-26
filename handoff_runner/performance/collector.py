@@ -16,9 +16,10 @@ import traceback
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from handoff_runner.performance import set_sink
-from handoff_runner.performance import probes
+from handoff_runner.performance import probes, set_sink
 from handoff_runner.performance.storage import PerfStore, dumps_models
+from handoff_runner.values import clamped_number as _number
+from handoff_runner.values import truthy as _truthy
 
 LOGGER = logging.getLogger(__name__)
 
@@ -30,21 +31,9 @@ SAMPLE_DEFAULTS = {
 }
 
 
-def _truthy(value: Any) -> bool:
-    return str(value).strip().lower() in {"1", "true", "on", "yes"}
-
-
 def perf_enabled(settings: dict[str, Any] | None) -> bool:
     """Tracking is strictly opt-in; anything but an explicit yes stays off."""
     return _truthy((settings or {}).get("perf_enabled", "0"))
-
-
-def _number(value: Any, default: float, low: float, high: float) -> float:
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return default
-    return max(low, min(high, number))
 
 
 def _iso_now() -> str:

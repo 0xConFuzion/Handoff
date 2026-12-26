@@ -10,10 +10,9 @@ from __future__ import annotations
 import sys
 
 import pytest
+from auth_util import authenticate
 
 from handoff_runner.plugin_api import ModelSourceError
-
-from auth_util import authenticate
 
 
 @pytest.fixture()

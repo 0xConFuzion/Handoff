@@ -1,7 +1,6 @@
 """llama.cpp installer: bundled runtime variants and diagnostics."""
 from __future__ import annotations
 
-import json
 import zipfile
 from pathlib import Path
 

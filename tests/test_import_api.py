@@ -10,11 +10,10 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+from auth_util import authenticate
 
 from handoff_runner import task_import
 from handoff_runner.plugin_api import ParsedTask
-
-from auth_util import authenticate
 
 
 @pytest.fixture()
