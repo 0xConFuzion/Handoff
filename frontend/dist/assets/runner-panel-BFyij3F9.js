@@ -1,5 +1,5 @@
-import{$ as e,B as t,F as n,I as r,J as i,Q as a,V as o,Z as s,et as c,f as l,m as u,nt as d,p as f,q as p,r as m,rt as h,tt as g,z as _}from"./index-BLanxqHC.js";import{t as v}from"./toast-YjA_9LuT.js";import{t as y}from"./icons-SZaGOY18.js";import{n as b,t as x}from"./prefs-DcheTJYc.js";var S,C={terminal:`<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>`};function w(e){if(!e||!Array.isArray(e.items))return null;let t=e.items.filter(e=>e.status===`running`);return t.find(e=>e.parent_id)||t[0]||null}var T=(S=class extends c{constructor(...e){super(...e),this.engineLabel=`—`,this.showLlamaLogs=!0,this.logs=[],this.partialLines={},this.run=null,this.runState=`idle`,this.context=null,this.showTime=x(`hr-term-time`,window.innerWidth<600?`0`:`1`)===`1`,this.wrap=x(`hr-term-wrap`,`1`)===`1`,this.autoScroll=x(`hr-auto-scroll`,`1`)===`1`,this.pinned=!0,this.unseen=0,this.clearedCount=0,this.hiddenPartials={},this.llamaPinned=!0,this.llamaUnseen=0,this.llamaScrollPending=!0,this.now=Date.now(),this.previousRunId=null,this.scrollPending=!0}connectedCallback(){super.connectedCallback(),this._sync(u.get()),this.unsubscribe=u.subscribe(e=>this._sync(e)),this.timer=window.setInterval(()=>{(this.runState===`running`||this.runState===`stopping`)&&(this.now=Date.now())},1e3)}disconnectedCallback(){super.disconnectedCallback(),this.unsubscribe?.(),this.unsubscribe=void 0,this.timer&&=(window.clearInterval(this.timer),void 0)}_sync(e){let t=this.logs,n=e.logs||[],r=t.filter(e=>e.stream!==`llama`),i=n.filter(e=>e.stream!==`llama`),a=t.filter(e=>e.stream===`llama`),o=n.filter(e=>e.stream===`llama`),s=e.run,c=s?s.id:null,l=c!==this.previousRunId,u=this.partialLines,d=this.clearedCount,f=this.unseen,p=this.pinned,m=this.hiddenPartials,h=this.llamaPinned,g=this.llamaUnseen,_=this.llamaScrollPending;if(l)f=d=0,p=!0,m={},this.scrollPending=!0,h=!0,g=0,_=!0;else if(n.length<t.length)f=d=0,p=!0,m={},this.scrollPending=!0,h=!0,g=0,_=!0;else{if(i.length<r.length)f=d=0,p=!0,m={},this.scrollPending=!0;else if(i.length>r.length){let e=i.length-r.length;this.autoScroll&&p?this.scrollPending=!0:f+=e}else r.length>0&&i.length>0&&i[0]!==r[0]&&(f=d=0,p=!0,m={},this.scrollPending=!0);if(o.length<a.length)h=!0,g=0,_=!0;else if(o.length>a.length){let e=o.length-a.length;h?_=!0:g+=e}else a.length>0&&o.length>0&&o[0]!==a[0]&&(h=!0,g=0,_=!0)}e.partialLines!==u&&this.autoScroll&&p&&(this.scrollPending=!0),this.previousRunId=c,this.logs=n,this.partialLines=e.partialLines||{},this.run=s,this.runState=e.state,this.context=e.context,this.clearedCount=d,this.unseen=f,this.pinned=p,this.hiddenPartials=m,this.llamaPinned=h,this.llamaUnseen=g,this.llamaScrollPending=_}updated(){if(this.scrollPending){let e=this.shadowRoot?.querySelector(`#terminal`);e&&(e.scrollTop=e.scrollHeight,this.scrollPending=!1)}if(this.llamaScrollPending){let e=this.shadowRoot?.querySelector(`#llamaTerminal`);e&&(e.scrollTop=e.scrollHeight,this.llamaScrollPending=!1)}}_visibleLogs(){let e=Math.min(this.clearedCount,this.logs.length);return this.logs.slice(e)}_visibleMainLogs(){return this._visibleLogs().filter(e=>e.stream!==`llama`)}_visibleLlamaLogs(){return this._visibleLogs().filter(e=>e.stream===`llama`)}_visiblePartials(e=!1){return Object.entries(this.partialLines||{}).filter(([t,n])=>this.hiddenPartials[t]!==n&&(t.split(`:`).slice(1).join(`:`)||`stdout`)===`llama`===e)}_terminalText(){return this._visibleMainLogs().map(e=>(e.ts?`[${r(e.ts)}] `:``)+e.text).join(`
-`)}_runDurationMs(){let e=this.run;if(!e||!e.started_at)return null;let t=new Date(e.started_at).getTime(),n=e.finished_at?new Date(e.finished_at).getTime():this.now;return Number.isNaN(t)||Number.isNaN(n)?null:Math.max(0,n-t)}_onScroll(e){let t=e.currentTarget;t.scrollHeight-t.scrollTop-t.clientHeight<40?(this.pinned=!0,this.unseen=0):this.pinned=!1}_onLlamaScroll(e){let t=e.currentTarget;t.scrollHeight-t.scrollTop-t.clientHeight<40?(this.llamaPinned=!0,this.llamaUnseen=0):this.llamaPinned=!1}_jumpLlamaLatest(){this.llamaPinned=!0,this.llamaUnseen=0,this.llamaScrollPending=!0}_toggleTime(){this.showTime=!this.showTime,b(`hr-term-time`,this.showTime?`1`:`0`)}_toggleWrap(){this.wrap=!this.wrap,b(`hr-term-wrap`,this.wrap?`1`:`0`)}_onAutoScroll(e){let t=e.target.checked;this.autoScroll=t,b(`hr-auto-scroll`,t?`1`:`0`),t&&(this.pinned=!0,this.unseen=0,this.scrollPending=!0)}_jumpLatest(){this.autoScroll=!0,b(`hr-auto-scroll`,`1`),this.pinned=!0,this.unseen=0,this.scrollPending=!0}async _copy(){let e=this._terminalText();if(!e)v(`There is no output to copy yet.`,`info`);else try{await navigator.clipboard.writeText(e),v(`Output copied.`,`success`)}catch{v(`Could not copy the output.`,`error`)}}_download(){let e=this._terminalText();if(!e){v(`There is no output to save yet.`,`info`);return}let t=new Blob([e],{type:`text/plain;charset=utf-8`}),n=URL.createObjectURL(t),r=document.createElement(`a`);r.href=n,r.download=`handoff-run-`+(this.run?this.run.id:`output`)+`.log`,document.body.appendChild(r),r.click(),r.remove(),window.setTimeout(()=>URL.revokeObjectURL(n),1e3),v(`Output saved.`,`success`)}_clear(){this.clearedCount=this.logs.length,this.hiddenPartials={...this.partialLines},this.unseen=0,this.llamaUnseen=0,this.llamaPinned=!0,v(`Visible output cleared. New output will keep streaming.`,`info`)}_streamClass(e){let t=e.stream||`stdout`,n=String(e.text||``),r=``;return t===`tool`&&(n.startsWith(`→`)?r=` log-tool-start`:n.startsWith(`←`)&&(r=` log-tool-result`)),`log-line log-${t}${r}`}_renderStatusBar(){let e=(this.runState===`running`||this.runState===`stopping`)&&!!this.run,n=this.context||{},r=n.context_tokens,i=n.context_window,a=r!=null&&Number.isFinite(Number(r)),s=i!=null&&Number.isFinite(Number(i))&&Number(i)>0,c=`—`;if(a){let e=Math.max(0,Math.round(Number(r)));c=s?o(e)+` / `+o(Math.round(Number(i))):o(e)+` tok`}let l=n.kv_cache_pct,u=l!=null&&Number.isFinite(Number(l))?Math.round(Math.max(0,Math.min(100,Number(l))))+`%`:`—`,f=w(this.run),p=`—`;return f?p=f.filename||`—`:this.runState===`stopping`?p=`Stopping…`:e&&(p=`Starting…`),d`
+import{$ as e,B as t,F as n,I as r,J as i,Q as a,V as o,Y as s,et as c,f,it as u,m as d,nt as l,p,q as m,r as h,rt as g,tt as _,z as v}from"./index-BM95c7ys.js";import{t as y}from"./icons-B9aDHBYe.js";import{n as b,t as x}from"./prefs-DcheTJYc.js";var S,C={terminal:`<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>`};function w(e){if(!e||!Array.isArray(e.items))return null;let t=e.items.filter(e=>e.status===`running`);return t.find(e=>e.parent_id)||t[0]||null}var T=(S=class extends _{constructor(...e){super(...e),this.engineLabel=`—`,this.showLlamaLogs=!0,this.logs=[],this.partialLines={},this.run=null,this.runState=`idle`,this.context=null,this.showTime=x(`hr-term-time`,window.innerWidth<600?`0`:`1`)===`1`,this.wrap=x(`hr-term-wrap`,`1`)===`1`,this.autoScroll=x(`hr-auto-scroll`,`1`)===`1`,this.pinned=!0,this.unseen=0,this.clearedCount=0,this.hiddenPartials={},this.llamaPinned=!0,this.llamaUnseen=0,this.llamaScrollPending=!0,this.now=Date.now(),this.previousRunId=null,this.scrollPending=!0}connectedCallback(){super.connectedCallback(),this._sync(d.get()),this.unsubscribe=d.subscribe(e=>this._sync(e)),this.timer=window.setInterval(()=>{(this.runState===`running`||this.runState===`stopping`)&&(this.now=Date.now())},1e3)}disconnectedCallback(){super.disconnectedCallback(),this.unsubscribe?.(),this.unsubscribe=void 0,this.timer&&=(window.clearInterval(this.timer),void 0)}_sync(e){let t=this.logs,n=e.logs||[],r=t.filter(e=>e.stream!==`llama`),i=n.filter(e=>e.stream!==`llama`),a=t.filter(e=>e.stream===`llama`),o=n.filter(e=>e.stream===`llama`),s=e.run,c=s?s.id:null,f=c!==this.previousRunId,u=this.partialLines,d=this.clearedCount,l=this.unseen,p=this.pinned,m=this.hiddenPartials,h=this.llamaPinned,g=this.llamaUnseen,_=this.llamaScrollPending;if(f)l=d=0,p=!0,m={},this.scrollPending=!0,h=!0,g=0,_=!0;else if(n.length<t.length)l=d=0,p=!0,m={},this.scrollPending=!0,h=!0,g=0,_=!0;else{if(i.length<r.length)l=d=0,p=!0,m={},this.scrollPending=!0;else if(i.length>r.length){let e=i.length-r.length;this.autoScroll&&p?this.scrollPending=!0:l+=e}else r.length>0&&i.length>0&&i[0]!==r[0]&&(l=d=0,p=!0,m={},this.scrollPending=!0);if(o.length<a.length)h=!0,g=0,_=!0;else if(o.length>a.length){let e=o.length-a.length;h?_=!0:g+=e}else a.length>0&&o.length>0&&o[0]!==a[0]&&(h=!0,g=0,_=!0)}e.partialLines!==u&&this.autoScroll&&p&&(this.scrollPending=!0),this.previousRunId=c,this.logs=n,this.partialLines=e.partialLines||{},this.run=s,this.runState=e.state,this.context=e.context,this.clearedCount=d,this.unseen=l,this.pinned=p,this.hiddenPartials=m,this.llamaPinned=h,this.llamaUnseen=g,this.llamaScrollPending=_}updated(){if(this.scrollPending){let e=this.shadowRoot?.querySelector(`#terminal`);e&&(e.scrollTop=e.scrollHeight,this.scrollPending=!1)}if(this.llamaScrollPending){let e=this.shadowRoot?.querySelector(`#llamaTerminal`);e&&(e.scrollTop=e.scrollHeight,this.llamaScrollPending=!1)}}_visibleLogs(){let e=Math.min(this.clearedCount,this.logs.length);return this.logs.slice(e)}_visibleMainLogs(){return this._visibleLogs().filter(e=>e.stream!==`llama`)}_visibleLlamaLogs(){return this._visibleLogs().filter(e=>e.stream===`llama`)}_visiblePartials(e=!1){return Object.entries(this.partialLines||{}).filter(([t,n])=>this.hiddenPartials[t]!==n&&(t.split(`:`).slice(1).join(`:`)||`stdout`)===`llama`===e)}_terminalText(){return this._visibleMainLogs().map(e=>(e.ts?`[${r(e.ts)}] `:``)+e.text).join(`
+`)}_runDurationMs(){let e=this.run;if(!e||!e.started_at)return null;let t=new Date(e.started_at).getTime(),n=e.finished_at?new Date(e.finished_at).getTime():this.now;return Number.isNaN(t)||Number.isNaN(n)?null:Math.max(0,n-t)}_onScroll(e){let t=e.currentTarget;t.scrollHeight-t.scrollTop-t.clientHeight<40?(this.pinned=!0,this.unseen=0):this.pinned=!1}_onLlamaScroll(e){let t=e.currentTarget;t.scrollHeight-t.scrollTop-t.clientHeight<40?(this.llamaPinned=!0,this.llamaUnseen=0):this.llamaPinned=!1}_jumpLlamaLatest(){this.llamaPinned=!0,this.llamaUnseen=0,this.llamaScrollPending=!0}_toggleTime(){this.showTime=!this.showTime,b(`hr-term-time`,this.showTime?`1`:`0`)}_toggleWrap(){this.wrap=!this.wrap,b(`hr-term-wrap`,this.wrap?`1`:`0`)}_onAutoScroll(e){let t=e.target.checked;this.autoScroll=t,b(`hr-auto-scroll`,t?`1`:`0`),t&&(this.pinned=!0,this.unseen=0,this.scrollPending=!0)}_jumpLatest(){this.autoScroll=!0,b(`hr-auto-scroll`,`1`),this.pinned=!0,this.unseen=0,this.scrollPending=!0}async _copy(){let e=this._terminalText();if(!e)m(`There is no output to copy yet.`,`info`);else try{await navigator.clipboard.writeText(e),m(`Output copied.`,`success`)}catch{m(`Could not copy the output.`,`error`)}}_download(){let e=this._terminalText();if(!e){m(`There is no output to save yet.`,`info`);return}let t=new Blob([e],{type:`text/plain;charset=utf-8`}),n=URL.createObjectURL(t),r=document.createElement(`a`);r.href=n,r.download=`handoff-run-`+(this.run?this.run.id:`output`)+`.log`,document.body.appendChild(r),r.click(),r.remove(),window.setTimeout(()=>URL.revokeObjectURL(n),1e3),m(`Output saved.`,`success`)}_clear(){this.clearedCount=this.logs.length,this.hiddenPartials={...this.partialLines},this.unseen=0,this.llamaUnseen=0,this.llamaPinned=!0,m(`Visible output cleared. New output will keep streaming.`,`info`)}_streamClass(e){let t=e.stream||`stdout`,n=String(e.text||``),r=``;return t===`tool`&&(n.startsWith(`→`)?r=` log-tool-start`:n.startsWith(`←`)&&(r=` log-tool-result`)),`log-line log-${t}${r}`}_renderStatusBar(){let e=(this.runState===`running`||this.runState===`stopping`)&&!!this.run,n=this.context||{},r=n.context_tokens,i=n.context_window,a=r!=null&&Number.isFinite(Number(r)),s=i!=null&&Number.isFinite(Number(i))&&Number(i)>0,c=`—`;if(a){let e=Math.max(0,Math.round(Number(r)));c=s?o(e)+` / `+o(Math.round(Number(i))):o(e)+` tok`}let f=n.kv_cache_pct,u=f!=null&&Number.isFinite(Number(f))?Math.round(Math.max(0,Math.min(100,Number(f))))+`%`:`—`,d=w(this.run),l=`—`;return d?l=d.filename||`—`:this.runState===`stopping`?l=`Stopping…`:e&&(l=`Starting…`),g`
       <div class="runner-status-bar ${e?`is-active`:``}" id="runnerStatusBar" ?hidden=${!e}>
         <div class="status-bar-content">
           <div class="status-item">
@@ -20,11 +20,11 @@ import{$ as e,B as t,F as n,I as r,J as i,Q as a,V as o,Z as s,et as c,f as l,m 
           </div>
           <div class="status-item">
             <span class="status-label">Step</span>
-            <span class="status-value" id="statusStep">${p}</span>
+            <span class="status-value" id="statusStep">${l}</span>
           </div>
         </div>
       </div>
-    `}render(){let e=this.run?`Live output · Run #${this.run.id}`:`Live output`,t=this._visibleMainLogs(),n=this._visibleLlamaLogs(),i=this._visiblePartials(!1),a=this._visiblePartials(!0),o=this.runState===`running`||this.runState===`stopping`,s=w(this.run),c=`Waiting for a run`,l=`Output will stream here line by line.`;o&&(c=s?`Starting ${s.filename}…`:`Preparing the run…`,l=`Output will appear as soon as the engine writes to the log.`);let u=this.logs.length>=4e3&&this.clearedCount===0,f=`${this.showTime?``:`hide-time`} ${this.wrap?``:`nowrap`}`;return d`
+    `}render(){let e=this.run?`Live output · Run #${this.run.id}`:`Live output`,t=this._visibleMainLogs(),n=this._visibleLlamaLogs(),i=this._visiblePartials(!1),a=this._visiblePartials(!0),o=this.runState===`running`||this.runState===`stopping`,s=w(this.run),c=`Waiting for a run`,f=`Output will stream here line by line.`;o&&(c=s?`Starting ${s.filename}…`:`Preparing the run…`,f=`Output will appear as soon as the engine writes to the log.`);let u=this.logs.length>=4e3&&this.clearedCount===0,d=`${this.showTime?``:`hide-time`} ${this.wrap?``:`nowrap`}`;return g`
       <div class="terminal-pane main-pane">
         <div class="terminal-head">
           <div class="terminal-dots" aria-hidden="true"><span></span><span></span><span></span></div>
@@ -61,29 +61,29 @@ import{$ as e,B as t,F as n,I as r,J as i,Q as a,V as o,Z as s,et as c,f as l,m 
         </div>
 
         <div
-          class="terminal ${f}"
+          class="terminal ${d}"
           id="terminal"
           role="log"
           aria-live="off"
           aria-relevant="additions"
           @scroll=${this._onScroll}
         >
-          ${t.length===0&&i.length===0?d`
+          ${t.length===0&&i.length===0?g`
                 <div class="terminal-empty">
                   ${y(`terminal`,C)}
                   <strong>${c}</strong>
-                  <span>${l}</span>
+                  <span>${f}</span>
                 </div>
-              `:d`
-                ${u?d`<div class="log-line log-meta log-more">
+              `:g`
+                ${u?g`<div class="log-line log-meta log-more">
                       <span class="log-time"></span>
                       <span class="log-text">Earlier output omitted — open History for the full log.</span>
-                    </div>`:g}
-                ${t.map(e=>d`<div class=${this._streamClass(e)}>
+                    </div>`:l}
+                ${t.map(e=>g`<div class=${this._streamClass(e)}>
                     <span class="log-time" ?hidden=${!e.ts}>${e.ts?r(e.ts):``}</span>
                     <span class="log-text">${e.text}</span>
                   </div>`)}
-                ${i.map(([e,t])=>{let n=e.split(`:`).slice(1).join(`:`)||`stdout`;return d`<div class="log-line log-${n} log-partial" data-partial=${e}>
+                ${i.map(([e,t])=>{let n=e.split(`:`).slice(1).join(`:`)||`stdout`;return g`<div class="log-line log-${n} log-partial" data-partial=${e}>
                     <span class="log-time"></span>
                     <span class="log-text">${t}</span>
                   </div>`})}
@@ -107,16 +107,16 @@ import{$ as e,B as t,F as n,I as r,J as i,Q as a,V as o,Z as s,et as c,f as l,m 
             <span class="llama-meta" id="llamaLogCount">
               ${n.length} line${n.length===1?``:`s`}
             </span>
-            ${this.llamaUnseen>0?d`<button
+            ${this.llamaUnseen>0?g`<button
                   class="term-tool"
                   id="llamaJumpLatestBtn"
                   type="button"
                   @click=${this._jumpLlamaLatest}
-                >Latest (${this.llamaUnseen})</button>`:g}
+                >Latest (${this.llamaUnseen})</button>`:l}
           </div>
         </div>
         <div
-          class="terminal llama-terminal ${f}"
+          class="terminal llama-terminal ${d}"
           id="llamaTerminal"
           role="log"
           aria-live="off"
@@ -124,17 +124,17 @@ import{$ as e,B as t,F as n,I as r,J as i,Q as a,V as o,Z as s,et as c,f as l,m 
           aria-label="llama.cpp logs"
           @scroll=${this._onLlamaScroll}
         >
-          ${n.length===0&&a.length===0?d`
+          ${n.length===0&&a.length===0?g`
                 <div class="terminal-empty">
                   <strong>No llama.cpp output yet</strong>
                   <span>llama-server logs will stream here during local model runs.</span>
                 </div>
-              `:d`
-                ${n.map(e=>d`<div class=${this._streamClass(e)}>
+              `:g`
+                ${n.map(e=>g`<div class=${this._streamClass(e)}>
                     <span class="log-time" ?hidden=${!e.ts}>${e.ts?r(e.ts):``}</span>
                     <span class="log-text">${e.text}</span>
                   </div>`)}
-                ${a.map(([e,t])=>d`<div class="log-line log-llama log-partial" data-partial=${e}>
+                ${a.map(([e,t])=>g`<div class="log-line log-llama log-partial" data-partial=${e}>
                   <span class="log-time"></span>
                   <span class="log-text">${t}</span>
                 </div>`)}
@@ -143,7 +143,7 @@ import{$ as e,B as t,F as n,I as r,J as i,Q as a,V as o,Z as s,et as c,f as l,m 
       </div>
 
       ${this._renderStatusBar()}
-    `}},S.styles=h`
+    `}},S.styles=u`
     :host {
       display: flex;
       flex-direction: column;
@@ -394,7 +394,7 @@ import{$ as e,B as t,F as n,I as r,J as i,Q as a,V as o,Z as s,et as c,f as l,m 
       .status-label { font-size: 9px; color: var(--text-tertiary); }
       .status-value { font-size: 10px; }
     }
-  `,S);m([a({type:String})],T.prototype,`engineLabel`,void 0),m([a({type:Boolean})],T.prototype,`showLlamaLogs`,void 0),m([s()],T.prototype,`logs`,void 0),m([s()],T.prototype,`partialLines`,void 0),m([s()],T.prototype,`run`,void 0),m([s()],T.prototype,`runState`,void 0),m([s()],T.prototype,`context`,void 0),m([s()],T.prototype,`showTime`,void 0),m([s()],T.prototype,`wrap`,void 0),m([s()],T.prototype,`autoScroll`,void 0),m([s()],T.prototype,`pinned`,void 0),m([s()],T.prototype,`unseen`,void 0),m([s()],T.prototype,`clearedCount`,void 0),m([s()],T.prototype,`hiddenPartials`,void 0),m([s()],T.prototype,`llamaPinned`,void 0),m([s()],T.prototype,`llamaUnseen`,void 0),m([s()],T.prototype,`llamaScrollPending`,void 0),m([s()],T.prototype,`now`,void 0),T=m([e(`terminal-view`)],T);var E,D={stop:`<rect x="6" y="6" width="12" height="12" rx="2.6" fill="currentColor" stroke="none"/>`,refresh:`<path d="M20 11.5a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5.2h-5.2"/>`,history:`<path d="M3 12a9 9 0 1 0 2.6-6.3"/><path d="M3 4.5V9h4.5"/><path d="M12 8v4.5l3 1.8"/>`},O=e=>y(e,D),k={preview:`Preview`,opencode:`OpenCode`,cli:`Custom CLI`,local:`llama.cpp`,api:`Local API`},A=(E=class extends c{constructor(...e){super(...e),this.now=Date.now(),this.settings={},this.showLlamaLogs=!0,this.llama={},this.llamaLastLog=``,this.plugins=[],this.taskOutputTaskId=null,this.switchingLlama=!1,this.retryWhole=x(`hr-retry-whole`,`0`)===`1`,this.offs=[],this.lastActiveItemId=null}connectedCallback(){super.connectedCallback(),this.unsubscribe=u.subscribe(()=>this.requestUpdate()),this.offs.push(p.on(`llama`,e=>{this.llama=e&&typeof e==`object`?e:{}})),this.offs.push(p.on(`llama_log`,e=>{e&&e.text!=null&&(this.llamaLastLog=String(e.text))})),this.timer=window.setInterval(()=>{let e=u.get(),t=e.state===`running`||e.state===`stopping`,n=e.tasks.some(e=>e.status===`running`||e.status===`waiting`);(t||n)&&(this.now=Date.now())},1e3),this._loadInitial()}disconnectedCallback(){super.disconnectedCallback(),this.unsubscribe?.(),this.unsubscribe=void 0,this.timer&&=(window.clearInterval(this.timer),void 0);for(let e of this.offs)try{e()}catch{}this.offs=[]}async _loadInitial(){let[e,t,n]=await Promise.allSettled([i.getSettingsValues(),i.getLlamaStatus(),i.getPlugins()]);if(e.status===`fulfilled`){this.settings=e.value||{};let t=this.settings.llama_log_window;this.showLlamaLogs=t==null||![`0`,``,`false`,`no`,`off`].includes(String(t).trim().toLowerCase())}t.status===`fulfilled`&&(this.llama=t.value||{}),n.status===`fulfilled`&&(this.plugins=Array.isArray(n.value?.plugins)?n.value.plugins:[]),u.get().seenSnapshot||await f.refreshSnapshot(),await f.refreshTasks()}updated(){let e=u.get().run,t=this._currentItem(e);if(t&&this.lastActiveItemId!==t.id){this.lastActiveItemId=t.id;let e=this.shadowRoot?.querySelector(`#runItems`),n=this.shadowRoot?.querySelector(`#runItems [data-item-id="${t.id}"]`);if(e&&n){let t=e.getBoundingClientRect(),r=n.getBoundingClientRect();(r.top<t.top||r.bottom>t.bottom)&&(e.scrollTop+=r.top-t.top-(e.clientHeight-r.height)/2)}}else e||(this.lastActiveItemId=null)}_engineLabel(e){if(!e)return`—`;if(k[e])return k[e];let t=this.plugins.find(t=>t.kind===`provider`&&t.id===e);return t?t.name:e}_runEngineLabel(e){if(!e)return`—`;if(e.engine)return this._engineLabel(e.engine);let t=String(e.command_template||``);return t.startsWith(`OpenCode`)?`OpenCode`:t.startsWith(`llama.cpp`)?`llama.cpp`:t.startsWith(`Local API`)?`Local API`:`Custom CLI`}_currentItem(e){if(!e||!Array.isArray(e.items))return null;let t=e.items.filter(e=>e.status===`running`);return t.find(e=>e.parent_id)||t[0]||null}_shortModel(e){let t=String(e||``),n=t.split(/[\\/]/).pop()||t;return n.length>24?n.slice(0,23)+`…`:n}_durationOf(e){if(!e||!e.started_at)return null;let t=new Date(e.started_at).getTime(),n=e.finished_at?new Date(e.finished_at).getTime():this.now;return Number.isNaN(t)||Number.isNaN(n)?null:Math.max(0,n-t)}_taskElapsed(e){let t=e.started_at||e.created_at;if(!t)return``;let n=e.finished_at?new Date(e.finished_at).getTime():this.now,r=new Date(t).getTime();return Number.isNaN(r)||Number.isNaN(n)?``:_(Math.max(0,n-r))}_formatApprovalDetail(e){let t=e.tool_name||`tool`,n=e.arguments&&typeof e.arguments==`object`?e.arguments:{},r=``;if(t===`run_command`)r=String(n.command||e.summary||``);else if(t===`write_file`)r=`Path: `+String(n.path||``)+`
+  `,S);h([e({type:String})],T.prototype,`engineLabel`,void 0),h([e({type:Boolean})],T.prototype,`showLlamaLogs`,void 0),h([a()],T.prototype,`logs`,void 0),h([a()],T.prototype,`partialLines`,void 0),h([a()],T.prototype,`run`,void 0),h([a()],T.prototype,`runState`,void 0),h([a()],T.prototype,`context`,void 0),h([a()],T.prototype,`showTime`,void 0),h([a()],T.prototype,`wrap`,void 0),h([a()],T.prototype,`autoScroll`,void 0),h([a()],T.prototype,`pinned`,void 0),h([a()],T.prototype,`unseen`,void 0),h([a()],T.prototype,`clearedCount`,void 0),h([a()],T.prototype,`hiddenPartials`,void 0),h([a()],T.prototype,`llamaPinned`,void 0),h([a()],T.prototype,`llamaUnseen`,void 0),h([a()],T.prototype,`llamaScrollPending`,void 0),h([a()],T.prototype,`now`,void 0),T=h([c(`terminal-view`)],T);var E,D={stop:`<rect x="6" y="6" width="12" height="12" rx="2.6" fill="currentColor" stroke="none"/>`,refresh:`<path d="M20 11.5a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5.2h-5.2"/>`,history:`<path d="M3 12a9 9 0 1 0 2.6-6.3"/><path d="M3 4.5V9h4.5"/><path d="M12 8v4.5l3 1.8"/>`},O=e=>y(e,D),k={preview:`Preview`,opencode:`OpenCode`,cli:`Custom CLI`,local:`llama.cpp`,api:`Local API`},A=(E=class extends _{constructor(...e){super(...e),this.now=Date.now(),this.settings={},this.showLlamaLogs=!0,this.llama={},this.llamaLastLog=``,this.plugins=[],this.taskOutputTaskId=null,this.switchingLlama=!1,this.retryWhole=x(`hr-retry-whole`,`0`)===`1`,this.offs=[],this.lastActiveItemId=null}connectedCallback(){super.connectedCallback(),this.unsubscribe=d.subscribe(()=>this.requestUpdate()),this.offs.push(i.on(`llama`,e=>{this.llama=e&&typeof e==`object`?e:{}})),this.offs.push(i.on(`llama_log`,e=>{e&&e.text!=null&&(this.llamaLastLog=String(e.text))})),this.timer=window.setInterval(()=>{let e=d.get(),t=e.state===`running`||e.state===`stopping`,n=e.tasks.some(e=>e.status===`running`||e.status===`waiting`);(t||n)&&(this.now=Date.now())},1e3),this._loadInitial()}disconnectedCallback(){super.disconnectedCallback(),this.unsubscribe?.(),this.unsubscribe=void 0,this.timer&&=(window.clearInterval(this.timer),void 0);for(let e of this.offs)try{e()}catch{}this.offs=[]}async _loadInitial(){let[e,t,n]=await Promise.allSettled([s.getSettingsValues(),s.getLlamaStatus(),s.getPlugins()]);if(e.status===`fulfilled`){this.settings=e.value||{};let t=this.settings.llama_log_window;this.showLlamaLogs=t==null||![`0`,``,`false`,`no`,`off`].includes(String(t).trim().toLowerCase())}t.status===`fulfilled`&&(this.llama=t.value||{}),n.status===`fulfilled`&&(this.plugins=Array.isArray(n.value?.plugins)?n.value.plugins:[]),d.get().seenSnapshot||await p.refreshSnapshot(),await p.refreshTasks()}updated(){let e=d.get().run,t=this._currentItem(e);if(t&&this.lastActiveItemId!==t.id){this.lastActiveItemId=t.id;let e=this.shadowRoot?.querySelector(`#runItems`),n=this.shadowRoot?.querySelector(`#runItems [data-item-id="${t.id}"]`);if(e&&n){let t=e.getBoundingClientRect(),r=n.getBoundingClientRect();(r.top<t.top||r.bottom>t.bottom)&&(e.scrollTop+=r.top-t.top-(e.clientHeight-r.height)/2)}}else e||(this.lastActiveItemId=null)}_engineLabel(e){if(!e)return`—`;if(k[e])return k[e];let t=this.plugins.find(t=>t.kind===`provider`&&t.id===e);return t?t.name:e}_runEngineLabel(e){if(!e)return`—`;if(e.engine)return this._engineLabel(e.engine);let t=String(e.command_template||``);return t.startsWith(`OpenCode`)?`OpenCode`:t.startsWith(`llama.cpp`)?`llama.cpp`:t.startsWith(`Local API`)?`Local API`:`Custom CLI`}_currentItem(e){if(!e||!Array.isArray(e.items))return null;let t=e.items.filter(e=>e.status===`running`);return t.find(e=>e.parent_id)||t[0]||null}_shortModel(e){let t=String(e||``),n=t.split(/[\\/]/).pop()||t;return n.length>24?n.slice(0,23)+`…`:n}_durationOf(e){if(!e||!e.started_at)return null;let t=new Date(e.started_at).getTime(),n=e.finished_at?new Date(e.finished_at).getTime():this.now;return Number.isNaN(t)||Number.isNaN(n)?null:Math.max(0,n-t)}_taskElapsed(e){let t=e.started_at||e.created_at;if(!t)return``;let n=e.finished_at?new Date(e.finished_at).getTime():this.now,r=new Date(t).getTime();return Number.isNaN(r)||Number.isNaN(n)?``:v(Math.max(0,n-r))}_formatApprovalDetail(e){let t=e.tool_name||`tool`,n=e.arguments&&typeof e.arguments==`object`?e.arguments:{},r=``;if(t===`run_command`)r=String(n.command||e.summary||``);else if(t===`write_file`)r=`Path: `+String(n.path||``)+`
 
 `+String(n.content||``);else if(t===`edit_file`)r=`Path: `+String(n.path||``)+`
 
@@ -403,7 +403,7 @@ import{$ as e,B as t,F as n,I as r,J as i,Q as a,V as o,Z as s,et as c,f as l,m 
 
 +++ new +++
 `+String(n.new_text||``);else try{r=JSON.stringify(n,null,2)}catch{r=String(n)}return r.length>8e3&&(r=r.slice(0,8e3)+`
-…`),r}_approvalVerdict(e,t){if(!e)return null;let n=t.pendingReview;return!n||n.approval_id!==e.id||!n.verdict?null:n.verdict}_verdictLabel(e){return{allow:`Review says: safe to allow`,deny:`Review says: do not run`,escalate:`Review says: your call`}[String(e.decision||``)]||`Review verdict`}_verdictClass(e){let t=String(e.decision||``);return t===`allow`||t===`deny`||t===`escalate`?`is-`+t:``}_verdictMeta(e){return[e.risk+` risk`,e.confidence+` confidence`,e.source===`model`?`local model`:`deterministic judge`].join(` · `)}async _stopRun(){u.get().busy.stop||(await f.stopRun()?v(`Stopping the run…`,`info`):v(u.get().lastError||`Could not stop the run.`,`error`))}async _rerun(){let e=u.get().run;if(!e||!Array.isArray(e.items)||!e.items.length)return;let t=[...new Set(e.items.filter(e=>!e.parent_id).map(e=>e.filename))];if(!t.length)return;let n=new Set;try{let e=await i.getQueue();n=new Set((e.items||[]).map(e=>e.filename))}catch{n=new Set}let r=t.filter(e=>n.has(e));r.length?(r.length<t.length&&v(t.length-r.length+` missing file(s) will be skipped.`,`info`),await f.startRun(r)||v(u.get().lastError||`Could not start the run.`,`error`)):v(`Those handoff files are no longer in the folder.`,`error`)}async _retryFailed(){let e=u.get().run;e&&(l(e).length?await f.retryFailed(this.retryWhole)||v(u.get().lastError||`Could not retry the run.`,`error`):v(`There are no failed handoffs to retry.`,`info`))}_onRetryWholeChange(e){this.retryWhole=e.target.checked,b(`hr-retry-whole`,this.retryWhole?`1`:`0`)}_goHistory(){this.dispatchEvent(new CustomEvent(`navigate-tab`,{detail:`history`,bubbles:!0,composed:!0}))}async _decideApproval(e){await f.decideApproval(e)||v(u.get().lastError||`Could not answer the approval.`,`error`)}async _showTaskOutput(e){this.taskOutputTaskId=e,await f.loadTaskOutput(e,{offset:0})||v(u.get().lastError||`Could not load task output.`,`error`)}async _refreshTaskOutput(){this.taskOutputTaskId&&(await f.loadTaskOutput(this.taskOutputTaskId,{offset:0})||v(u.get().lastError||`Could not load task output.`,`error`))}_closeTaskOutput(){this.taskOutputTaskId=null}async _stopTask(e){let t=await f.stopTask(e);v(t?`Stopping background task…`:u.get().lastError||`Could not stop the task.`,t?`info`:`error`)}async _toggleLlama(){if(this.switchingLlama)return;let e=String(this.llama?.state||`stopped`),t=e===`running`||e===`loading`||e===`stopping`;this.switchingLlama=!0;try{if(t){let e=await i.llamaStop();e&&(this.llama=e),v(`Stopping the local model…`,`info`)}else{let e=await i.llamaStart(String(this.settings.model_path||``));e?.status&&(this.llama=e.status),v(`Loading the local model…`,`info`)}}catch(e){v(e?.message||`Could not control the local model.`,`error`)}finally{this.switchingLlama=!1}}_renderApproval(e){let t=e.pendingApproval;if(!t)return d`<section class="card approval-banner" id="approvalBanner" hidden aria-live="assertive"></section>`;let n=t.tool_name||`tool`,r=this._approvalVerdict(t,e),i=!!e.busy.approval;return d`
+…`),r}_approvalVerdict(e,t){if(!e)return null;let n=t.pendingReview;return!n||n.approval_id!==e.id||!n.verdict?null:n.verdict}_verdictLabel(e){return{allow:`Review says: safe to allow`,deny:`Review says: do not run`,escalate:`Review says: your call`}[String(e.decision||``)]||`Review verdict`}_verdictClass(e){let t=String(e.decision||``);return t===`allow`||t===`deny`||t===`escalate`?`is-`+t:``}_verdictMeta(e){return[e.risk+` risk`,e.confidence+` confidence`,e.source===`model`?`local model`:`deterministic judge`].join(` · `)}async _stopRun(){d.get().busy.stop||(await p.stopRun()?m(`Stopping the run…`,`info`):m(d.get().lastError||`Could not stop the run.`,`error`))}async _rerun(){let e=d.get().run;if(!e||!Array.isArray(e.items)||!e.items.length)return;let t=[...new Set(e.items.filter(e=>!e.parent_id).map(e=>e.filename))];if(!t.length)return;let n=new Set;try{let e=await s.getQueue();n=new Set((e.items||[]).map(e=>e.filename))}catch{n=new Set}let r=t.filter(e=>n.has(e));r.length?(r.length<t.length&&m(t.length-r.length+` missing file(s) will be skipped.`,`info`),await p.startRun(r)||m(d.get().lastError||`Could not start the run.`,`error`)):m(`Those handoff files are no longer in the folder.`,`error`)}async _retryFailed(){let e=d.get().run;e&&(f(e).length?await p.retryFailed(this.retryWhole)||m(d.get().lastError||`Could not retry the run.`,`error`):m(`There are no failed handoffs to retry.`,`info`))}_onRetryWholeChange(e){this.retryWhole=e.target.checked,b(`hr-retry-whole`,this.retryWhole?`1`:`0`)}_goHistory(){this.dispatchEvent(new CustomEvent(`navigate-tab`,{detail:`history`,bubbles:!0,composed:!0}))}async _decideApproval(e){await p.decideApproval(e)||m(d.get().lastError||`Could not answer the approval.`,`error`)}async _showTaskOutput(e){this.taskOutputTaskId=e,await p.loadTaskOutput(e,{offset:0})||m(d.get().lastError||`Could not load task output.`,`error`)}async _refreshTaskOutput(){this.taskOutputTaskId&&(await p.loadTaskOutput(this.taskOutputTaskId,{offset:0})||m(d.get().lastError||`Could not load task output.`,`error`))}_closeTaskOutput(){this.taskOutputTaskId=null}async _stopTask(e){let t=await p.stopTask(e);m(t?`Stopping background task…`:d.get().lastError||`Could not stop the task.`,t?`info`:`error`)}async _toggleLlama(){if(this.switchingLlama)return;let e=String(this.llama?.state||`stopped`),t=e===`running`||e===`loading`||e===`stopping`;this.switchingLlama=!0;try{if(t){let e=await s.llamaStop();e&&(this.llama=e),m(`Stopping the local model…`,`info`)}else{let e=await s.llamaStart(String(this.settings.model_path||``));e?.status&&(this.llama=e.status),m(`Loading the local model…`,`info`)}}catch(e){m(e?.message||`Could not control the local model.`,`error`)}finally{this.switchingLlama=!1}}_renderApproval(e){let t=e.pendingApproval;if(!t)return g`<section class="card approval-banner" id="approvalBanner" hidden aria-live="assertive"></section>`;let n=t.tool_name||`tool`,r=this._approvalVerdict(t,e),i=!!e.busy.approval;return g`
       <section class="card approval-banner" id="approvalBanner" aria-live="assertive">
         <div class="approval-head">
           <span class="status-dot is-warning" aria-hidden="true"></span>
@@ -416,13 +416,13 @@ import{$ as e,B as t,F as n,I as r,J as i,Q as a,V as o,Z as s,et as c,f as l,m 
         </div>
         <pre class="approval-args" id="approvalArgs">${this._formatApprovalDetail(t)}</pre>
         <div class="approval-verdict" id="approvalVerdict" ?hidden=${!r}>
-          ${r?d`
+          ${r?g`
                 <span class="approval-verdict-badge ${this._verdictClass(r)}" id="approvalVerdictBadge">${this._verdictLabel(r)}</span>
                 <div class="approval-verdict-body">
                   <p class="muted" id="approvalVerdictMeta">${this._verdictMeta(r)}</p>
                   <p id="approvalVerdictReason">${r.reason||``}</p>
                 </div>
-              `:g}
+              `:l}
         </div>
         <div class="approval-actions">
           <button
@@ -448,7 +448,7 @@ import{$ as e,B as t,F as n,I as r,J as i,Q as a,V as o,Z as s,et as c,f as l,m 
           >Allow</button>
         </div>
       </section>
-    `}_renderLlamaStrip(){let e=this.llama||{},t=String(e.state||`stopped`),r=this.settings.engine===`local`||u.get().run?.engine===`local`,i=t===`running`?`is-running`:t===`loading`?`is-loading`:t===`error`?`is-error`:``,a=t===`running`?`Local model ready`:t===`loading`?`Loading model…`:t===`error`?`Model error`:t===`stopping`?`Stopping model…`:`Local model idle`,o=this.llamaLastLog||e.message||n(this.settings.model_path)||`No model loaded`,s=t===`running`||t===`loading`||t===`stopping`;return d`
+    `}_renderLlamaStrip(){let e=this.llama||{},t=String(e.state||`stopped`),r=this.settings.engine===`local`||d.get().run?.engine===`local`,i=t===`running`?`is-running`:t===`loading`?`is-loading`:t===`error`?`is-error`:``,a=t===`running`?`Local model ready`:t===`loading`?`Loading model…`:t===`error`?`Model error`:t===`stopping`?`Stopping model…`:`Local model idle`,o=this.llamaLastLog||e.message||n(this.settings.model_path)||`No model loaded`,s=t===`running`||t===`loading`||t===`stopping`;return g`
       <div class="llama-strip" id="llamaStrip" ?hidden=${!r}>
         <div class="llama-strip-main">
           <span class="status-dot ${i}" id="llamaDot"></span>
@@ -466,41 +466,41 @@ import{$ as e,B as t,F as n,I as r,J as i,Q as a,V as o,Z as s,et as c,f as l,m 
           @click=${this._toggleLlama}
         >${s?`Stop model`:`Start model`}</button>
       </div>
-    `}_renderRunItemRow(e,t,n,r){let i=e.status,a=i===`running`||i===`waiting_on_tasks`?d`<span class="mini-spinner"></span>`:d`<span
+    `}_renderRunItemRow(e,t,n,r){let i=e.status,a=i===`running`||i===`waiting_on_tasks`?g`<span class="mini-spinner"></span>`:g`<span
           class="status-dot ${i===`success`?`is-running`:i===`failed`?`is-error`:``}"
-        ></span>`,o=``;if(e.started_at&&e.finished_at){let t=new Date(e.started_at).getTime(),n=new Date(e.finished_at).getTime();!Number.isNaN(t)&&!Number.isNaN(n)&&(o=` · `+_(n-t))}let s=e.note&&i!==`success`?String(e.note):``,c=!!s&&(i===`skipped`||i===`cancelled`),l=t?(e.step_index||0)+`/`+n+` · `+(e.title||e.filename):e.filename,u=!(!r||r.id!==e.id||!t&&n!==0);return d`
+        ></span>`,o=``;if(e.started_at&&e.finished_at){let t=new Date(e.started_at).getTime(),n=new Date(e.finished_at).getTime();!Number.isNaN(t)&&!Number.isNaN(n)&&(o=` · `+v(n-t))}let s=e.note&&i!==`success`?String(e.note):``,c=!!s&&(i===`skipped`||i===`cancelled`),f=t?(e.step_index||0)+`/`+n+` · `+(e.title||e.filename):e.filename,u=!(!r||r.id!==e.id||!t&&n!==0);return g`
       <div
         class="run-item ${t?`is-substep`:``} is-${i}"
         data-item-id=${e.id}
-        aria-current=${u?`step`:g}
+        aria-current=${u?`step`:l}
         title=${e.note||``}
       >
         ${a}
-        <span class="run-item-name">${l}</span>
-        ${e.kind===`action`?d`<span class="run-item-badge is-action">Action</span>`:g}
-        ${!t&&n?d`<span class="run-item-badge">${n} step${n===1?``:`s`}</span>`:g}
-        ${e.model?d`<span class="run-item-model" title=${e.model}>${this._shortModel(e.model)}</span>`:g}
-        ${s?d`<span class="run-item-note" title=${s}>${s}</span>`:g}
+        <span class="run-item-name">${f}</span>
+        ${e.kind===`action`?g`<span class="run-item-badge is-action">Action</span>`:l}
+        ${!t&&n?g`<span class="run-item-badge">${n} step${n===1?``:`s`}</span>`:l}
+        ${e.model?g`<span class="run-item-model" title=${e.model}>${this._shortModel(e.model)}</span>`:l}
+        ${s?g`<span class="run-item-note" title=${s}>${s}</span>`:l}
         <span class="run-item-state">
           ${c?``:i+o}
         </span>
       </div>
-    `}_renderRunItems(e,t){if(!e||!Array.isArray(e.items)||!e.items.length)return d`<div class="run-item"><span class="run-item-name muted">No steps yet</span></div>`;let n=e.items.filter(e=>!e.parent_id),r=new Map;for(let t of e.items)if(t.parent_id!=null){let e=r.get(t.parent_id)||[];e.push(t),r.set(t.parent_id,e)}return n.map(e=>{let n=r.get(e.id)||[];return d`
+    `}_renderRunItems(e,t){if(!e||!Array.isArray(e.items)||!e.items.length)return g`<div class="run-item"><span class="run-item-name muted">No steps yet</span></div>`;let n=e.items.filter(e=>!e.parent_id),r=new Map;for(let t of e.items)if(t.parent_id!=null){let e=r.get(t.parent_id)||[];e.push(t),r.set(t.parent_id,e)}return n.map(e=>{let n=r.get(e.id)||[];return g`
         ${this._renderRunItemRow(e,!1,n.length,t)}
         ${n.map(e=>this._renderRunItemRow(e,!0,n.length,t))}
-      `})}_renderTaskRow(e){let t=e.status,n=t===`running`||t===`waiting`,r=n?d`<span class="mini-spinner"></span>`:d`<span
+      `})}_renderTaskRow(e){let t=e.status,n=t===`running`||t===`waiting`,r=n?g`<span class="mini-spinner"></span>`:g`<span
           class="status-dot ${t===`success`?`is-running`:t===`failed`||t===`interrupted`?`is-error`:``}"
-        ></span>`,i=this._taskElapsed(e);return d`
+        ></span>`,i=this._taskElapsed(e);return g`
       <div class="run-task is-${t}" data-task-id=${e.id}>
         ${r}
         <span class="run-task-name" title=${e.title||e.id}>${e.title||e.id}</span>
         <span class="run-task-state">${t}${i?` · `+i:``}</span>
         <span class="run-task-actions">
           <button class="term-tool" type="button" @click=${()=>this._showTaskOutput(e.id)}>Output</button>
-          ${n?d`<button class="term-tool is-danger" type="button" @click=${()=>this._stopTask(e.id)}>Stop</button>`:g}
+          ${n?g`<button class="term-tool is-danger" type="button" @click=${()=>this._stopTask(e.id)}>Stop</button>`:l}
         </span>
       </div>
-    `}_renderTaskOutput(e){let t=this.taskOutputTaskId,n=t?e.tasks.find(e=>e.id===t):null,r=t?e.taskOutputs[t]||`(no output yet)`:``;return d`
+    `}_renderTaskOutput(e){let t=this.taskOutputTaskId,n=t?e.tasks.find(e=>e.id===t):null,r=t?e.taskOutputs[t]||`(no output yet)`:``;return g`
       <div class="task-output" id="taskOutput" ?hidden=${!t}>
         <div class="task-output-head">
           <strong id="taskOutputTitle">
@@ -513,12 +513,12 @@ import{$ as e,B as t,F as n,I as r,J as i,Q as a,V as o,Z as s,et as c,f as l,m 
         </div>
         <pre id="taskOutputText">${r}</pre>
       </div>
-    `}render(){let e=u.get(),n=e.run,r=e.state,i=r===`running`||r===`stopping`,a=this._currentItem(n),o=i?r===`stopping`?`stopping`:`running`:n?n.status:`idle`,s=o.charAt(0).toUpperCase()+o.slice(1),c=i?o===`stopping`?`is-stopping`:`is-running`:n?`is-`+n.status:``,f=this._durationOf(n),p=this._runEngineLabel(n),m=`No active run`,h=`Start the queue and every handoff will stream here.`;if(n){m=i?a?a.filename:r===`stopping`?`Stopping…`:`Starting…`:`Run #`+n.id;let t=n.completed_steps??n.completed_items??0,o=n.total_steps??n.total_items??0,s=n.completed_items??0,c=n.total_items??0,l=n.total_steps!=null&&n.total_steps!==n.total_items,u=(e.tasks||[]).filter(e=>e.status===`running`||e.status===`waiting`),d=Array.isArray(n.items)&&n.items.some(e=>e.status===`waiting_on_tasks`);h=i?d&&u.length?`Agent finished · waiting for `+u.length+` background task`+(u.length===1?``:`s`)+`.`:l?`Working through `+t+` of `+o+` steps · `+s+` of `+c+` files.`:`Working through `+s+` of `+c+` handoffs.`:n.status===`success`?`Everything finished cleanly.`:n.status===`cancelled`?`Stopped before the queue finished.`:n.status===`failed`?`One or more handoffs failed. Open history for the full output.`:`Run finished.`}let v=`Start the queue and every handoff will stream here.`;i&&n?v=`Running `+(n.completed_items||0)+` of `+n.total_items+(a?` · `+a.filename:` · preparing`):n&&(v=`Last run #`+n.id+` · `+n.status+` · `+_(f)+(n.runner_name?` · `+n.runner_name:``));let y=n?n.completed_steps??n.completed_items??0:0,b=n?n.total_steps??n.total_items??0:0,x=b?Math.min(100,Math.round(y/b*100)):0,S=i?a?a.filename:`…`:`—`,C=l(n).length,w=(e.context||{}).kv_cache_pct,T=w!=null&&Number.isFinite(Number(w)),E=T?Math.max(0,Math.min(100,Number(w))):0,D=e.tasks||[],k=D.filter(e=>e.status===`running`||e.status===`waiting`).length;return d`
+    `}render(){let e=d.get(),n=e.run,r=e.state,i=r===`running`||r===`stopping`,a=this._currentItem(n),o=i?r===`stopping`?`stopping`:`running`:n?n.status:`idle`,s=o.charAt(0).toUpperCase()+o.slice(1),c=i?o===`stopping`?`is-stopping`:`is-running`:n?`is-`+n.status:``,u=this._durationOf(n),p=this._runEngineLabel(n),m=`No active run`,h=`Start the queue and every handoff will stream here.`;if(n){m=i?a?a.filename:r===`stopping`?`Stopping…`:`Starting…`:`Run #`+n.id;let t=n.completed_steps??n.completed_items??0,o=n.total_steps??n.total_items??0,s=n.completed_items??0,c=n.total_items??0,f=n.total_steps!=null&&n.total_steps!==n.total_items,u=(e.tasks||[]).filter(e=>e.status===`running`||e.status===`waiting`),d=Array.isArray(n.items)&&n.items.some(e=>e.status===`waiting_on_tasks`);h=i?d&&u.length?`Agent finished · waiting for `+u.length+` background task`+(u.length===1?``:`s`)+`.`:f?`Working through `+t+` of `+o+` steps · `+s+` of `+c+` files.`:`Working through `+s+` of `+c+` handoffs.`:n.status===`success`?`Everything finished cleanly.`:n.status===`cancelled`?`Stopped before the queue finished.`:n.status===`failed`?`One or more handoffs failed. Open history for the full output.`:`Run finished.`}let _=`Start the queue and every handoff will stream here.`;i&&n?_=`Running `+(n.completed_items||0)+` of `+n.total_items+(a?` · `+a.filename:` · preparing`):n&&(_=`Last run #`+n.id+` · `+n.status+` · `+v(u)+(n.runner_name?` · `+n.runner_name:``));let y=n?n.completed_steps??n.completed_items??0:0,b=n?n.total_steps??n.total_items??0:0,x=b?Math.min(100,Math.round(y/b*100)):0,S=i?a?a.filename:`…`:`—`,C=f(n).length,w=(e.context||{}).kv_cache_pct,T=w!=null&&Number.isFinite(Number(w)),E=T?Math.max(0,Math.min(100,Number(w))):0,D=e.tasks||[],k=D.filter(e=>e.status===`running`||e.status===`waiting`).length;return g`
       <div class="page-head">
         <div>
           <p class="eyebrow">Runner</p>
           <h1>Live output</h1>
-          <p class="page-sub" id="runnerHeadSub">${v}</p>
+          <p class="page-sub" id="runnerHeadSub">${_}</p>
         </div>
         <div class="page-head-actions">
           <button
@@ -554,7 +554,7 @@ import{$ as e,B as t,F as n,I as r,J as i,Q as a,V as o,Z as s,et as c,f as l,m 
         <section class="card run-card">
           <div class="run-head">
             <span class="pill ${c}" id="runPill">${s}</span>
-            <span class="mono muted" id="runElapsed">${t(f)}</span>
+            <span class="mono muted" id="runElapsed">${t(u)}</span>
           </div>
           <h2 id="runTitle">${m}</h2>
           <p class="muted" id="runSubtitle">${h}</p>
@@ -576,14 +576,14 @@ import{$ as e,B as t,F as n,I as r,J as i,Q as a,V as o,Z as s,et as c,f as l,m 
               <span>Engine</span>
               <strong id="runEngine">${p}</strong>
             </div>
-            ${n?.runner_name?d`<div>
+            ${n?.runner_name?g`<div>
                   <span>Runner</span>
                   <strong id="runRunner">${n.runner_name}</strong>
-                </div>`:g}
-            ${T?d`<div id="runKvStat" title=${`llama.cpp KV cache ${Number(w).toFixed(1)}% full`}>
+                </div>`:l}
+            ${T?g`<div id="runKvStat" title=${`llama.cpp KV cache ${Number(w).toFixed(1)}% full`}>
                   <span>KV cache</span>
                   <strong id="runKv">${Math.round(E)}%</strong>
-                </div>`:g}
+                </div>`:l}
           </div>
 
           <div class="run-controls">
@@ -632,7 +632,7 @@ import{$ as e,B as t,F as n,I as r,J as i,Q as a,V as o,Z as s,et as c,f as l,m 
           ></terminal-view>
         </section>
       </div>
-    `}},E.styles=h`
+    `}},E.styles=u`
     :host {
       display: block;
       max-width: 1140px;
@@ -1146,4 +1146,4 @@ import{$ as e,B as t,F as n,I as r,J as i,Q as a,V as o,Z as s,et as c,f as l,m 
       .card { padding: 18px; }
       .terminal-card { padding: 0; }
     }
-  `,E);m([s()],A.prototype,`now`,void 0),m([s()],A.prototype,`settings`,void 0),m([s()],A.prototype,`showLlamaLogs`,void 0),m([s()],A.prototype,`llama`,void 0),m([s()],A.prototype,`llamaLastLog`,void 0),m([s()],A.prototype,`plugins`,void 0),m([s()],A.prototype,`taskOutputTaskId`,void 0),m([s()],A.prototype,`switchingLlama`,void 0),m([s()],A.prototype,`retryWhole`,void 0),A=m([e(`runner-panel`)],A);export{A as RunnerPanel};
+  `,E);h([a()],A.prototype,`now`,void 0),h([a()],A.prototype,`settings`,void 0),h([a()],A.prototype,`showLlamaLogs`,void 0),h([a()],A.prototype,`llama`,void 0),h([a()],A.prototype,`llamaLastLog`,void 0),h([a()],A.prototype,`plugins`,void 0),h([a()],A.prototype,`taskOutputTaskId`,void 0),h([a()],A.prototype,`switchingLlama`,void 0),h([a()],A.prototype,`retryWhole`,void 0),A=h([c(`runner-panel`)],A);export{A as RunnerPanel};

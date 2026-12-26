@@ -4,6 +4,7 @@ import { sharedStyles } from './styles/shared';
 import { api } from './services/api';
 import { setDiagnosticsEnabled, trackTab } from './services/diagnostics';
 import { appEvents } from './services/sse';
+import { toast } from './services/toast';
 import { resetClientStores } from './state/reset';
 
 type Tab = 'queue' | 'runner' | 'history' | 'models' | 'performance' | 'settings';
@@ -132,14 +133,27 @@ export class AppShell extends LitElement {
   private lastHandledHash = '';
   private routeReady = false;
   private _loadedPanels = new Set<Tab>();
+  private _navSeq = 0;
 
-  private async _ensurePanel(tab: Tab): Promise<void> {
-    if (this._loadedPanels.has(tab)) return;
-    await PANEL_LOADERS[tab]();
+  /**
+   * Load a panel's chunk on first use. Returns false (and toasts) when the
+   * chunk cannot be fetched, so callers abort the navigation and the user
+   * stays on the current tab with a working retry on the next click.
+   */
+  private async _ensurePanel(tab: Tab): Promise<boolean> {
+    if (this._loadedPanels.has(tab)) return true;
+    try {
+      await PANEL_LOADERS[tab]();
+    } catch {
+      toast(`Could not load the ${tab} panel. Check your connection and try again.`, 'error');
+      this.requestUpdate();
+      return false;
+    }
     this._loadedPanels.add(tab);
     // The tab may already be current (initial route), so ask for a render
     // rather than relying on the tab state change to trigger one.
     this.requestUpdate();
+    return true;
   }
 
   connectedCallback() {
@@ -263,6 +277,7 @@ export class AppShell extends LitElement {
   };
 
   private async _syncFromLocation() {
+    const seq = ++this._navSeq;
     const parsed = this._parseHash();
     let route: RouteTarget =
       parsed.tab === 'performance' && !this.perfEnabled
@@ -279,10 +294,12 @@ export class AppShell extends LitElement {
       this.lastHandledHash = current;
       return;
     }
+    if (seq !== this._navSeq) return;
+    if (!(await this._ensurePanel(route.tab))) return;
+    if (seq !== this._navSeq) return;
     if (hash !== window.location.hash) {
       window.history.replaceState({}, '', hash);
     }
-    await this._ensurePanel(route.tab);
     this._applyRoute(route);
   }
 
@@ -300,6 +317,9 @@ export class AppShell extends LitElement {
       parsed.tab === 'performance' && !this.perfEnabled
         ? { tab: 'queue' }
         : parsed;
+    // Even if the initial panel chunk fails, still become route-ready and
+    // apply the route: the shell/nav stay usable and the next navigation
+    // retries the load (see _ensurePanel).
     await this._ensurePanel(route.tab);
     this._applyRoute(route);
     this.routeReady = true;
@@ -375,9 +395,11 @@ export class AppShell extends LitElement {
   }
 
   async _select(target: string | RouteTarget) {
+    const seq = ++this._navSeq;
     let route = this._targetToRoute(target);
     if (route.tab === 'performance' && !this.perfEnabled) route = { tab: 'queue' };
     if (!(await this._confirmLeaveSettings(route.tab))) return;
+    if (seq !== this._navSeq) return;
     const hash = this._hashFor(route);
     const currentHash = this._hashFor({
       tab: this.tab,
@@ -388,7 +410,8 @@ export class AppShell extends LitElement {
       route.tab === this.tab &&
       (route.tab !== 'settings' || route.section === this.settingsSection) &&
       (route.tab !== 'history' || (route.runId ?? null) === (this.historyRunId ?? null));
-    await this._ensurePanel(route.tab);
+    if (!(await this._ensurePanel(route.tab))) return;
+    if (seq !== this._navSeq) return;
     this._applyRoute(route);
     if (hash !== window.location.hash) {
       window.history.pushState({ tab: route.tab }, '', hash);

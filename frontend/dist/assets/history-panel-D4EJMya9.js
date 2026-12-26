@@ -1,6 +1,6 @@
-import{$ as e,A as t,G as n,I as r,M as i,N as a,O,P as s,Q as c,U as l,Z as u,et as d,f,j as _,k as h,m,nt as g,p,r as v,rt as y,tt as b,z as x}from"./index-BLanxqHC.js";import{t as S}from"./toast-YjA_9LuT.js";var C,w={preview:`Preview`,opencode:`OpenCode`,cli:`Custom CLI`,local:`llama.cpp`,api:`Local API`};function T(e){if(!e)return`—`;if(e.engine)return w[e.engine]||e.engine;let t=String(e.command_template||``);return t.startsWith(`OpenCode`)?`OpenCode`:t.startsWith(`llama.cpp`)?`llama.cpp`:t.startsWith(`Local API`)?`Local API`:t.startsWith(`Preview`)?`Preview`:`Custom CLI`}function E(e){let t=T(e),n=[];return e.runner_name&&n.push(e.runner_name),n.push(t),e.command_template&&!String(e.command_template).startsWith(t)&&n.push(String(e.command_template)),n.filter(Boolean).join(` · `)}function D(e,t,n=`text/plain;charset=utf-8`){let r=new Blob([t],{type:n}),i=URL.createObjectURL(r),a=document.createElement(`a`);a.href=i,a.download=e,document.body.appendChild(a),a.click(),a.remove(),window.setTimeout(()=>URL.revokeObjectURL(i),1e3)}var o=(C=class extends d{constructor(...e){super(...e),this.initialRunId=null,this.openItemIds=new Set,this.hideLlamaLogs=!1,this.retryWhole=!1,this.now=Date.now(),this.lastRouteRunId=void 0,this.onWindowKeyDown=e=>{e.key===`Escape`&&i.get().detailRunId!=null&&this.closeDetail()}}connectedCallback(){super.connectedCallback(),this.unsubscribeHistory=i.subscribe(()=>this.requestUpdate()),this.unsubscribeRunner=m.subscribe(()=>this.requestUpdate()),window.addEventListener(`keydown`,this.onWindowKeyDown),this.timer=window.setInterval(()=>{let e=m.get();(e.state===`running`||e.state===`stopping`)&&(this.now=Date.now())},1e3)}disconnectedCallback(){super.disconnectedCallback(),this.unsubscribeHistory?.(),this.unsubscribeRunner?.(),window.removeEventListener(`keydown`,this.onWindowKeyDown),this.timer&&=(window.clearInterval(this.timer),void 0)}async firstUpdated(){await t.loadHistory(),await this.syncRoute(this.initialRunId)}updated(e){e.has(`initialRunId`)&&this.syncRoute(this.initialRunId)}async syncRoute(e){let n=e??null;this.lastRouteRunId!==n&&(this.lastRouteRunId=n,n==null?(i.get().detailRunId!=null&&t.closeRunDetail(),this.openItemIds=new Set):i.get().detailRunId===n&&i.get().detail||this.openDetail(n,!1))}isRunningActive(){let e=m.get();return e.state===`running`||e.state===`stopping`}runIsActive(e){let t=m.get();return(t.state===`running`||t.state===`stopping`)&&t.run?.id===e}duration(e){if(!e)return null;if(e.started_at&&!e.finished_at){let t=new Date(e.started_at).getTime();if(!Number.isNaN(t))return Math.max(0,this.now-t)}return s(e)}async openDetail(e,n=!0){if(this.openItemIds=new Set,this.hideLlamaLogs=!1,n){this.lastRouteRunId=e;let t=`#history/${e}`;window.location.hash!==t&&window.history.pushState({tab:`history`,runId:e},``,t)}await t.loadRunDetail(e,{lazy:!0});let r=i.get().detail;if(!r||r.id!==e)return;let a=(r.items||[]).filter(e=>e.status===`failed`);this.openItemIds=new Set(a.map(e=>e.id)),await Promise.all(a.map(e=>t.loadItemLogs(r.id,e.id)))}closeDetail(){t.closeRunDetail(),this.openItemIds=new Set,this.lastRouteRunId=null,window.location.hash.startsWith(`#history/`)&&window.history.replaceState({tab:`history`},``,`#history`)}newCounts(e){return _(e)}renderFilters(e){let n=this.newCounts(e.runs),r=[[`all`,`All`,n.all],[`success`,`Success`,n.success],[`failed`,`Failed`,n.failed],[`cancelled`,`Cancelled`,n.cancelled]];return g`
+import{$ as e,A as t,G as n,I as r,M as i,N as a,O,P as s,Q as c,U as l,et as u,f,it as d,j as _,k as h,m,nt as g,p,q as v,r as y,rt as b,tt as x,z as S}from"./index-BM95c7ys.js";var C,w={preview:`Preview`,opencode:`OpenCode`,cli:`Custom CLI`,local:`llama.cpp`,api:`Local API`};function T(e){if(!e)return`—`;if(e.engine)return w[e.engine]||e.engine;let t=String(e.command_template||``);return t.startsWith(`OpenCode`)?`OpenCode`:t.startsWith(`llama.cpp`)?`llama.cpp`:t.startsWith(`Local API`)?`Local API`:t.startsWith(`Preview`)?`Preview`:`Custom CLI`}function E(e){let t=T(e),n=[];return e.runner_name&&n.push(e.runner_name),n.push(t),e.command_template&&!String(e.command_template).startsWith(t)&&n.push(String(e.command_template)),n.filter(Boolean).join(` · `)}function D(e,t,n=`text/plain;charset=utf-8`){let r=new Blob([t],{type:n}),i=URL.createObjectURL(r),a=document.createElement(`a`);a.href=i,a.download=e,document.body.appendChild(a),a.click(),a.remove(),window.setTimeout(()=>URL.revokeObjectURL(i),1e3)}var o=(C=class extends x{constructor(...e){super(...e),this.initialRunId=null,this.openItemIds=new Set,this.hideLlamaLogs=!1,this.retryWhole=!1,this.now=Date.now(),this.lastRouteRunId=void 0,this.onWindowKeyDown=e=>{e.key===`Escape`&&i.get().detailRunId!=null&&this.closeDetail()}}connectedCallback(){super.connectedCallback(),this.unsubscribeHistory=i.subscribe(()=>this.requestUpdate()),this.unsubscribeRunner=m.subscribe(()=>this.requestUpdate()),window.addEventListener(`keydown`,this.onWindowKeyDown),this.timer=window.setInterval(()=>{let e=m.get();(e.state===`running`||e.state===`stopping`)&&(this.now=Date.now())},1e3)}disconnectedCallback(){super.disconnectedCallback(),this.unsubscribeHistory?.(),this.unsubscribeRunner?.(),window.removeEventListener(`keydown`,this.onWindowKeyDown),this.timer&&=(window.clearInterval(this.timer),void 0)}async firstUpdated(){await t.loadHistory(),await this.syncRoute(this.initialRunId)}updated(e){e.has(`initialRunId`)&&this.syncRoute(this.initialRunId)}async syncRoute(e){let n=e??null;this.lastRouteRunId!==n&&(this.lastRouteRunId=n,n==null?(i.get().detailRunId!=null&&t.closeRunDetail(),this.openItemIds=new Set):i.get().detailRunId===n&&i.get().detail||this.openDetail(n,!1))}isRunningActive(){let e=m.get();return e.state===`running`||e.state===`stopping`}runIsActive(e){let t=m.get();return(t.state===`running`||t.state===`stopping`)&&t.run?.id===e}duration(e){if(!e)return null;if(e.started_at&&!e.finished_at){let t=new Date(e.started_at).getTime();if(!Number.isNaN(t))return Math.max(0,this.now-t)}return s(e)}async openDetail(e,n=!0){if(this.openItemIds=new Set,this.hideLlamaLogs=!1,n){this.lastRouteRunId=e;let t=`#history/${e}`;window.location.hash!==t&&window.history.pushState({tab:`history`,runId:e},``,t)}await t.loadRunDetail(e,{lazy:!0});let r=i.get().detail;if(!r||r.id!==e)return;let a=(r.items||[]).filter(e=>e.status===`failed`);this.openItemIds=new Set(a.map(e=>e.id)),await Promise.all(a.map(e=>t.loadItemLogs(r.id,e.id)))}closeDetail(){t.closeRunDetail(),this.openItemIds=new Set,this.lastRouteRunId=null,window.location.hash.startsWith(`#history/`)&&window.history.replaceState({tab:`history`},``,`#history`)}newCounts(e){return _(e)}renderFilters(e){let n=this.newCounts(e.runs),r=[[`all`,`All`,n.all],[`success`,`Success`,n.success],[`failed`,`Failed`,n.failed],[`cancelled`,`Cancelled`,n.cancelled]];return b`
       <div class="filters" role="group" aria-label="Filter runs by status">
-        ${r.map(([n,r,i])=>g`
+        ${r.map(([n,r,i])=>b`
             <button
               class="filter-chip ${e.status===n?`is-active`:``}"
               type="button"
@@ -9,14 +9,14 @@ import{$ as e,A as t,G as n,I as r,M as i,N as a,O,P as s,Q as c,U as l,Z as u,e
             >${r} <span>${i}</span></button>
           `)}
       </div>
-    `}renderCounts(e){let t=Number(e.success_count||0),n=Number(e.failed_count||0),r=Number(e.cancelled_count||0),i=Number(e.skipped_count||0),a=Number(e.llama_errors||0),O=Number(e.llama_warnings||0);return g`
-      ${t?g`<span class="count-chip ok">${t} ok</span>`:b}
-      ${n?g`<span class="count-chip bad">${n} failed</span>`:b}
-      ${r?g`<span class="count-chip warn">${r} stopped</span>`:b}
-      ${i?g`<span class="count-chip">${i} skipped</span>`:b}
-      ${a?g`<span class="count-chip bad" title="llama.cpp errors">${a} llama error${a===1?``:`s`}</span>`:b}
-      ${O?g`<span class="count-chip warn" title="llama.cpp warnings">${O} llama warning${O===1?``:`s`}</span>`:b}
-    `}renderRow(e){let t=this.duration(e),r=(e.items||[]).filter(e=>e.status===`failed`).map(e=>e.note||`${e.filename} failed`).filter(Boolean),a=this.runIsActive(e.id);return g`
+    `}renderCounts(e){let t=Number(e.success_count||0),n=Number(e.failed_count||0),r=Number(e.cancelled_count||0),i=Number(e.skipped_count||0),a=Number(e.llama_errors||0),O=Number(e.llama_warnings||0);return b`
+      ${t?b`<span class="count-chip ok">${t} ok</span>`:g}
+      ${n?b`<span class="count-chip bad">${n} failed</span>`:g}
+      ${r?b`<span class="count-chip warn">${r} stopped</span>`:g}
+      ${i?b`<span class="count-chip">${i} skipped</span>`:g}
+      ${a?b`<span class="count-chip bad" title="llama.cpp errors">${a} llama error${a===1?``:`s`}</span>`:g}
+      ${O?b`<span class="count-chip warn" title="llama.cpp warnings">${O} llama warning${O===1?``:`s`}</span>`:g}
+    `}renderRow(e){let t=this.duration(e),r=(e.items||[]).filter(e=>e.status===`failed`).map(e=>e.note||`${e.filename} failed`).filter(Boolean),a=this.runIsActive(e.id);return b`
       <div
         class="history-row"
         data-run-id=${e.id}
@@ -33,11 +33,11 @@ import{$ as e,A as t,G as n,I as r,M as i,N as a,O,P as s,Q as c,U as l,Z as u,e
               Run #${e.id} <span>· ${e.total_items||e.item_count||0} file${(e.total_items||e.item_count||0)===1?``:`s`}</span>
             </div>
             <div class="history-sub" title=${E(e)}>${E(e)}</div>
-            ${r.length?g`<div class="failed-note" title=${r.join(`
-`)}>${r[0]}</div>`:b}
+            ${r.length?b`<div class="failed-note" title=${r.join(`
+`)}>${r[0]}</div>`:g}
           </div>
         </div>
-        <div class="history-meta">${l(e.started_at)} · ${x(t)}</div>
+        <div class="history-meta">${l(e.started_at)} · ${S(t)}</div>
         <div class="history-counts">${this.renderCounts(e)}</div>
         <div class="history-actions">
           <button
@@ -57,9 +57,9 @@ import{$ as e,A as t,G as n,I as r,M as i,N as a,O,P as s,Q as c,U as l,Z as u,e
           >🗑</button>
         </div>
       </div>
-    `}async confirmDelete(e){this.runIsActive(e.id)?S(`Stop the current run before deleting it.`,`info`):confirm(`Delete run #${e.id}? This deletes the recorded run and all of its output. Handoff files are untouched.`)&&(await t.deleteRun(e.id)?(i.get().detailRunId===e.id&&this.closeDetail(),S(`Run #${e.id} deleted.`,`success`)):S(i.get().lastError||`Could not delete the run.`,`error`))}async clearHistory(){this.isRunningActive()?S(`Stop the current run before clearing history.`,`info`):i.get().runs.length&&confirm(`Clear all run history? This deletes every recorded run and its output. Handoff files are untouched.`)&&(await t.clearHistory()?(this.closeDetail(),this.openItemIds=new Set,S(`History cleared.`,`success`)):S(i.get().lastError||`Could not clear history.`,`error`))}async exportRun(e){let n=i.get().detail&&i.get().detail?.id===e?i.get().detail:null;if(n&&n.logs&&n.logs.length||(n=await t.getFullRun(e)),!n){S(i.get().lastError||`Could not load the run for export.`,`error`);return}let a=[`Handoff Runner — Run #${n.id}`,`Status: ${n.status}`,`Started: ${n.started_at}`,`Finished: ${n.finished_at||`—`}`,`Runner: ${n.runner_name||`Default`}`,`Engine: ${T(n)}`,`Command: ${n.command_template||``}`,`Workdir: ${n.workdir||``}`,``];for(let e of n.items||[]){let t=e.parent_id?`${e.filename} step ${e.step_index||0}: ${e.title||``}`.trim():e.filename;a.push(`=== ${t} [${e.status}] ===`),e.note&&a.push(`Note: ${e.note}`),e.exit_code!=null&&a.push(`Exit code: ${e.exit_code}`);let i=(n.logs||[]).filter(t=>t.item_id===e.id);for(let e of i)a.push(`[${r(e.ts)}] ${e.text}`);a.push(``)}D(`handoff-run-${n.id}.log`,a.join(`
-`)),S(`Log exported.`,`success`)}async onItemToggle(e,n){let r=n.currentTarget.open,a=new Set(this.openItemIds);r?a.add(e):a.delete(e),this.openItemIds=a;let O=i.get().detail;r&&O&&await t.loadItemLogs(O.id,e)}failedIds(e){return(e.items||[]).filter(e=>e.status===`failed`).map(e=>e.id)}async expandFailed(){let e=i.get().detail;if(!e)return;let n=this.failedIds(e);this.openItemIds=new Set([...this.openItemIds,...n]),await Promise.all(n.map(n=>t.loadItemLogs(e.id,n)))}collapseAll(){this.openItemIds=new Set}async jumpToFailure(){let e=i.get().detail;if(!e)return;let n=f(e);if(!n.length){S(`This run has no failed steps.`,`info`);return}let r=n[0].id;this.openItemIds=new Set([...this.openItemIds,r]),await t.loadItemLogs(e.id,r),await this.updateComplete,this.renderRoot.querySelector(`[data-item-id="${r}"]`)?.scrollIntoView({block:`nearest`,behavior:`smooth`})}async retryFailed(){let e=i.get().detail;if(!e)return;let t=f(e);t.length?this.isRunningActive()?S(`A run is already in progress. Stop it before starting a new one.`,`error`):await p.retryItems(e.id,t.map(e=>e.id),this.retryWhole)?(this.closeDetail(),S(`Retry started.`,`success`),this.dispatchEvent(new CustomEvent(`navigate-tab`,{detail:`runner`,bubbles:!0,composed:!0}))):S(m.get().lastError||`Could not retry the run.`,`error`):S(`There are no failed handoffs to retry.`,`info`)}formatLogs(e,t,n){let i=this.hideLlamaLogs?n.filter(e=>e.stream!==`llama`):n;return n.length?this.hideLlamaLogs&&!i.length?`(llama.cpp output hidden)`:i.map(e=>`[${r(e.ts)}] ${e.text}`).join(`
-`):`(no output recorded)`}renderItemLogs(e,t){let n=i.get(),r=a(e.id,t.id);if(n.itemLogsLoading[r])return g`Loading output…`;if(n.itemLogsError[r])return g`(could not load output: ${n.itemLogsError[r]})`;let O=n.itemLogs[r];return O?g`${this.formatLogs(e.id,t.id,O)}`:g`Expand to load output.`}renderItem(e,t,r){let i=this.openItemIds.has(t.id),a=t.started_at&&t.finished_at?x(new Date(t.finished_at).getTime()-new Date(t.started_at).getTime()):``,O=r?`${t.step_index||0}/${r} · ${t.title||t.filename}`:t.filename;return g`
+    `}async confirmDelete(e){this.runIsActive(e.id)?v(`Stop the current run before deleting it.`,`info`):confirm(`Delete run #${e.id}? This deletes the recorded run and all of its output. Handoff files are untouched.`)&&(await t.deleteRun(e.id)?(i.get().detailRunId===e.id&&this.closeDetail(),v(`Run #${e.id} deleted.`,`success`)):v(i.get().lastError||`Could not delete the run.`,`error`))}async clearHistory(){this.isRunningActive()?v(`Stop the current run before clearing history.`,`info`):i.get().runs.length&&confirm(`Clear all run history? This deletes every recorded run and its output. Handoff files are untouched.`)&&(await t.clearHistory()?(this.closeDetail(),this.openItemIds=new Set,v(`History cleared.`,`success`)):v(i.get().lastError||`Could not clear history.`,`error`))}async exportRun(e){let n=i.get().detail&&i.get().detail?.id===e?i.get().detail:null;if(n&&n.logs&&n.logs.length||(n=await t.getFullRun(e)),!n){v(i.get().lastError||`Could not load the run for export.`,`error`);return}let a=[`Handoff Runner — Run #${n.id}`,`Status: ${n.status}`,`Started: ${n.started_at}`,`Finished: ${n.finished_at||`—`}`,`Runner: ${n.runner_name||`Default`}`,`Engine: ${T(n)}`,`Command: ${n.command_template||``}`,`Workdir: ${n.workdir||``}`,``];for(let e of n.items||[]){let t=e.parent_id?`${e.filename} step ${e.step_index||0}: ${e.title||``}`.trim():e.filename;a.push(`=== ${t} [${e.status}] ===`),e.note&&a.push(`Note: ${e.note}`),e.exit_code!=null&&a.push(`Exit code: ${e.exit_code}`);let i=(n.logs||[]).filter(t=>t.item_id===e.id);for(let e of i)a.push(`[${r(e.ts)}] ${e.text}`);a.push(``)}D(`handoff-run-${n.id}.log`,a.join(`
+`)),v(`Log exported.`,`success`)}async onItemToggle(e,n){let r=n.currentTarget.open,a=new Set(this.openItemIds);r?a.add(e):a.delete(e),this.openItemIds=a;let O=i.get().detail;r&&O&&await t.loadItemLogs(O.id,e)}failedIds(e){return(e.items||[]).filter(e=>e.status===`failed`).map(e=>e.id)}async expandFailed(){let e=i.get().detail;if(!e)return;let n=this.failedIds(e);this.openItemIds=new Set([...this.openItemIds,...n]),await Promise.all(n.map(n=>t.loadItemLogs(e.id,n)))}collapseAll(){this.openItemIds=new Set}async jumpToFailure(){let e=i.get().detail;if(!e)return;let n=f(e);if(!n.length){v(`This run has no failed steps.`,`info`);return}let r=n[0].id;this.openItemIds=new Set([...this.openItemIds,r]),await t.loadItemLogs(e.id,r),await this.updateComplete,this.renderRoot.querySelector(`[data-item-id="${r}"]`)?.scrollIntoView({block:`nearest`,behavior:`smooth`})}async retryFailed(){let e=i.get().detail;if(!e)return;let t=f(e);t.length?this.isRunningActive()?v(`A run is already in progress. Stop it before starting a new one.`,`error`):await p.retryItems(e.id,t.map(e=>e.id),this.retryWhole)?(this.closeDetail(),v(`Retry started.`,`success`),this.dispatchEvent(new CustomEvent(`navigate-tab`,{detail:`runner`,bubbles:!0,composed:!0}))):v(m.get().lastError||`Could not retry the run.`,`error`):v(`There are no failed handoffs to retry.`,`info`)}formatLogs(e,t,n){let i=this.hideLlamaLogs?n.filter(e=>e.stream!==`llama`):n;return n.length?this.hideLlamaLogs&&!i.length?`(llama.cpp output hidden)`:i.map(e=>`[${r(e.ts)}] ${e.text}`).join(`
+`):`(no output recorded)`}renderItemLogs(e,t){let n=i.get(),r=a(e.id,t.id);if(n.itemLogsLoading[r])return b`Loading output…`;if(n.itemLogsError[r])return b`(could not load output: ${n.itemLogsError[r]})`;let O=n.itemLogs[r];return O?b`${this.formatLogs(e.id,t.id,O)}`:b`Expand to load output.`}renderItem(e,t,r){let i=this.openItemIds.has(t.id),a=t.started_at&&t.finished_at?S(new Date(t.finished_at).getTime()-new Date(t.started_at).getTime()):``,O=r?`${t.step_index||0}/${r} · ${t.title||t.filename}`:t.filename;return b`
       <details
         class="history-item is-${t.status} ${r?`is-substep`:``}"
         data-item-id=${t.id}
@@ -69,8 +69,8 @@ import{$ as e,A as t,G as n,I as r,M as i,N as a,O,P as s,Q as c,U as l,Z as u,e
         <summary>
           <span class="pill is-${t.status}">${n(t.status,`idle`)}</span>
           <span class="hi-name">${O}</span>
-          ${t.kind===`action`?g`<span class="hi-action">Action</span>`:b}
-          ${t.model?g`<span class="hi-model" title=${t.model}>${function(e){let t=String(e||``),n=t.split(/[\\/]/).pop()||t;return n.length>24?n.slice(0,23)+`…`:n}(t.model)}</span>`:b}
+          ${t.kind===`action`?b`<span class="hi-action">Action</span>`:g}
+          ${t.model?b`<span class="hi-model" title=${t.model}>${function(e){let t=String(e||``),n=t.split(/[\\/]/).pop()||t;return n.length>24?n.slice(0,23)+`…`:n}(t.model)}</span>`:g}
           <span class="item-note" title=${t.note||``}>
             ${t.note||(t.exit_code==null?``:`exit ${t.exit_code}`)}
           </span>
@@ -78,7 +78,7 @@ import{$ as e,A as t,G as n,I as r,M as i,N as a,O,P as s,Q as c,U as l,Z as u,e
         </summary>
         <pre>${this.renderItemLogs(e,t)}</pre>
       </details>
-    `}renderIssues(e){let t=Array.isArray(e.llama_issues)?e.llama_issues:[];if(!t.length)return b;let n=e=>t.filter(t=>t.severity===e).reduce((e,t)=>e+(Number(t.count)||1),0),r=n(`error`),i=n(`warning`);return g`
+    `}renderIssues(e){let t=Array.isArray(e.llama_issues)?e.llama_issues:[];if(!t.length)return g;let n=e=>t.filter(t=>t.severity===e).reduce((e,t)=>e+(Number(t.count)||1),0),r=n(`error`),i=n(`warning`);return b`
       <div class="llama-issues">
         <div class="llama-issues-head">
           <strong>llama.cpp issues</strong>
@@ -87,30 +87,30 @@ import{$ as e,A as t,G as n,I as r,M as i,N as a,O,P as s,Q as c,U as l,Z as u,e
           </span>
         </div>
         <ul>
-          ${t.map(e=>g`
+          ${t.map(e=>b`
             <li class="llama-issue is-${e.severity||`info`}">
               <span class="llama-issue-msg">${e.message||e.category||`Issue`}${Number(e.count)>1?` ×${e.count}`:``}</span>
-              ${e.line?g`<code>${e.line}</code>`:b}
+              ${e.line?b`<code>${e.line}</code>`:g}
             </li>
           `)}
         </ul>
       </div>
-    `}renderDetail(){let e=i.get();if(e.detailRunId==null&&!e.detail&&!e.detailLoading&&!e.detailError)return b;let t=e.detail;return g`
+    `}renderDetail(){let e=i.get();if(e.detailRunId==null&&!e.detail&&!e.detailLoading&&!e.detailError)return g;let t=e.detail;return b`
       <div class="modal-backdrop" @mousedown=${e=>{e.target===e.currentTarget&&this.closeDetail()}}>
         <div class="modal" role="dialog" aria-modal="true" aria-label=${t?`Run #${t.id}`:`Run detail`}>
           <div class="modal-head">
             <div>
               <h2>${t?`Run #${t.id}`:e.detailLoading?`Loading run…`:`Run detail`}</h2>
-              ${t?g`<p class="modal-sub">${t.command_template||``}${t.workdir?` · ${t.workdir}`:``}</p>`:b}
+              ${t?b`<p class="modal-sub">${t.command_template||``}${t.workdir?` · ${t.workdir}`:``}</p>`:g}
             </div>
             <button class="btn" type="button" @click=${()=>this.closeDetail()} aria-label="Close">✕</button>
           </div>
           <div class="modal-body">
-            ${e.detailLoading?g`<div class="spinner">Loading run details…</div>`:e.detailError?g`<div class="error">${e.detailError}</div>`:t?g`
+            ${e.detailLoading?b`<div class="spinner">Loading run details…</div>`:e.detailError?b`<div class="error">${e.detailError}</div>`:t?b`
                       <div class="detail-summary">
                         <div class="detail-stat"><span>Status</span><strong>${n(t.status,`idle`)}</strong></div>
                         <div class="detail-stat"><span>Started</span><strong>${l(t.started_at)}</strong></div>
-                        <div class="detail-stat"><span>Duration</span><strong>${x(this.duration(t))}</strong></div>
+                        <div class="detail-stat"><span>Duration</span><strong>${S(this.duration(t))}</strong></div>
                         <div class="detail-stat"><span>Engine</span><strong>${T(t)}</strong></div>
                       </div>
                       <div class="detail-path">
@@ -121,20 +121,20 @@ import{$ as e,A as t,G as n,I as r,M as i,N as a,O,P as s,Q as c,U as l,Z as u,e
                         <button class="link-btn" type="button" @click=${()=>this.expandFailed()}>Expand failed</button>
                         <button class="link-btn" type="button" @click=${()=>this.collapseAll()}>Collapse all</button>
                         <button class="link-btn" type="button" @click=${()=>this.jumpToFailure()}>Jump to first failure</button>
-                        ${Number(t.llama_log_lines||0)>0?g`
+                        ${Number(t.llama_log_lines||0)>0?b`
                               <button
                                 class="link-btn"
                                 type="button"
                                 aria-pressed=${this.hideLlamaLogs?`true`:`false`}
                                 @click=${()=>{this.hideLlamaLogs=!this.hideLlamaLogs}}
                               >${this.hideLlamaLogs?`Show llama.cpp logs`:`Hide llama.cpp logs`}</button>
-                            `:b}
+                            `:g}
                       </div>
                       ${this.renderIssues(t)}
                       ${this.renderDetailItems(t)}
-                    `:b}
+                    `:g}
           </div>
-          ${t?g`
+          ${t?b`
                 <div class="modal-foot">
                   <button class="btn" type="button" @click=${()=>this.exportRun(t.id)}>Export log</button>
                   <button
@@ -159,12 +159,12 @@ import{$ as e,A as t,G as n,I as r,M as i,N as a,O,P as s,Q as c,U as l,Z as u,e
                   <span class="spacer"></span>
                   <button class="btn" type="button" @click=${()=>this.closeDetail()}>Close</button>
                 </div>
-              `:b}
+              `:g}
         </div>
       </div>
-    `}renderDetailItems(e){let t=e.items||[],r=t.filter(e=>!e.parent_id),i=new Map;for(let e of t)e.parent_id!=null&&(i.has(e.parent_id)||i.set(e.parent_id,[]),i.get(e.parent_id).push(e));return r.length?g`
+    `}renderDetailItems(e){let t=e.items||[],r=t.filter(e=>!e.parent_id),i=new Map;for(let e of t)e.parent_id!=null&&(i.has(e.parent_id)||i.set(e.parent_id,[]),i.get(e.parent_id).push(e));return r.length?b`
       <div class="history-items">
-        ${r.map(t=>{let r=i.get(t.id)||[];return r.length?g`
+        ${r.map(t=>{let r=i.get(t.id)||[];return r.length?b`
             <div class="history-group">
               <span class="pill is-${t.status}">${n(t.status,`idle`)}</span>
               <span class="hi-name">${t.filename}</span>
@@ -173,12 +173,12 @@ import{$ as e,A as t,G as n,I as r,M as i,N as a,O,P as s,Q as c,U as l,Z as u,e
             ${r.map(t=>this.renderItem(e,t,r.length))}
           `:this.renderItem(e,t,0)})}
       </div>
-    `:g`<p class="spinner">This run has no recorded items.</p>`}render(){let e=i.get(),n=O(e.runs,e.status,e.filter);_(e.runs);let r=e.runs.reduce((e,t)=>e+Number(t.total_items||0),0),a=e.runs.reduce((e,t)=>e+Number(t.success_count||0),0),c=e.runs.filter(e=>e.finished_at).map(e=>s(e)).filter(e=>e!=null),l=r?Math.round(a/r*100):0,u=function(e){if(!e.length)return null;let t=[...e].sort((e,t)=>e-t),n=Math.floor(t.length/2);return t.length%2?t[n]:Math.round((t[n-1]+t[n])/2)}(c),d=e.filter.trim(),f=`Every run, with full output.`;e.runs.length&&(f=e.status!==`all`||d?`${n.length} of ${e.runs.length} runs shown`:`${e.runs.length} run${e.runs.length===1?``:`s`} · ${r} handoff${r===1?``:`s`} · ${l}% success`+(u==null?``:` · median ${x(u)}`));let m=this.isRunningActive(),p=h(e);return g`
+    `:b`<p class="spinner">This run has no recorded items.</p>`}render(){let e=i.get(),n=O(e.runs,e.status,e.filter);_(e.runs);let r=e.runs.reduce((e,t)=>e+Number(t.total_items||0),0),a=e.runs.reduce((e,t)=>e+Number(t.success_count||0),0),c=e.runs.filter(e=>e.finished_at).map(e=>s(e)).filter(e=>e!=null),l=r?Math.round(a/r*100):0,u=function(e){if(!e.length)return null;let t=[...e].sort((e,t)=>e-t),n=Math.floor(t.length/2);return t.length%2?t[n]:Math.round((t[n-1]+t[n])/2)}(c),f=e.filter.trim(),d=`Every run, with full output.`;e.runs.length&&(d=e.status!==`all`||f?`${n.length} of ${e.runs.length} runs shown`:`${e.runs.length} run${e.runs.length===1?``:`s`} · ${r} handoff${r===1?``:`s`} · ${l}% success`+(u==null?``:` · median ${S(u)}`));let m=this.isRunningActive(),p=h(e);return b`
       <div class="page-head">
         <div>
           <p class="eyebrow">History</p>
           <h1>Runs</h1>
-          <p class="page-sub">${f}</p>
+          <p class="page-sub">${d}</p>
         </div>
         <div class="head-actions">
           <div class="search">
@@ -204,15 +204,15 @@ import{$ as e,A as t,G as n,I as r,M as i,N as a,O,P as s,Q as c,U as l,Z as u,e
       </div>
 
       ${this.renderFilters(e)}
-      ${e.error?g`<div class="error" style="margin-bottom:12px">${e.error}</div>`:b}
-      ${e.lastError?g`<div class="error" style="margin-bottom:12px">${e.lastError}</div>`:b}
+      ${e.error?b`<div class="error" style="margin-bottom:12px">${e.error}</div>`:g}
+      ${e.lastError?b`<div class="error" style="margin-bottom:12px">${e.lastError}</div>`:g}
 
       <section class="card">
-        ${e.loading&&!e.loaded?g`<div class="spinner">Loading history…</div>`:e.runs.length?n.length?g`
+        ${e.loading&&!e.loaded?b`<div class="spinner">Loading history…</div>`:e.runs.length?n.length?b`
                   <div class="history-list">
                     ${n.slice(0,500).map(e=>this.renderRow(e))}
                   </div>
-                  ${p?g`
+                  ${p?b`
                         <div class="load-more">
                           <button
                             class="btn"
@@ -221,10 +221,10 @@ import{$ as e,A as t,G as n,I as r,M as i,N as a,O,P as s,Q as c,U as l,Z as u,e
                             @click=${()=>t.loadMoreHistory()}
                           >${e.loadingMore?`Loading more…`:`Load more (${e.runs.length} of up to 500)`}</button>
                         </div>
-                      `:b}
-                `:g`
+                      `:g}
+                `:b`
                   <div class="empty">
-                    <h3>No runs match${d?` “${d}”`:``}</h3>
+                    <h3>No runs match${f?` “${f}”`:``}</h3>
                     <p>Try another search or status filter.</p>
                     <button
                       class="btn"
@@ -232,7 +232,7 @@ import{$ as e,A as t,G as n,I as r,M as i,N as a,O,P as s,Q as c,U as l,Z as u,e
                       @click=${()=>t.clearFilters()}
                     >Clear filters</button>
                   </div>
-                `:g`
+                `:b`
                 <div class="empty">
                   <h3>No runs yet</h3>
                   <p>Queue a handoff and press Run. Results land here.</p>
@@ -240,7 +240,7 @@ import{$ as e,A as t,G as n,I as r,M as i,N as a,O,P as s,Q as c,U as l,Z as u,e
               `}
       </section>
       ${this.renderDetail()}
-    `}},C.styles=y`
+    `}},C.styles=d`
     :host { display:block; max-width:1140px; margin:0 auto; padding:0 28px 88px; color:var(--text); }
     *, *::before, *::after { box-sizing:border-box; }
     button, input, select, textarea { font:inherit; }
@@ -344,4 +344,4 @@ import{$ as e,A as t,G as n,I as r,M as i,N as a,O,P as s,Q as c,U as l,Z as u,e
       .history-meta, .history-counts { grid-column:1 / -1; text-align:left; justify-content:flex-start; }
       .detail-summary { grid-template-columns:repeat(2, minmax(120px, 1fr)); }
     }
-  `,C);v([c({attribute:!1})],o.prototype,`initialRunId`,void 0),v([u()],o.prototype,`openItemIds`,void 0),v([u()],o.prototype,`hideLlamaLogs`,void 0),v([u()],o.prototype,`retryWhole`,void 0),v([u()],o.prototype,`now`,void 0),o=v([e(`history-panel`)],o);export{o as HistoryPanel};
+  `,C);y([e({attribute:!1})],o.prototype,`initialRunId`,void 0),y([c()],o.prototype,`openItemIds`,void 0),y([c()],o.prototype,`hideLlamaLogs`,void 0),y([c()],o.prototype,`retryWhole`,void 0),y([c()],o.prototype,`now`,void 0),o=y([u(`history-panel`)],o);export{o as HistoryPanel};

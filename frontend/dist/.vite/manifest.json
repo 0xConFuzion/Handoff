@@ -1,6 +1,6 @@
 {
-  "_icons-SZaGOY18.js": {
-    "file": "assets/icons-SZaGOY18.js",
+  "_icons-B9aDHBYe.js": {
+    "file": "assets/icons-B9aDHBYe.js",
     "name": "icons",
     "imports": [
       "index.html"
@@ -10,12 +10,8 @@
     "file": "assets/prefs-DcheTJYc.js",
     "name": "prefs"
   },
-  "_toast-YjA_9LuT.js": {
-    "file": "assets/toast-YjA_9LuT.js",
-    "name": "toast"
-  },
   "index.html": {
-    "file": "assets/index-BLanxqHC.js",
+    "file": "assets/index-BM95c7ys.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
@@ -32,70 +28,64 @@
     ]
   },
   "src/components/history-panel.ts": {
-    "file": "assets/history-panel-BitamJcg.js",
+    "file": "assets/history-panel-D4EJMya9.js",
     "name": "history-panel",
     "src": "src/components/history-panel.ts",
     "isDynamicEntry": true,
     "imports": [
-      "index.html",
-      "_toast-YjA_9LuT.js"
+      "index.html"
     ]
   },
   "src/components/models-panel.ts": {
-    "file": "assets/models-panel-DIvgTMFg.js",
+    "file": "assets/models-panel-qTfV2gAW.js",
     "name": "models-panel",
     "src": "src/components/models-panel.ts",
     "isDynamicEntry": true,
     "imports": [
-      "index.html",
-      "_toast-YjA_9LuT.js"
+      "index.html"
     ]
   },
   "src/components/performance-panel.ts": {
-    "file": "assets/performance-panel-DDaKE_l3.js",
+    "file": "assets/performance-panel-BxPR1EU_.js",
     "name": "performance-panel",
     "src": "src/components/performance-panel.ts",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_toast-YjA_9LuT.js",
-      "_icons-SZaGOY18.js",
+      "_icons-B9aDHBYe.js",
       "_prefs-DcheTJYc.js"
     ]
   },
   "src/components/queue-panel.ts": {
-    "file": "assets/queue-panel-rSzpX_uw.js",
+    "file": "assets/queue-panel-BDqsl7LI.js",
     "name": "queue-panel",
     "src": "src/components/queue-panel.ts",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_toast-YjA_9LuT.js",
-      "_icons-SZaGOY18.js"
+      "_icons-B9aDHBYe.js"
     ]
   },
   "src/components/runner-panel.ts": {
-    "file": "assets/runner-panel-Dx3GhONs.js",
+    "file": "assets/runner-panel-BFyij3F9.js",
     "name": "runner-panel",
     "src": "src/components/runner-panel.ts",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_toast-YjA_9LuT.js",
-      "_icons-SZaGOY18.js",
+      "_icons-B9aDHBYe.js",
       "_prefs-DcheTJYc.js"
     ]
   },
   "src/components/settings-panel.ts": {
-    "file": "assets/settings-panel-Cb7cyAsh.js",
+    "file": "assets/settings-panel-Cxr5b22f.js",
     "name": "settings-panel",
     "src": "src/components/settings-panel.ts",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_toast-YjA_9LuT.js",
       "_prefs-DcheTJYc.js",
-      "_icons-SZaGOY18.js"
+      "_icons-B9aDHBYe.js"
     ]
   }
 }

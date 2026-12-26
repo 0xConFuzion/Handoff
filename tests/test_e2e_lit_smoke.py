@@ -771,6 +771,37 @@ def test_lit_session_menu_logout_clears_session_and_shows_login(e2e_page):
     assert page.evaluate("fetch('/api/state').then((r) => r.status)") == 401
 
 
+def test_lit_expired_session_shows_modal_and_ignores_escape(e2e_page):
+    page = e2e_page.page
+    page.goto(e2e_page.base)
+    page.wait_for_selector("queue-panel")
+
+    # Invalidate the operator session server-side; the next API call the
+    # app makes (loading the Runner tab) 401s and raises the expiry dialog.
+    cookie = next(
+        c for c in page.context.cookies() if c["name"] == e2e_page.app.auth.COOKIE_NAME
+    )
+    e2e_page.app.control.logout(cookie["value"])
+
+    page.goto(e2e_page.base + "/#runner")
+    page.wait_for_function(
+        "document.querySelector('app-shell').shadowRoot"
+        ".querySelector('modal-dialog').shadowRoot.querySelector('dialog').open"
+    )
+    assert "Operator session expired" in page.locator("modal-dialog .session-card").inner_text()
+    assert page.locator(
+        "modal-dialog .session-actions button", has_text="Sign in again"
+    ).is_visible()
+
+    # The dialog is not dismissible: Escape must not close it.
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(250)
+    assert page.evaluate(
+        "document.querySelector('app-shell').shadowRoot"
+        ".querySelector('modal-dialog').shadowRoot.querySelector('dialog').open"
+    )
+
+
 def test_lit_settings_sandbox_limits_category_renders_and_saves(e2e_page):
     page = e2e_page.page
     page.goto(e2e_page.base + "/#settings/sandbox")
