@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -213,16 +214,35 @@ def load(target: Path | None = None) -> dict[str, Any]:
 
 
 def _write(profiles: dict[str, Any], active: str) -> str | None:
-    """Write the profile file, returning an error message on failure."""
+    """Write the profile file atomically, returning an error on failure.
+
+    Readers (the API, startup profile application, and polling clients)
+    must never observe a truncated file, so write to a temp file in the
+    same directory and os.replace() it over the target.
+    """
+    target = path()
+    tmp_name: str | None = None
     try:
-        target = path()
         target.parent.mkdir(parents=True, exist_ok=True)
         save_data = {"active": active, "profiles": profiles}
-        target.write_text(
-            json.dumps(save_data, indent=2) + "\n", encoding="utf-8"
-        )
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=target.parent,
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_name = handle.name
+            handle.write(json.dumps(save_data, indent=2) + "\n")
+        os.replace(tmp_name, target)
+        tmp_name = None
     except OSError:
         logger.exception("could not write the model profile file")
+        if tmp_name:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
         return "Failed to write profile file"
     return None
 

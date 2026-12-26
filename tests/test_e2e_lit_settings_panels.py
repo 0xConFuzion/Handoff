@@ -113,7 +113,12 @@ def test_lit_model_profile_save_update_reload_delete(e2e_page):
     profiles_path.write_text(json.dumps({"profiles": {}}), encoding="utf-8")
 
     def read_profiles() -> dict:
-        return json.loads(profiles_path.read_text(encoding="utf-8")).get("profiles", {})
+        # The app rewrites this file on save; tolerate a transient
+        # unreadable/partial read while polling instead of failing.
+        try:
+            return json.loads(profiles_path.read_text(encoding="utf-8")).get("profiles", {})
+        except (OSError, ValueError):
+            return {}
 
     page.goto(e2e_page.base + "/#settings/engine")
     page.wait_for_selector("settings-panel #modelProfileSelect")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -218,10 +219,12 @@ def test_load_hides_filesystem_details(profile_file, monkeypatch):
 
 
 def test_save_hides_write_errors(profile_file, monkeypatch):
-    def boom(self, *args, **kwargs):
+    def boom(*args, **kwargs):
         raise OSError(28, "No space left on device", "/secret/path")
 
-    monkeypatch.setattr(Path, "write_text", boom)
+    # _write publishes via os.replace (atomic temp-file rename); failing
+    # there exercises the same error-hiding contract as a failed write.
+    monkeypatch.setattr(os, "replace", boom)
     errors = model_profiles.save("test", {"engine": "local", "settings": {}})
     assert errors == ["Failed to write profile file"]
     assert "/secret" not in " ".join(errors)
