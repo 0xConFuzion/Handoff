@@ -1,57 +1,18 @@
 import { LitElement, html, css, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
-import { unsafeSVG } from 'lit/directives/unsafe-svg.js';
+import { toast } from '../services/toast';
 import { runnerState, MAX_LIVE_LOGS } from '../state/runner-state';
 import type { RunnerState } from '../state/runner-state';
 import type { RunContext, RunItem, RunLogEntry, RunRecord } from '../types/api';
-import { formatElapsed, formatTokenCount } from '../utils/format';
+import { clock, formatElapsed, formatTokenCount } from '../utils/format';
+import { svgIcon } from '../utils/icons';
+import { prefGet, prefSet } from '../utils/prefs';
 
-function icon(name: string) {
-  const glyphs: Record<string, string> = {
-    terminal: '<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>',
-  };
-  return unsafeSVG(
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
-      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-      (glyphs[name] || '') +
-      '</svg>'
-  );
-}
+const ICONS: Record<string, string> = {
+  terminal: '<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>',
+};
 
-function toast(message: string, type = 'info') {
-  window.dispatchEvent(
-    new CustomEvent('toast', { detail: { message, type }, bubbles: true, composed: true })
-  );
-}
-
-function prefGet(key: string, fallback: string): string {
-  try {
-    const value = localStorage.getItem(key);
-    return value === null ? fallback : value;
-  } catch {
-    return fallback;
-  }
-}
-
-function prefSet(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* ignore */
-  }
-}
-
-function clock(iso?: string | null): string {
-  if (!iso) return '';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  });
-}
+const icon = (name: string) => svgIcon(name, ICONS);
 
 function currentItemOf(run: RunRecord | null): RunItem | null {
   if (!run || !Array.isArray(run.items)) return null;

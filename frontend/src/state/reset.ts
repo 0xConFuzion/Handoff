@@ -1,9 +1,8 @@
 import { initialHistoryState, historyStore } from './history-state';
 import { initialModelsState, modelsStore } from './models-state';
-import { queueState } from './queue-state';
+import { initialQueueState, queueStore } from './queue-state';
 import { initialRunnerState, runnerStore } from './runner-state';
 import { initialRunnersState, runnersStore } from './runners-state';
-import { settingsState } from './settings-state';
 
 /**
  * Clear every shared client store on logout before leaving the app shell.
@@ -11,11 +10,7 @@ import { settingsState } from './settings-state';
  * history, model, or runner state should remain in this tab.
  */
 export function resetClientStores(): void {
-  queueState.filesByRunner.clear();
-  queueState.activeRunnerId = 'default';
-  queueState.loading = false;
-  queueState.error = null;
-  queueState.setActiveRunner('default');
+  queueStore.reset({ ...initialQueueState, filesByRunner: new Map() });
 
   runnersStore.reset({
     ...initialRunnersState,
@@ -70,6 +65,4 @@ export function resetClientStores(): void {
     modelPlugins: [],
     lastError: null,
   });
-
-  settingsState.dirty = false;
 }

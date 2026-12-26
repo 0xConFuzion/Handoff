@@ -1,9 +1,9 @@
 import { LitElement, html, css, nothing } from 'lit';
 import type { TemplateResult } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
-import { unsafeSVG } from 'lit/directives/unsafe-svg.js';
 import { ifDefined } from 'lit/directives/if-defined.js';
 import { api } from '../services/api';
+import { toast } from '../services/toast';
 import { setDiagnosticsEnabled, trackAction } from '../services/diagnostics';
 import {
   loadRunners,
@@ -19,151 +19,17 @@ import type {
   SettingsField,
 } from '../types/api';
 import { basename, formatBytes, formatDuration, relativeTime, runDate, shellQuote } from '../utils/format';
-
-const ICONS: Record<string, string> = {
-  eye: '<path d="M2.5 12S6 5.6 12 5.6 21.5 12 21.5 12 18 18.4 12 18.4 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
-  spark: '<path d="M12 3.5l1.6 4.9 4.9 1.6-4.9 1.6L12 16.5l-1.6-4.9L5.5 10l4.9-1.6z"/><path d="M18.5 16.5l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>',
-  terminal: '<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>',
-  chip: '<rect x="6" y="6" width="12" height="12" rx="2.5"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>',
-  server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.1M7 16.5h.1"/>',
-  alert: '<path d="M12 3.5 2.8 20h18.4z"/><path d="M12 9v5M12 17.2v.1"/>',
-  info: '<circle cx="12" cy="12" r="9"/><path d="M12 10.5v6M12 7.4v.1"/>',
-  download: '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M4.5 19.5h15"/>',
-  file: '<path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5"/>',
-  monitor: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
-  refresh: '<path d="M20 11.5a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5.2h-5.2"/>',
-  folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4l2 2.2h9A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>',
-  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
-  chevronDown: '<path d="m6 9 6 6 6-6"/>',
-  chevronUp: '<path d="m6 15 6-6 6 6"/>',
-  x: '<path d="M18 6 6 18M6 6l12 12"/>',
-};
-
-function icon(name: string) {
-  return unsafeSVG(
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
-      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-      (ICONS[name] || '') +
-      '</svg>'
-  );
-}
-
-function toast(message: string, type = 'info') {
-  window.dispatchEvent(
-    new CustomEvent('toast', { detail: { message, type }, bubbles: true, composed: true })
-  );
-}
-
-function prefGet(key: string, fallback: string): string {
-  try {
-    const value = localStorage.getItem(key);
-    return value === null ? fallback : value;
-  } catch {
-    return fallback;
-  }
-}
-
-function prefSet(key: string, value: string) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* ignore */
-  }
-}
-
-function diagMs(value: unknown): string {
-  if (value == null || !Number.isFinite(Number(value))) return '—';
-  const ms = Math.max(0, Number(value));
-  if (ms < 1000) return `${Math.round(ms)} ms`;
-  return formatDuration(ms);
-}
-
-function diagTime(ts: unknown): string {
-  const value = Number(ts);
-  if (!Number.isFinite(value) || value <= 0) return '—';
-  try {
-    return runDate(new Date(value * 1000).toISOString());
-  } catch {
-    return '—';
-  }
-}
-
-const WORKSPACE_IMPORT_ACTIVE = ['cloning', 'backing-up', 'clearing', 'restoring', 'cancelling'];
-
-type PluginKindSpec = {
-  kind: string;
-  root: string;
-  heading: string;
-  description: string;
-  label: string;
-  singular: string;
-  icon: string;
-  empty: string;
-};
-
-const PLUGIN_KINDS: PluginKindSpec[] = [
-  {
-    kind: 'provider',
-    root: 'pluginProviders',
-    heading: 'Providers',
-    description: 'Choose how handoffs reach a model. Built-in providers are locked on.',
-    label: 'providers',
-    singular: 'provider',
-    icon: 'server',
-    empty: 'No providers installed.',
-  },
-  {
-    kind: 'model_source',
-    root: 'pluginModelSources',
-    heading: 'Model sources',
-    description: 'Where the Models tab browses and downloads GGUF files from.',
-    label: 'model sources',
-    singular: 'model source',
-    icon: 'download',
-    empty: 'No model sources installed.',
-  },
-  {
-    kind: 'importer',
-    root: 'pluginImporters',
-    heading: 'Importers',
-    description: 'Turn documents into individual queue items. File writes and queue order stay core-owned.',
-    label: 'importers',
-    singular: 'importer',
-    icon: 'file',
-    empty: 'No importers installed.',
-  },
-  {
-    kind: 'workflow',
-    root: 'pluginWorkflows',
-    heading: 'Workflows',
-    description: 'Hooks that run before or after each handoff. Queue order stays core-owned.',
-    label: 'workflows',
-    singular: 'workflow',
-    icon: 'refresh',
-    empty: 'No workflows installed.',
-  },
-  {
-    kind: 'service',
-    root: 'pluginServices',
-    heading: 'Services',
-    description:
-      'Background workers that keep running beside the app, such as the watchdog. Their options only appear while enabled.',
-    label: 'services',
-    singular: 'service',
-    icon: 'monitor',
-    empty: 'No services installed.',
-  },
-];
-
-type EngineOption = {
-  id: string;
-  label: string;
-  description: string;
-  icon: string;
-  disabled: boolean;
-  title: string;
-  plugin?: boolean;
-};
+import { prefGet, prefSet } from '../utils/prefs';
+import { icon } from './settings/icons';
+import { renderEngineSection } from './settings/engine';
+import { renderWorkspaceSection } from './settings/workspace';
+import { renderSandboxSection } from './settings/sandbox';
+import { renderDataSection } from './settings/data';
+import { renderPerformanceSection } from './settings/performance';
+import { renderPluginsSection, renderMcpsSection } from './settings/plugins';
+import { renderDiagnosticsSection } from './settings/diagnostics';
+import { renderSystemSection } from './settings/system';
+import type { EngineOption, SelectOption } from './settings/types';
 
 type FieldOpts = {
   type?: string;
@@ -192,7 +58,6 @@ type SwitchOpts = {
   autoConfirm?: boolean;
 };
 
-type SelectOption = { value: string; label: string };
 
 type SelectOpts = {
   optional?: unknown;
@@ -1156,13 +1021,13 @@ export class SettingsPanel extends LitElement {
   @state() diagnosticsLoading = false;
   @state() diagnosticsError = '';
 
-  private pollTimer?: number;
-  private pollInFlight = false;
-  private dirtyLeaveResolver?: (value: boolean) => void;
-  private seenInstallBinary = '';
-  private seenInstallError = '';
-  private installerInitialized = false;
-  private prevWorkspaceState = '';
+  pollTimer?: number;
+  pollInFlight = false;
+  dirtyLeaveResolver?: (value: boolean) => void;
+  seenInstallBinary = '';
+  seenInstallError = '';
+  installerInitialized = false;
+  prevWorkspaceState = '';
 
   connectedCallback() {
     super.connectedCallback();
@@ -1207,7 +1072,7 @@ export class SettingsPanel extends LitElement {
     if (this.activeSection === 'settings-diagnostics') void this._loadDiagnostics();
   }
 
-  private async _onRunnerChange(e: Event) {
+  async _onRunnerChange(e: Event) {
     const select = e.target as HTMLSelectElement;
     const next = select.value || 'default';
     if (next === this.runnerId) return;
@@ -1226,32 +1091,32 @@ export class SettingsPanel extends LitElement {
 
   // -- helpers -------------------------------------------------------------
 
-  private _busy(key: string): boolean {
+  _busy(key: string): boolean {
     return Boolean(this.pending[key]);
   }
 
-  private _setBusy(key: string, value: boolean) {
+  _setBusy(key: string, value: boolean) {
     if (Boolean(this.pending[key]) === value) return;
     this.pending = { ...this.pending, [key]: value };
   }
 
-  private _val(key: string): string {
+  _val(key: string): string {
     return this.values[key] ?? '';
   }
 
-  private _checked(key: string): boolean {
+  _checked(key: string): boolean {
     return this._val(key) === '1';
   }
 
-  private _formSchema(): SettingsField[] {
+  _formSchema(): SettingsField[] {
     return this.schema.filter((field) => field.key !== 'llama_variant' && field.key !== 'llama_tag');
   }
 
-  private _booleanKeys(): Set<string> {
+  _booleanKeys(): Set<string> {
     return new Set(this.schema.filter((field) => field.type === 'boolean').map((field) => field.key));
   }
 
-  private _buildValues(settings: Record<string, any> | null | undefined): Record<string, string> {
+  _buildValues(settings: Record<string, any> | null | undefined): Record<string, string> {
     const values: Record<string, string> = {};
     const booleanKeys = this._booleanKeys();
     const source = settings || {};
@@ -1265,7 +1130,7 @@ export class SettingsPanel extends LitElement {
     return values;
   }
 
-  private _buildPayload(): Record<string, unknown> {
+  _buildPayload(): Record<string, unknown> {
     const payload: Record<string, unknown> = {};
     const booleanKeys = this._booleanKeys();
     for (const field of this._formSchema()) {
@@ -1280,7 +1145,7 @@ export class SettingsPanel extends LitElement {
     return payload;
   }
 
-  private _isDirty(): boolean {
+  _isDirty(): boolean {
     const saved = this.savedValues || {};
     const current = this.values || {};
     const keys = new Set([...Object.keys(saved), ...Object.keys(current)]);
@@ -1290,7 +1155,7 @@ export class SettingsPanel extends LitElement {
     return false;
   }
 
-  private _notifyPerfEnabled() {
+  _notifyPerfEnabled() {
     this.dispatchEvent(
       new CustomEvent('perf-enabled-changed', {
         detail: Boolean(this.meta?.perf_enabled),
@@ -1300,16 +1165,16 @@ export class SettingsPanel extends LitElement {
     );
   }
 
-  private _setValue(name: string, value: string) {
+  _setValue(name: string, value: string) {
     if (this.values[name] === value) return;
     this.values = { ...this.values, [name]: value };
   }
 
-  private _pluginById(id: string): PluginDescriptor | undefined {
+  _pluginById(id: string): PluginDescriptor | undefined {
     return (this.pluginList || []).find((plugin) => plugin.id === id);
   }
 
-  private _hintDot(key: string) {
+  _hintDot(key: string) {
     const field = this.schema.find((entry) => entry.key === key);
     const hint = field?.hint;
     if (!hint) return nothing;
@@ -1322,7 +1187,7 @@ export class SettingsPanel extends LitElement {
     >i</button>`;
   }
 
-  private _renderField(key: string, label: unknown, opts: FieldOpts = {}) {
+  _renderField(key: string, label: unknown, opts: FieldOpts = {}) {
     const hidden = Boolean(opts.hidden) || (Boolean(opts.planOnly) && !this._checked('plan_then_code'));
     const header = html`<span>${label}${opts.optional ? html` <em>${opts.optional}</em>` : nothing}${this._hintDot(key)}</span>`;
     let control: TemplateResult;
@@ -1358,7 +1223,7 @@ export class SettingsPanel extends LitElement {
     `;
   }
 
-  private _renderSelect(
+  _renderSelect(
     key: string,
     label: unknown,
     options: SelectOption[],
@@ -1379,7 +1244,7 @@ export class SettingsPanel extends LitElement {
     `;
   }
 
-  private _renderSwitch(key: string, strong: unknown, description: unknown, opts: SwitchOpts = {}) {
+  _renderSwitch(key: string, strong: unknown, description: unknown, opts: SwitchOpts = {}) {
     const hidden = Boolean(opts.hidden) || (Boolean(opts.planOnly) && !this._checked('plan_then_code'));
     const cls =
       'switch-row' + (opts.compact ? ' compact' : '') + (opts.track ? ' switch-row-compact' : '');
@@ -1406,7 +1271,7 @@ export class SettingsPanel extends LitElement {
 
   // -- loading -------------------------------------------------------------
 
-  private async _loadAll() {
+  async _loadAll() {
     this.loadError = '';
     const results = await Promise.allSettled([
       api.getSettings(this.runnerId),
@@ -1456,13 +1321,13 @@ export class SettingsPanel extends LitElement {
     this._loadLlamaInstallOptions(false);
   }
 
-  private _applySystem(data: any) {
+  _applySystem(data: any) {
     this.system = data;
     if (data?.sandbox) this.sandbox = data.sandbox;
     if (data?.gpu) this.gpu = data.gpu;
   }
 
-  private async _loadSystem(): Promise<boolean> {
+  async _loadSystem(): Promise<boolean> {
     try {
       const data = await api.getSystem();
       this._applySystem(data);
@@ -1473,7 +1338,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private _applyModelProfiles(data: ModelProfilesData) {
+  _applyModelProfiles(data: ModelProfilesData) {
     this.modelProfiles = data;
     const profiles = data.profiles || {};
     const chosen = this.selectedProfile;
@@ -1482,7 +1347,7 @@ export class SettingsPanel extends LitElement {
     else this.selectedProfile = '';
   }
 
-  private async _loadModelProfiles() {
+  async _loadModelProfiles() {
     try {
       const data = await api.getModelProfiles();
       this._applyModelProfiles(data);
@@ -1491,12 +1356,12 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private _startPolling() {
+  _startPolling() {
     if (this.pollTimer) return;
     this.pollTimer = window.setInterval(() => this._poll(), 1500);
   }
 
-  private async _poll() {
+  async _poll() {
     if (this.pollInFlight) return;
     this.pollInFlight = true;
     try {
@@ -1519,7 +1384,7 @@ export class SettingsPanel extends LitElement {
 
   // -- OpenCode models -----------------------------------------------------
 
-  private async _loadOpenCodeModels(force = false): Promise<boolean> {
+  async _loadOpenCodeModels(force = false): Promise<boolean> {
     if (!this.opencodeModels.length) this.opencodeLoading = true;
     try {
       const data = await api.getOpenCodeModels(force);
@@ -1540,7 +1405,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private async _refreshOpenCode() {
+  async _refreshOpenCode() {
     this._setBusy('opencodeRefresh', true);
     const ok = await this._loadOpenCodeModels(true);
     this._setBusy('opencodeRefresh', false);
@@ -1550,7 +1415,7 @@ export class SettingsPanel extends LitElement {
 
   // -- GGUF model list -----------------------------------------------------
 
-  private async _loadGgufModels(force = false): Promise<boolean> {
+  async _loadGgufModels(force = false): Promise<boolean> {
     try {
       const data = await api.getGgufModels();
       this.ggufModels = data.models || [];
@@ -1561,7 +1426,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private async _refreshGguf() {
+  async _refreshGguf() {
     this._setBusy('ggufRefresh', true);
     const ok = await this._loadGgufModels(true);
     this._setBusy('ggufRefresh', false);
@@ -1575,7 +1440,7 @@ export class SettingsPanel extends LitElement {
 
   // -- local API models ----------------------------------------------------
 
-  private async _loadApiModels() {
+  async _loadApiModels() {
     const base = this._val('api_base_url').trim();
     const key = this._val('api_key');
     if (!base) {
@@ -1601,7 +1466,7 @@ export class SettingsPanel extends LitElement {
 
   // -- llama.cpp installer -------------------------------------------------
 
-  private _variantLabel(value: string): string {
+  _variantLabel(value: string): string {
     const variants: any[] = this.installOptions?.variants || [];
     const found = variants.find((variant) => variant.id === value);
     if (found) return found.label;
@@ -1618,7 +1483,7 @@ export class SettingsPanel extends LitElement {
     return fallback[value] || value || '';
   }
 
-  private _platformText(): string {
+  _platformText(): string {
     const gpu = this.installOptions?.gpu || this.gpu || this.system?.gpu || {};
     const bits: string[] = [];
     if (gpu.platform) bits.push(`${gpu.platform.os || ''} ${gpu.platform.arch || ''}`.trim());
@@ -1629,13 +1494,13 @@ export class SettingsPanel extends LitElement {
     return bits.filter(Boolean).join(' · ');
   }
 
-  private _formatSpeed(bytes: unknown): string {
+  _formatSpeed(bytes: unknown): string {
     const value = Number(bytes) || 0;
     if (!value) return '';
     return ' · ' + formatBytes(value) + '/s';
   }
 
-  private async _loadLlamaInstallOptions(force = false) {
+  async _loadLlamaInstallOptions(force = false) {
     try {
       const data = await api.getLlamaInstallOptions(force);
       this.installOptions = data;
@@ -1646,7 +1511,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private async _loadInstallerStatus(initial = false) {
+  async _loadInstallerStatus(initial = false) {
     try {
       const state = await api.getLlamaInstallStatus();
       const next = state || {};
@@ -1661,7 +1526,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private _handleInstallerPoll(state: any) {
+  _handleInstallerPoll(state: any) {
     const next = state || {};
     const prevState = this.installer?.state || '';
     if (JSON.stringify(next) !== JSON.stringify(this.installer)) this.installer = next;
@@ -1681,7 +1546,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private _applyInstalledBinary(state: any) {
+  _applyInstalledBinary(state: any) {
     if (!state || state.state !== 'done' || !state.binary || this.seenInstallBinary === state.binary) return;
     this.seenInstallBinary = state.binary;
     const gpuLayers = state.variant === 'cpu' ? '0' : '99';
@@ -1698,7 +1563,7 @@ export class SettingsPanel extends LitElement {
     toast('llama.cpp installed and selected.', 'success');
   }
 
-  private _effectiveVariant(): string {
+  _effectiveVariant(): string {
     const variants: any[] = this.installOptions?.variants || [];
     if (this.llamaVariant && variants.some((variant) => variant.id === this.llamaVariant)) {
       return this.llamaVariant;
@@ -1707,7 +1572,7 @@ export class SettingsPanel extends LitElement {
     return recommended?.id || variants[0]?.id || '';
   }
 
-  private async _installLlama() {
+  async _installLlama() {
     const variant = this._effectiveVariant();
     if (!variant) {
       toast('Choose a llama.cpp variant first.', 'info');
@@ -1727,7 +1592,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private async _cancelLlamaInstall() {
+  async _cancelLlamaInstall() {
     try {
       const data = await api.cancelLlamaInstall();
       this.installer = data || {};
@@ -1739,7 +1604,7 @@ export class SettingsPanel extends LitElement {
 
   // -- llama.cpp server ----------------------------------------------------
 
-  private async _startLlama() {
+  async _startLlama() {
     this._setBusy('llamaStart', true);
     try {
       if (this._isDirty()) {
@@ -1756,7 +1621,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private async _stopLlama() {
+  async _stopLlama() {
     this._setBusy('llamaStop', true);
     try {
       await api.llamaStop();
@@ -1768,7 +1633,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private async _previewLlamaCommand() {
+  async _previewLlamaCommand() {
     this._setBusy('llamaPreview', true);
     try {
       const data = await api.previewLlamaCommand({
@@ -1809,7 +1674,7 @@ export class SettingsPanel extends LitElement {
 
   // -- workspace import ----------------------------------------------------
 
-  private async _loadWorkspaceImport() {
+  async _loadWorkspaceImport() {
     try {
       const data = await api.getWorkspaceImport();
       this._handleWorkspaceStatus(data);
@@ -1818,7 +1683,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private _handleWorkspaceStatus(data: any) {
+  _handleWorkspaceStatus(data: any) {
     const next = data || {};
     const prevState = this.prevWorkspaceState;
     this.prevWorkspaceState = next.state || '';
@@ -1826,7 +1691,7 @@ export class SettingsPanel extends LitElement {
     if (next.state === 'done' && prevState !== 'done') this._mirrorWorkspaceDone(next);
   }
 
-  private _mirrorWorkspaceDone(data: any) {
+  _mirrorWorkspaceDone(data: any) {
     if (data.state !== 'done' || !data.workdir) return;
     const nextValues = { ...this.values };
     let changed = false;
@@ -1852,7 +1717,7 @@ export class SettingsPanel extends LitElement {
     };
   }
 
-  private async _startWorkspaceImport() {
+  async _startWorkspaceImport() {
     const url = this.workspaceRepoUrl.trim();
     if (!url) {
       toast('Enter a repository URL first.', 'info');
@@ -1870,7 +1735,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private async _cancelWorkspaceImport() {
+  async _cancelWorkspaceImport() {
     try {
       const data = await api.cancelWorkspaceImport();
       this.workspaceImport = { ...this.workspaceImport, ...(data || {}) };
@@ -1880,7 +1745,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private _restoreWorkspaceBackup(path: string) {
+  _restoreWorkspaceBackup(path: string) {
     this._openConfirm({
       title: 'Restore workspace backup?',
       text: 'Restore this backup over its workspace folder? The current contents are backed up first.',
@@ -1893,7 +1758,7 @@ export class SettingsPanel extends LitElement {
     });
   }
 
-  private async _deleteWorkspaceBackup(path: string) {
+  async _deleteWorkspaceBackup(path: string) {
     try {
       const data = await api.deleteWorkspaceImportBackup(path);
       this.workspaceImport = { ...this.workspaceImport, backups: data.backups || [] };
@@ -1904,7 +1769,7 @@ export class SettingsPanel extends LitElement {
 
   // -- backups -------------------------------------------------------------
 
-  private async _loadBackups(): Promise<boolean> {
+  async _loadBackups(): Promise<boolean> {
     try {
       const data = await api.getBackups();
       this.backups = data;
@@ -1918,7 +1783,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private async _refreshBackupList() {
+  async _refreshBackupList() {
     this._setBusy('backupsRefresh', true);
     const ok = await this._loadBackups();
     this._setBusy('backupsRefresh', false);
@@ -1926,7 +1791,7 @@ export class SettingsPanel extends LitElement {
     else toast('Could not load backups.', 'error');
   }
 
-  private async _pruneBackups() {
+  async _pruneBackups() {
     this._setBusy('backupPrune', true);
     try {
       const data = await api.pruneBackups();
@@ -1947,28 +1812,28 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private _backupFormatLabel(snapshot: any): string {
+  _backupFormatLabel(snapshot: any): string {
     if (snapshot.format === 'zip') return '.zip';
     if (snapshot.format === 'tar.gz') return 'legacy .tar.gz';
     return 'folder';
   }
 
-  private _setBackupCheck(key: string, checked: boolean) {
+  _setBackupCheck(key: string, checked: boolean) {
     this.backupChecks = { ...this.backupChecks, [key]: checked };
   }
 
-  private _toggleBackupRun(name: string) {
+  _toggleBackupRun(name: string) {
     this.collapsedBackupRuns = { ...this.collapsedBackupRuns, [name]: !this.collapsedBackupRuns[name] };
   }
 
-  private async _deleteBackupSelection(run: string, snapshots: string[] | null) {
+  async _deleteBackupSelection(run: string, snapshots: string[] | null) {
     const data = await api.deleteBackups(run, snapshots ?? undefined);
     this.backups = data.backups;
     this.backupChecks = {};
     this.collapsedBackupRuns = {};
   }
 
-  private _confirmDeleteBackupRun(runName: string) {
+  _confirmDeleteBackupRun(runName: string) {
     this._openConfirm({
       title: 'Delete this backup run?',
       text: `This removes every snapshot in ${runName}. Handoff files and the working directory are untouched.`,
@@ -1981,7 +1846,7 @@ export class SettingsPanel extends LitElement {
     });
   }
 
-  private _confirmDeleteBackupSnapshots(runName: string, names: string[]) {
+  _confirmDeleteBackupSnapshots(runName: string, names: string[]) {
     if (!names.length) return;
     this._openConfirm({
       title: 'Delete selected snapshots?',
@@ -1995,7 +1860,7 @@ export class SettingsPanel extends LitElement {
     });
   }
 
-  private _findBackupSnapshot(runName: string, snapshotName: string): any | null {
+  _findBackupSnapshot(runName: string, snapshotName: string): any | null {
     const runs = (this.backups && this.backups.runs) || [];
     const run = runs.find((entry: any) => entry.name === runName);
     if (!run) return null;
@@ -2003,7 +1868,7 @@ export class SettingsPanel extends LitElement {
     return snapshot || null;
   }
 
-  private _openBackupRestoreModal(runName: string, snapshotName: string) {
+  _openBackupRestoreModal(runName: string, snapshotName: string) {
     const snapshot = this._findBackupSnapshot(runName, snapshotName);
     if (!snapshot) return;
     this._openModal({
@@ -2016,7 +1881,7 @@ export class SettingsPanel extends LitElement {
     });
   }
 
-  private _confirmRestoreBackup = async () => {
+  _confirmRestoreBackup = async () => {
     const modal = this.modal;
     if (!modal || modal.kind !== 'backup-restore' || modal.pending || !modal.confirmChecked) return;
     this.modal = { ...modal, pending: true };
@@ -2037,11 +1902,11 @@ export class SettingsPanel extends LitElement {
 
   // -- plugins -------------------------------------------------------------
 
-  private _renderStatusLine(text: string) {
+  _renderStatusLine(text: string) {
     return html`<p class="hint plugin-status">${text}</p>`;
   }
 
-  private _serviceStatusLine(status: any) {
+  _serviceStatusLine(status: any) {
     if (!status) return nothing;
     const bits = [status.running ? 'Running' : 'Stopped'];
     if (status.sent) bits.push(status.sent + ' sent');
@@ -2067,7 +1932,7 @@ export class SettingsPanel extends LitElement {
     return this._renderStatusLine(bits.join(' · '));
   }
 
-  private _commandReviewStatusLine(status: any) {
+  _commandReviewStatusLine(status: any) {
     if (!status) return nothing;
     const bits = [status.running ? 'Running' : 'Stopped'];
     if (status.reviewed) bits.push(status.reviewed + ' reviewed');
@@ -2104,14 +1969,14 @@ export class SettingsPanel extends LitElement {
     return this._renderStatusLine(bits.join(' · '));
   }
 
-  private _toolSourceStatusLine(status: any) {
+  _toolSourceStatusLine(status: any) {
     if (!status) return nothing;
     const bits = [status.configured ? 'Configured' : 'Not configured'];
     if (status.transport) bits.push(status.transport);
     return this._renderStatusLine(bits.join(' · '));
   }
 
-  private _probeStatusLine(probe: any) {
+  _probeStatusLine(probe: any) {
     if (!probe) return nothing;
     if (probe.ok) {
       const names = (probe.tools || []).slice(0, 5).join(', ');
@@ -2127,7 +1992,7 @@ export class SettingsPanel extends LitElement {
     return html`<p class="plugin-error">${icon('alert')}<span>${'Last test failed: ' + (probe.error || 'unreachable')}</span></p>`;
   }
 
-  private _initPluginDraft(descriptor: PluginDescriptor) {
+  _initPluginDraft(descriptor: PluginDescriptor) {
     const config = descriptor.config || {};
     const draft: Record<string, string | boolean> = {};
     for (const field of descriptor.config_schema || []) {
@@ -2144,13 +2009,13 @@ export class SettingsPanel extends LitElement {
     this.pluginDrafts = { ...this.pluginDrafts, [descriptor.id]: draft };
   }
 
-  private _setPluginDraft(pluginId: string, key: string, value: string | boolean) {
+  _setPluginDraft(pluginId: string, key: string, value: string | boolean) {
     const draft = this.pluginDrafts[pluginId];
     if (!draft) return;
     this.pluginDrafts = { ...this.pluginDrafts, [pluginId]: { ...draft, [key]: value } };
   }
 
-  private _collectPluginPayload(descriptor: PluginDescriptor): Record<string, unknown> {
+  _collectPluginPayload(descriptor: PluginDescriptor): Record<string, unknown> {
     const draft = this.pluginDrafts[descriptor.id] || {};
     const payload: Record<string, unknown> = {};
     for (const field of descriptor.config_schema || []) {
@@ -2161,7 +2026,7 @@ export class SettingsPanel extends LitElement {
     return payload;
   }
 
-  private _expandPluginConfig(pluginId: string, options: { focus?: boolean } = {}) {
+  _expandPluginConfig(pluginId: string, options: { focus?: boolean } = {}) {
     const descriptor = this._pluginById(pluginId);
     if (!descriptor) return;
     const configurable =
@@ -2187,7 +2052,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private _collapsePluginConfig(pluginId: string) {
+  _collapsePluginConfig(pluginId: string) {
     const open = { ...this.openPluginPanels };
     delete open[pluginId];
     this.openPluginPanels = open;
@@ -2199,12 +2064,12 @@ export class SettingsPanel extends LitElement {
     this.pluginProbeLines = probes;
   }
 
-  private _togglePluginPanel(pluginId: string) {
+  _togglePluginPanel(pluginId: string) {
     if (this.openPluginPanels[pluginId]) this._collapsePluginConfig(pluginId);
     else this._expandPluginConfig(pluginId);
   }
 
-  private _resetPluginPanels(onlyId?: string) {
+  _resetPluginPanels(onlyId?: string) {
     this.pluginProbeLines = {};
     if (onlyId) {
       this.openPluginPanels = { [onlyId]: true };
@@ -2233,7 +2098,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private async _reloadPlugins() {
+  async _reloadPlugins() {
     this._setBusy('pluginsReload', true);
     try {
       const data = await api.reloadPlugins();
@@ -2248,7 +2113,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private async _togglePlugin(pluginId: string, enabled: boolean, input?: HTMLInputElement) {
+  async _togglePlugin(pluginId: string, enabled: boolean, input?: HTMLInputElement) {
     try {
       const data = await api.enablePlugin(pluginId, enabled);
       this.pluginList = data.plugins || this.pluginList;
@@ -2270,7 +2135,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private _copyPluginsFolder() {
+  _copyPluginsFolder() {
     const path = (this.system?.paths?.base || '') + '/plugins';
     navigator.clipboard.writeText(path).then(
       () => toast('Plugins folder path copied.', 'success'),
@@ -2278,22 +2143,22 @@ export class SettingsPanel extends LitElement {
     );
   }
 
-  private _gotoPlugin(pluginId: string) {
+  _gotoPlugin(pluginId: string) {
     const row = (this.renderRoot as ShadowRoot).querySelector(`[data-plugin-row="${pluginId}"]`);
     if (row) row.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
-  private _opencodePluginSettings() {
+  _opencodePluginSettings() {
     this._jumpTo('settings-engine');
   }
 
-  private _browseModels() {
+  _browseModels() {
     this.dispatchEvent(
       new CustomEvent('navigate-tab', { detail: 'models', bubbles: true, composed: true })
     );
   }
 
-  private _configurePluginFromEngine(pluginId: string) {
+  _configurePluginFromEngine(pluginId: string) {
     const openConfig = () => {
       this.activeSection = 'settings-plugins';
       this._expandPluginConfig(pluginId);
@@ -2302,7 +2167,7 @@ export class SettingsPanel extends LitElement {
     else openConfig();
   }
 
-  private async _runPluginAction(pluginId: string, actionId: string) {
+  async _runPluginAction(pluginId: string, actionId: string) {
     const key = `plugin:${pluginId}:action:${actionId}`;
     this._setBusy(key, true);
     try {
@@ -2327,7 +2192,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private async _testPlugin(pluginId: string) {
+  async _testPlugin(pluginId: string) {
     const descriptor = this._pluginById(pluginId);
     if (!descriptor) return;
     const payload = this._collectPluginPayload(descriptor);
@@ -2357,7 +2222,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private async _savePluginConfig(pluginId: string) {
+  async _savePluginConfig(pluginId: string) {
     const descriptor = this._pluginById(pluginId);
     if (!descriptor) return;
     const payload = this._collectPluginPayload(descriptor);
@@ -2385,7 +2250,7 @@ export class SettingsPanel extends LitElement {
 
   // -- CLI preview ---------------------------------------------------------
 
-  private async _previewCliCommand() {
+  async _previewCliCommand() {
     const template = this._val('command_template') || '';
     let file: any = null;
     try {
@@ -2421,7 +2286,7 @@ export class SettingsPanel extends LitElement {
 
   // -- profiles ------------------------------------------------------------
 
-  private _profileHint(): string {
+  _profileHint(): string {
     const data = this.modelProfiles;
     if (!data) {
       return 'Profiles fill the engine and model fields. They live in data/model-profiles.json, which git ignores.';
@@ -2434,7 +2299,7 @@ export class SettingsPanel extends LitElement {
     return 'Profiles fill the engine and model fields. They live in data/model-profiles.json, which git ignores.';
   }
 
-  private _applyModelProfile(profile: ModelProfile) {
+  _applyModelProfile(profile: ModelProfile) {
     const next = { ...this.values };
     const incoming: Record<string, unknown> = { ...(profile.settings || {}) };
     if (profile.engine) incoming.engine = profile.engine;
@@ -2451,14 +2316,14 @@ export class SettingsPanel extends LitElement {
     this.values = next;
   }
 
-  private _onProfileChange = (e: Event) => {
+  _onProfileChange = (e: Event) => {
     const value = (e.target as HTMLSelectElement).value;
     this.selectedProfile = value;
     const profile = this.modelProfiles?.profiles?.[value];
     if (profile) this._applyModelProfile(profile);
   };
 
-  private _profilePayload(): { engine: string; settings: Record<string, string> } {
+  _profilePayload(): { engine: string; settings: Record<string, string> } {
     const settings: Record<string, string> = {};
     for (const field of this._formSchema()) {
       settings[field.key] = this._val(field.key);
@@ -2466,15 +2331,15 @@ export class SettingsPanel extends LitElement {
     return { engine: this._val('engine') || '', settings };
   }
 
-  private _reloadProfiles = async () => {
+  _reloadProfiles = async () => {
     await this._loadModelProfiles();
   };
 
-  private _openProfileSaveModal = () => {
+  _openProfileSaveModal = () => {
     this._openModal({ kind: 'profile-name', nameValue: '', pending: false });
   };
 
-  private _confirmProfileName = async () => {
+  _confirmProfileName = async () => {
     const modal = this.modal;
     if (!modal || modal.kind !== 'profile-name' || modal.pending) return;
     const name = modal.nameValue || '';
@@ -2496,7 +2361,7 @@ export class SettingsPanel extends LitElement {
     }
   };
 
-  private _updateProfile = async () => {
+  _updateProfile = async () => {
     if (!this.selectedProfile) {
       toast('Please select a profile to update.', 'info');
       return;
@@ -2513,7 +2378,7 @@ export class SettingsPanel extends LitElement {
     }
   };
 
-  private _deleteProfile = () => {
+  _deleteProfile = () => {
     if (!this.selectedProfile) {
       toast('Please select a profile to delete.', 'info');
       return;
@@ -2538,7 +2403,7 @@ export class SettingsPanel extends LitElement {
 
   // -- saving / dirty guard ------------------------------------------------
 
-  private async _saveSettings(options: { silent?: boolean } = {}): Promise<boolean> {
+  async _saveSettings(options: { silent?: boolean } = {}): Promise<boolean> {
     if (!this.loaded || this.loadError) return false;
     if (this._busy('save')) return false;
     const started = Date.now();
@@ -2574,18 +2439,18 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private _discardSilent() {
+  _discardSilent() {
     const values = this._buildValues(this.meta);
     this.values = values;
     this.savedValues = { ...values };
   }
 
-  private _discardSettings = () => {
+  _discardSettings = () => {
     this._discardSilent();
     toast('Changes discarded.', 'info');
   };
 
-  private _onFormEvent = (e: Event) => {
+  _onFormEvent = (e: Event) => {
     const el = e.target as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null;
     if (!el) return;
     const name = (el as any).name as string | undefined;
@@ -2599,12 +2464,12 @@ export class SettingsPanel extends LitElement {
     this._setValue(name, value);
   };
 
-  private _onSubmit = (e: Event) => {
+  _onSubmit = (e: Event) => {
     e.preventDefault();
     this._saveSettings();
   };
 
-  private _onAutoApproveChange = (e: Event) => {
+  _onAutoApproveChange = (e: Event) => {
     const el = e.target as HTMLInputElement;
     if (!el.checked) {
       this._setValue('opencode_auto', '0');
@@ -2632,11 +2497,11 @@ export class SettingsPanel extends LitElement {
     });
   }
 
-  private _openDirtyActionDialog(nextTab: string, after?: () => void) {
+  _openDirtyActionDialog(nextTab: string, after?: () => void) {
     this._openModal({ kind: 'dirty-action', nextTab, after, pending: false });
   }
 
-  private _runDirtyActionAfter(modal: { nextTab: string; after?: () => void }) {
+  _runDirtyActionAfter(modal: { nextTab: string; after?: () => void }) {
     if (modal.nextTab && modal.nextTab !== 'settings') {
       this.dispatchEvent(
         new CustomEvent('navigate-tab', { detail: modal.nextTab, bubbles: true, composed: true })
@@ -2645,14 +2510,14 @@ export class SettingsPanel extends LitElement {
     if (modal.after) modal.after();
   }
 
-  private _finishDirtyLeave(result: boolean) {
+  _finishDirtyLeave(result: boolean) {
     this.modal = null;
     const resolve = this.dirtyLeaveResolver;
     this.dirtyLeaveResolver = undefined;
     resolve?.(result);
   }
 
-  private _dirtyDialogDiscard = (modal: Extract<ModalState, { kind: 'dirty-leave' | 'dirty-action' }>) => {
+  _dirtyDialogDiscard = (modal: Extract<ModalState, { kind: 'dirty-leave' | 'dirty-action' }>) => {
     this._discardSilent();
     if (modal.kind === 'dirty-leave') {
       this._finishDirtyLeave(true);
@@ -2662,7 +2527,7 @@ export class SettingsPanel extends LitElement {
     }
   };
 
-  private _dirtyDialogSave = async (
+  _dirtyDialogSave = async (
     modal: Extract<ModalState, { kind: 'dirty-leave' | 'dirty-action' }>
   ) => {
     if (modal.pending) return;
@@ -2685,7 +2550,7 @@ export class SettingsPanel extends LitElement {
 
   // -- modals --------------------------------------------------------------
 
-  private _openModal(modal: ModalState) {
+  _openModal(modal: ModalState) {
     this.modal = modal;
     this.updateComplete.then(() => {
       const root = this.renderRoot as ShadowRoot;
@@ -2705,7 +2570,7 @@ export class SettingsPanel extends LitElement {
     });
   }
 
-  private _closeModal = () => {
+  _closeModal = () => {
     const modal = this.modal;
     if (modal && modal.kind === 'dirty-leave') {
       this._finishDirtyLeave(false);
@@ -2714,7 +2579,7 @@ export class SettingsPanel extends LitElement {
     this.modal = null;
   };
 
-  private _openConfirm(options: {
+  _openConfirm(options: {
     title: string;
     text: string;
     confirm: string;
@@ -2732,7 +2597,7 @@ export class SettingsPanel extends LitElement {
     });
   }
 
-  private _confirmModalAction = async () => {
+  _confirmModalAction = async () => {
     const modal = this.modal;
     if (!modal || modal.kind !== 'confirm' || modal.pending) return;
     const updated = { ...modal, pending: true };
@@ -2746,7 +2611,7 @@ export class SettingsPanel extends LitElement {
     }
   };
 
-  private _onWindowKey = (e: KeyboardEvent) => {
+  _onWindowKey = (e: KeyboardEvent) => {
     if (this.modal) {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -2785,7 +2650,7 @@ export class SettingsPanel extends LitElement {
     }
   };
 
-  private _onBeforeUnload = (e: BeforeUnloadEvent) => {
+  _onBeforeUnload = (e: BeforeUnloadEvent) => {
     if (this._isDirty()) {
       e.preventDefault();
       e.returnValue = '';
@@ -2794,7 +2659,7 @@ export class SettingsPanel extends LitElement {
 
   // -- system --------------------------------------------------------------
 
-  private async _refreshSystem() {
+  async _refreshSystem() {
     this._setBusy('systemRefresh', true);
     const ok = await this._loadSystem();
     this._setBusy('systemRefresh', false);
@@ -2802,14 +2667,14 @@ export class SettingsPanel extends LitElement {
     else toast('Could not load system information.', 'error');
   }
 
-  private _copyPath(path: string) {
+  _copyPath(path: string) {
     navigator.clipboard.writeText(path).then(
       () => toast('Path copied.', 'success'),
       () => toast('Could not copy the path.', 'error')
     );
   }
 
-  private _copyField(value: string) {
+  _copyField(value: string) {
     navigator.clipboard.writeText(value).then(
       () => toast('Path copied.', 'success'),
       () => toast('Could not copy the path.', 'error')
@@ -2818,22 +2683,22 @@ export class SettingsPanel extends LitElement {
 
   // -- navigation helpers --------------------------------------------------
 
-  private _toggleEngineCollapsed() {
+  _toggleEngineCollapsed() {
     this.engineCollapsed = !this.engineCollapsed;
     prefSet('hr-engine-open', this.engineCollapsed ? '0' : '1');
   }
 
-  private _togglePluginsCollapsed() {
+  _togglePluginsCollapsed() {
     this.pluginsCollapsed = !this.pluginsCollapsed;
     prefSet('hr-plugins-open', this.pluginsCollapsed ? '0' : '1');
   }
 
-  private _toggleBackupsOpen() {
+  _toggleBackupsOpen() {
     this.backupsOpen = !this.backupsOpen;
     prefSet('hr-backups-open', this.backupsOpen ? '1' : '0');
   }
 
-  private async _jumpTo(sectionId: string) {
+  async _jumpTo(sectionId: string) {
     if (this.activeSection === sectionId) {
       if (sectionId === 'settings-diagnostics') void this._loadDiagnostics();
       return;
@@ -2846,7 +2711,7 @@ export class SettingsPanel extends LitElement {
 
   // -- engine options ------------------------------------------------------
 
-  private _engineOptions(): EngineOption[] {
+  _engineOptions(): EngineOption[] {
     const base = [
       {
         id: 'preview',
@@ -2923,7 +2788,7 @@ export class SettingsPanel extends LitElement {
     return options;
   }
 
-  private _resolveEngine(engines: EngineOption[]): { engine: string; usable: boolean } {
+  _resolveEngine(engines: EngineOption[]): { engine: string; usable: boolean } {
     const saved = engines.find((option) => option.id === this._val('engine'));
     if (saved && !saved.disabled) return { engine: saved.id, usable: true };
     const preview = engines.find((option) => option.id === 'preview' && !option.disabled);
@@ -2931,7 +2796,7 @@ export class SettingsPanel extends LitElement {
     return { engine: fallback ? fallback.id : this._val('engine'), usable: false };
   }
 
-  private _selectEngine(id: string) {
+  _selectEngine(id: string) {
     const option = this._engineOptions().find((entry) => entry.id === id);
     if (!option || option.disabled) return;
     this._setValue('engine', id);
@@ -2944,7 +2809,7 @@ export class SettingsPanel extends LitElement {
 
   // -- rendering: sections -------------------------------------------------
 
-  private _renderSavebar(dirty: boolean) {
+  _renderSavebar(dirty: boolean) {
     return html`
       <div class="settings-savebar ${dirty ? 'is-dirty' : 'hidden'}" id="settingsSavebar">
         <span class="save-state ${dirty ? 'is-dirty' : ''}" id="saveState">${dirty ? 'Unsaved changes' : 'All changes saved'}</span>
@@ -2956,1867 +2821,7 @@ export class SettingsPanel extends LitElement {
     `;
   }
 
-  private _renderEngineSection(engines: EngineOption[], resolved: { engine: string; usable: boolean }) {
-    const profiles = this.modelProfiles?.profiles || {};
-    const selectedOption = engines.find((option) => option.id === resolved.engine);
-    const description = selectedOption ? selectedOption.description : '';
-    const collapseTitle = this.engineCollapsed ? 'Expand engine settings' : 'Collapse engine settings';
-    return html`
-      <section class="card settings-card" id="settings-engine">
-        <div class="card-head">
-          <div>
-            <h2>Execution engine</h2>
-            <p class="muted">Choose how each handoff reaches a model.</p>
-          </div>
-          <button
-            class="icon-btn"
-            id="engineCollapseBtn"
-            type="button"
-            aria-expanded=${!this.engineCollapsed}
-            aria-controls="engineBody"
-            aria-label=${collapseTitle}
-            title=${collapseTitle}
-            @click=${this._toggleEngineCollapsed}
-          >${icon(this.engineCollapsed ? 'chevronDown' : 'chevronUp')}</button>
-        </div>
-
-        <input type="hidden" id="engineInput" name="engine" .value=${this._val('engine') || 'opencode'}>
-        <div class="engine-layout" id="engineBody" ?hidden=${this.engineCollapsed}>
-          <div class="field-row model-profile-row">
-            <label class="field">
-              <span>Model profile <em>optional, per machine</em></span>
-              <select id="modelProfileSelect" aria-label="Model profile" @change=${this._onProfileChange}>
-                <option value="" .selected=${!this.selectedProfile}>Custom / saved settings</option>
-                ${Object.entries(profiles).map(
-                  ([id, profile]) =>
-                    html`<option value=${id} .selected=${this.selectedProfile === id}>${
-                      profile.label && profile.label !== id ? `${profile.label} · ${id}` : id
-                    }</option>`
-                )}
-              </select>
-            </label>
-            <button
-              class="btn btn-secondary btn-small field-button"
-              id="modelProfileReload"
-              type="button"
-              @click=${this._reloadProfiles}
-            >Reload profiles</button>
-            <button
-              class="btn btn-secondary btn-small field-button"
-              id="modelProfileSave"
-              type="button"
-              @click=${this._openProfileSaveModal}
-            >Save current as profile</button>
-          </div>
-          <div class="field-row model-profile-actions">
-            <button
-              class="btn btn-secondary btn-small field-button"
-              id="modelProfileUpdate"
-              type="button"
-              ?disabled=${this._busy('profileUpdate')}
-              @click=${this._updateProfile}
-            >${this._busy('profileUpdate') ? 'Updating...' : 'Update'}</button>
-            <button
-              class="btn btn-danger btn-small field-button"
-              id="modelProfileDelete"
-              type="button"
-              ?disabled=${this._busy('profileDelete')}
-              @click=${this._deleteProfile}
-            >${this._busy('profileDelete') ? 'Deleting...' : 'Delete'}</button>
-          </div>
-          <p class="hint" id="modelProfileHint">${this._profileHint()}</p>
-
-          <div class="engine-picker" id="enginePicker" role="tablist" aria-label="Execution engine">
-            ${engines.map(
-              (option) => html`
-                <button
-                  class="engine-option ${resolved.engine === option.id ? 'is-selected' : ''}"
-                  type="button"
-                  data-engine=${option.id}
-                  aria-pressed=${resolved.engine === option.id ? 'true' : 'false'}
-                  ?disabled=${option.disabled}
-                  title=${option.title || ''}
-                  @click=${() => this._selectEngine(option.id)}
-                >
-                  <span class="engine-option-icon">${icon(option.icon)}</span>
-                  <strong>${option.label}</strong>
-                  <small>${option.description}</small>
-                </button>
-              `
-            )}
-          </div>
-
-          <div class="engine-panels">
-            <p class="engine-description" id="engineDescription">${description}</p>
-            <div class="safety-note is-warning" id="engineUnavailableNote" ?hidden=${resolved.usable}>
-              ${resolved.usable
-                ? ''
-                : `The saved engine “${this._val('engine')}” is unavailable. Pick another engine before running.`}
-            </div>
-            ${this._renderPreviewPanel(resolved.engine !== 'preview')}
-            ${this._renderOpenCodePanel(resolved.engine !== 'opencode')}
-            ${this._renderCliPanel(resolved.engine !== 'cli')}
-            ${this._renderApiPanel(resolved.engine !== 'api')}
-            ${this._renderLocalPanel(resolved.engine !== 'local')}
-            ${engines
-              .filter((option) => option.plugin)
-              .map((option) => this._renderPluginProviderPanel(option, resolved.engine !== option.id))}
-          </div>
-          <datalist id="opencodeModels">
-            ${this.opencodeModels.map((model: any) => html`<option value=${model.id}></option>`)}
-          </datalist>
-          <datalist id="apiModels">
-            ${this.apiModels.map(
-              (model: any) => html`<option value=${model.id}>${model.name || model.id}</option>`
-            )}
-          </datalist>
-          <datalist id="ggufModels">
-            ${this.ggufModels.map(
-              (model: any) =>
-                html`<option value=${model.path}>${`${model.name} · ${formatBytes(model.size)}`}</option>`
-            )}
-          </datalist>
-        </div>
-      </section>
-    `;
-  }
-
-  private _renderPreviewPanel(hidden: boolean) {
-    return html`
-      <div class="engine-panel" data-engine-panel="preview" ?hidden=${hidden}>
-        <div class="note">
-          Preview reads each handoff file and streams it to the Runner. No model, shell command,
-          or filesystem write is performed. This is the safest queue smoke test.
-        </div>
-      </div>
-    `;
-  }
-
-  private _renderOpenCodePanel(hidden: boolean) {
-    let authText: string;
-    if (this.opencodeLoading) authText = 'Checking your OpenCode Go models…';
-    else if (this.opencodeError) authText = this.opencodeError;
-    else if (this.opencodeAuth.length) {
-      authText =
-        'Signed in · ' +
-        this.opencodeAuth.join(' · ') +
-        (this.opencodeModels.length ? '' : ' — no opencode-go models on this account.');
-    } else {
-      authText = 'No OpenCode credentials found. Run “opencode auth login” in a terminal.';
-    }
-    const chips: TemplateResult[] = [];
-    if (this.opencodeModels.length) {
-      chips.push(
-        html`<span class="chip"><span class="dot"></span>opencode-go · ${this.opencodeModels.length}</span>`
-      );
-    }
-    const others = Math.max(0, (this.opencodeTotal || 0) - this.opencodeModels.length);
-    if (others) chips.push(html`<span class="chip is-muted">${others} other models</span>`);
-    const modelMeta = this.opencodeModels.length ? `${this.opencodeModels.length} Go models` : '';
-    return html`
-      <div class="engine-panel" data-engine-panel="opencode" ?hidden=${hidden}>
-        <div class="field-row">
-          ${this._renderField('opencode_binary', 'opencode binary', {
-            placeholder: 'opencode',
-            spellcheck: false,
-          })}
-          <button
-            class="btn btn-secondary btn-small field-button"
-            id="opencodeRefresh"
-            type="button"
-            ?disabled=${this._busy('opencodeRefresh')}
-            @click=${this._refreshOpenCode}
-          >${this._busy('opencodeRefresh') ? 'Refreshing…' : 'Refresh models'}</button>
-        </div>
-        ${this._renderField(
-          'opencode_model',
-          html`Go model${modelMeta ? html` <em>${modelMeta}</em>` : nothing}`,
-          {
-            list: 'opencodeModels',
-            placeholder: 'opencode-go/deepseek-v4-pro',
-            spellcheck: false,
-          }
-        )}
-        <div class="chips" id="opencodeProviders">${chips}</div>
-        ${this._renderField('opencode_agent', 'Agent', {
-          optional: 'optional',
-          placeholder: 'build',
-          spellcheck: false,
-        })}
-        ${this._renderField('opencode_plan_agent', 'Plan agent', {
-          optional: 'used for plan-then-code',
-          placeholder: 'plan',
-          spellcheck: false,
-          planOnly: true,
-        })}
-        ${this._renderField('opencode_plan_model', 'Plan model', {
-          optional: 'optional, plan-then-code',
-          list: 'opencodeModels',
-          placeholder: 'Defaults to the Go model',
-          spellcheck: false,
-          planOnly: true,
-        })}
-        ${this._renderSwitch(
-          'opencode_auto',
-          'Auto-approve tool actions',
-          html`Passes <code>--auto</code>. Only use on handoffs you trust.`,
-          { autoConfirm: true }
-        )}
-        <div class="safety-note is-warning" id="autoSafetyNote" ?hidden=${!this._checked('opencode_auto')}>
-          ${icon('alert')}<span>Auto-approve is on. The agent can change files without asking.</span>
-        </div>
-        ${this._renderSwitch(
-          'opencode_attach_file',
-          'Attach file instead of inlining',
-          'Better for long handoffs; the model is told to read the attachment.'
-        )}
-        ${this._renderSwitch(
-          'opencode_thinking',
-          'Show thinking blocks',
-          html`Passes <code>--thinking</code> so model reasoning blocks appear in the output.`
-        )}
-        ${this._renderSwitch(
-          'opencode_live_output',
-          'Stream output in a terminal',
-          'Uses a pseudo-terminal so the OpenCode CLI flushes progress live.'
-        )}
-        <div class="note" id="opencodeAuth">${authText}</div>
-      </div>
-    `;
-  }
-
-  private _renderCliPanel(hidden: boolean) {
-    const presets: { label: string; command: string }[] = [
-      { label: 'Preview (cat)', command: 'cat {file}' },
-    ];
-    for (const cli of this.detected || []) {
-      presets.push({ label: String(cli.label ?? ''), command: String(cli.preset ?? '') });
-    }
-    return html`
-      <div class="engine-panel" data-engine-panel="cli" ?hidden=${hidden}>
-        <label class="field">
-          <span>Command template${this._hintDot('command_template')}</span>
-          <textarea name="command_template" rows="3" spellcheck="false" .value=${this._val('command_template')}></textarea>
-        </label>
-        <div class="chips" id="cliPresets">
-          ${presets.map(
-            (preset) => html`
-              <button
-                class="chip"
-                type="button"
-                data-preset=${preset.command}
-                @click=${() => this._setValue('command_template', preset.command)}
-              ><span class="dot"></span>${preset.label}</button>
-            `
-          )}
-        </div>
-        ${this._renderField('cli_model', 'Model', {
-          optional: 'optional',
-          placeholder: 'Model name passed to {model} and HANDOFF_MODEL',
-          spellcheck: false,
-        })}
-        ${this._renderField('cli_plan_model', 'Plan model', {
-          optional: 'optional, plan-then-code',
-          placeholder: 'Defaults to the model above',
-          spellcheck: false,
-          planOnly: true,
-        })}
-        <p class="hint">
-          Placeholders: <code>{file}</code> <code>{filename}</code> <code>{content}</code>
-          <code>{dir}</code> <code>{workdir}</code> <code>{model}</code>. Values are shell-quoted for you.
-        </p>
-        <div class="inline-actions">
-          <button
-            class="btn btn-secondary btn-small"
-            id="cliPreviewBtn"
-            type="button"
-            @click=${this._previewCliCommand}
-          >Preview command</button>
-        </div>
-      </div>
-    `;
-  }
-
-  private _renderApiPanel(hidden: boolean) {
-    const count = this.apiModels.length;
-    const modelMeta = count ? `${count} models` : '';
-    let noteText: string;
-    if (count) {
-      noteText = `Found ${count} model${count === 1 ? '' : 's'} on ${
-        this.meta?.api_base_url || 'the local API'
-      }.`;
-    } else if (this.meta?.api_key_set) {
-      noteText = 'A server-side API key is saved. Enter a base URL and load models.';
-    } else {
-      noteText = 'Enter a base URL and load models, or type a model id manually.';
-    }
-    const apiKeyPlaceholder = this.meta?.api_key_set
-      ? 'Saved key — leave blank to keep'
-      : 'Optional bearer token';
-    return html`
-      <div class="engine-panel" data-engine-panel="api" ?hidden=${hidden}>
-        <div class="field-row">
-          ${this._renderField('api_base_url', 'Base URL', {
-            placeholder: 'http://127.0.0.1:1234',
-            spellcheck: false,
-          })}
-          <button
-            class="btn btn-secondary btn-small field-button"
-            id="apiRefresh"
-            type="button"
-            ?disabled=${this._busy('apiRefresh')}
-            @click=${this._loadApiModels}
-          >${this._busy('apiRefresh') ? 'Loading…' : 'Refresh models'}</button>
-        </div>
-        <p class="hint">
-          OpenAI-compatible endpoint. <code>/v1</code> is added when needed. Works with LM Studio,
-          Ollama, vLLM, and llama.cpp servers.
-        </p>
-        ${this._renderField(
-          'api_model',
-          html`Model${modelMeta ? html` <em>${modelMeta}</em>` : nothing}`,
-          { list: 'apiModels', placeholder: 'model-id', spellcheck: false }
-        )}
-        <div class="note" id="apiNote">${noteText}</div>
-        ${this._renderField('api_plan_model', 'Plan model', {
-          optional: 'optional, plan-then-code',
-          list: 'apiModels',
-          placeholder: 'Defaults to the model above',
-          spellcheck: false,
-          planOnly: true,
-        })}
-        ${this._renderField('api_key', 'API key', {
-          optional: 'optional, stored server-side',
-          type: 'password',
-          placeholder: apiKeyPlaceholder,
-          autocomplete: 'new-password',
-          spellcheck: false,
-        })}
-        ${this._renderField('api_system_prompt', 'System prompt', {
-          textarea: true,
-          rows: 3,
-        })}
-        <div class="field-grid two">
-          ${this._renderField('api_temperature', 'Temperature', {
-            type: 'number',
-            min: 0,
-            max: 2,
-            step: 0.1,
-          })}
-          ${this._renderField('api_max_tokens', 'Max tokens', {
-            type: 'number',
-            min: -1,
-            step: 1,
-          })}
-        </div>
-        <div class="field-grid two">
-          ${this._renderSelect('api_thinking', 'Thinking', [
-            { value: 'auto', label: 'auto (server default)' },
-            { value: 'on', label: 'on' },
-            { value: 'off', label: 'off' },
-          ])}
-          ${this._renderSelect('api_reasoning_effort', 'Thinking effort', [
-            { value: 'default', label: 'default' },
-            { value: 'none', label: 'none' },
-            { value: 'minimal', label: 'minimal' },
-            { value: 'low', label: 'low' },
-            { value: 'medium', label: 'medium' },
-            { value: 'high', label: 'high' },
-            { value: 'xhigh', label: 'xhigh' },
-            { value: 'max', label: 'max' },
-          ])}
-        </div>
-      </div>
-    `;
-  }
-
-  private _renderInstallerCard() {
-    const state = this.installer || {};
-    const options = this.installOptions;
-    const binary = this.meta?.llama_binary || '';
-    const active = ['resolving', 'downloading', 'extracting', 'verifying', 'cancelling'].includes(
-      state.state
-    );
-    const installed = Boolean(binary);
-    const dotClass =
-      state.state === 'error'
-        ? 'is-error'
-        : active
-        ? 'is-loading'
-        : installed
-        ? 'is-running'
-        : '';
-    const title = installed ? 'llama-server ready' : 'llama-server not found';
-    const line = installed
-      ? binary +
-        (this.meta?.llama_variant ? ' · ' + this._variantLabel(this.meta.llama_variant) : '')
-      : 'Download a managed build, or point the binary field at an existing llama-server.';
-    const variants: any[] = options?.variants || [];
-    const effective = this._effectiveVariant();
-    const recommended = variants.find((variant) => variant.recommended);
-    const showProgress =
-      active && (state.percent != null || state.state === 'downloading' || state.state === 'extracting');
-    let metaText: string;
-    if (state.state === 'error') metaText = state.message || 'Install failed.';
-    else if (active) {
-      metaText =
-        (state.message || 'Working…') +
-        (state.percent != null ? ' · ' + state.percent + '%' : '') +
-        (state.bytes && state.total
-          ? ' · ' + formatBytes(state.bytes) + ' / ' + formatBytes(state.total)
-          : '') +
-        this._formatSpeed(state.speed);
-    } else if (options) {
-      metaText =
-        this._platformText() +
-        ' · ' +
-        options.tag +
-        (recommended
-          ? ' · recommended ' + recommended.label + ' (' + formatBytes(recommended.size) + ')'
-          : '');
-    } else if (this.llamaInstallOptionsError) {
-      metaText = this.llamaInstallOptionsError;
-    } else {
-      metaText = this._platformText() || 'Detecting platform and GPU…';
-    }
-    return html`
-      <div class="toolchain-card" id="llamaToolchain">
-        <div class="toolchain-main">
-          <span class="status-dot ${dotClass}" id="llamaInstallDot"></span>
-          <div>
-            <strong id="llamaInstallTitle">${title}</strong>
-            <p class="muted" id="llamaInstallLine">${line}</p>
-          </div>
-        </div>
-        <div class="toolchain-actions">
-          <select
-            id="llamaVariant"
-            aria-label="llama.cpp acceleration variant"
-            @change=${(e: Event) => { this.llamaVariant = (e.target as HTMLSelectElement).value; }}
-          >
-            ${variants.map(
-              (variant) =>
-                html`<option value=${variant.id} .selected=${variant.id === effective}>${
-                  variant.label +
-                  (variant.recommended ? ' · recommended' : '') +
-                  ' · ' +
-                  formatBytes(variant.size)
-                }</option>`
-            )}
-          </select>
-          <button
-            class="btn btn-secondary btn-small"
-            id="llamaInstallBtn"
-            type="button"
-            ?disabled=${active || !options || this._busy('llamaInstall')}
-            @click=${this._installLlama}
-          >${active ? 'Installing…' : installed ? 'Update / reinstall' : 'Download llama.cpp'}</button>
-          <button
-            class="btn btn-secondary btn-small"
-            id="llamaInstallCancel"
-            type="button"
-            ?hidden=${!active}
-            @click=${this._cancelLlamaInstall}
-          >Cancel</button>
-        </div>
-        <div class="download-progress" id="llamaInstallProgress" ?hidden=${!showProgress}>
-          <div
-            class="download-progress-fill"
-            id="llamaInstallProgressFill"
-            style=${`width:${showProgress ? state.percent || 0 : 0}%`}
-          ></div>
-        </div>
-        <p class="hint" id="llamaInstallMeta">${metaText}</p>
-      </div>
-    `;
-  }
-
-  private _renderLlamaStatusCard() {
-    const state = this.llama?.state || 'stopped';
-    const dotClass =
-      state === 'running'
-        ? 'is-running'
-        : state === 'loading'
-        ? 'is-loading'
-        : state === 'error'
-        ? 'is-error'
-        : '';
-    const title =
-      state === 'running'
-        ? 'Local model ready'
-        : state === 'loading'
-        ? 'Loading model…'
-        : state === 'error'
-        ? 'Model error'
-        : state === 'stopping'
-        ? 'Stopping model…'
-        : 'Local model idle';
-    const line = this.llama?.message || basename(this.meta?.model_path) || 'No model loaded';
-    const busy = state === 'running' || state === 'loading' || state === 'stopping';
-    return html`
-      <div class="llama-status-card" id="llamaSettingsStatus">
-        <div class="llama-status-main">
-          <span class="status-dot ${dotClass}" id="llamaSettingsDot"></span>
-          <div>
-            <strong id="llamaSettingsTitle">${title}</strong>
-            <p class="muted" id="llamaSettingsLine">${line}</p>
-          </div>
-        </div>
-        <div class="head-actions">
-          <button
-            class="btn btn-secondary btn-small"
-            id="llamaStartBtn"
-            type="button"
-            ?disabled=${busy || this._busy('llamaStart')}
-            @click=${this._startLlama}
-          >Start</button>
-          <button
-            class="btn btn-secondary btn-small"
-            id="llamaStopBtn"
-            type="button"
-            ?disabled=${!busy || this._busy('llamaStop')}
-            @click=${this._stopLlama}
-          >Stop</button>
-        </div>
-      </div>
-    `;
-  }
-
-  private _renderLocalPanel(hidden: boolean) {
-    const installed = Boolean(this.meta?.llama_binary);
-    const stateNames: SelectOption[] = [
-      { value: 'auto', label: 'auto' },
-      { value: 'on', label: 'on' },
-      { value: 'off', label: 'off' },
-    ];
-    const effortOptions: SelectOption[] = [
-      { value: 'default', label: 'default' },
-      { value: 'minimal', label: 'minimal' },
-      { value: 'low', label: 'low' },
-      { value: 'medium', label: 'medium' },
-      { value: 'high', label: 'high' },
-      { value: 'xhigh', label: 'xhigh' },
-      { value: 'max', label: 'max' },
-    ];
-    const reasoningFormatOptions: SelectOption[] = [
-      { value: 'auto', label: 'auto (server default)' },
-      { value: 'none', label: 'none' },
-      { value: 'deepseek', label: 'deepseek' },
-      { value: 'deepseek-legacy', label: 'deepseek-legacy' },
-    ];
-    const kvOptions: SelectOption[] = [
-      { value: 'default', label: 'server default' },
-      { value: 'f16', label: 'f16' },
-      { value: 'q8_0', label: 'q8_0' },
-      { value: 'q4_0', label: 'q4_0' },
-      { value: 'q4_1', label: 'q4_1' },
-      { value: 'iq4_nl', label: 'iq4_nl' },
-      { value: 'q5_0', label: 'q5_0' },
-      { value: 'q5_1', label: 'q5_1' },
-    ];
-    return html`
-      <div class="engine-panel" data-engine-panel="local" ?hidden=${hidden}>
-        ${this._renderInstallerCard()}
-
-        <div class="field-row">
-          ${this._renderField('llama_binary', 'llama-server binary', {
-            placeholder: '/path/to/llama-server',
-            spellcheck: false,
-          })}
-          <button
-            class="btn btn-secondary btn-small field-button"
-            id="llamaRefresh"
-            type="button"
-            ?disabled=${this._busy('ggufRefresh')}
-            @click=${this._refreshGguf}
-          >${this._busy('ggufRefresh') ? 'Scanning…' : 'Refresh models'}</button>
-        </div>
-
-        ${this._renderField('model_path', 'Model file', {
-          placeholder: '/path/to/model.gguf',
-          list: 'ggufModels',
-          spellcheck: false,
-        })}
-        <div class="inline-actions">
-          <button class="btn btn-secondary btn-small" id="browseModelsBtn" type="button" @click=${this._browseModels}>Browse models</button>
-        </div>
-        ${this._renderField('local_plan_model', 'Plan model', {
-          optional: 'optional, plan-then-code',
-          placeholder: 'A smaller GGUF, loaded only for planning',
-          list: 'ggufModels',
-          spellcheck: false,
-          planOnly: true,
-          fieldHint: 'The managed server swaps models between the plan and code passes.',
-        })}
-        ${this._renderField('models_dir', 'Models folder', {
-          placeholder: '/path/to/models',
-          spellcheck: false,
-        })}
-        ${this._renderField('llama_port', 'Port', { type: 'number', min: 1, max: 65535 })}
-
-        <div class="field-grid two">
-          ${this._renderSelect('llama_reasoning', 'Thinking', [
-            { value: 'auto', label: 'auto (template default)' },
-            { value: 'on', label: 'on' },
-            { value: 'off', label: 'off' },
-          ])}
-          ${this._renderSelect('llama_reasoning_effort', 'Thinking effort', effortOptions)}
-        </div>
-        <div class="field-grid two">
-          ${this._renderField('llama_reasoning_budget', 'Thinking budget', {
-            optional: 'tokens',
-            type: 'number',
-            min: -1,
-            max: 4000000,
-            step: 1,
-            placeholder: '-1',
-          })}
-          ${this._renderSelect('llama_reasoning_format', 'Thinking format', reasoningFormatOptions)}
-        </div>
-
-        <details class="advanced">
-          <summary>Advanced model options</summary>
-          <div class="field-grid two">
-            ${this._renderField('llama_threads', 'Threads', {
-              optional: 'optional',
-              placeholder: 'auto',
-              spellcheck: false,
-            })}
-            ${this._renderField('llama_extra_args', 'Extra args', {
-              placeholder: '--flash-attn on',
-              spellcheck: false,
-            })}
-          </div>
-          ${this._renderField('local_system_prompt', 'System prompt', { textarea: true, rows: 3 })}
-          <div class="field-grid two">
-            ${this._renderField('local_temperature', 'Temperature', {
-              type: 'number',
-              min: 0,
-              max: 2,
-              step: 0.1,
-            })}
-            ${this._renderField('local_max_tokens', 'Max tokens', {
-              type: 'number',
-              min: -1,
-              step: 1,
-            })}
-          </div>
-          <div class="field-grid two">
-            ${this._renderField('local_seed', 'Seed', {
-              optional: '-1 random',
-              type: 'number',
-              min: -1,
-              max: 2147483647,
-              step: 1,
-            })}
-            ${this._renderField('local_top_k', 'Top K', {
-              optional: '0 off',
-              type: 'number',
-              min: 0,
-              max: 1000,
-              step: 1,
-            })}
-          </div>
-          <div class="field-grid two">
-            ${this._renderField('local_top_p', 'Top P', {
-              type: 'number',
-              min: 0,
-              max: 1,
-              step: 0.01,
-            })}
-            ${this._renderField('local_repeat_penalty', 'Repeat penalty', {
-              type: 'number',
-              min: 0,
-              max: 2,
-              step: 0.01,
-            })}
-          </div>
-        </details>
-
-        <details class="advanced">
-          <summary>Server tuning</summary>
-          <div class="field-grid three">
-            ${this._renderField('llama_ctx', 'Context', {
-              type: 'number',
-              min: 0,
-              step: 512,
-            })}
-            ${this._renderField('llama_gpu_layers', 'GPU layers', { placeholder: 'auto' })}
-            ${this._renderField('llama_parallel', 'Parallel slots', {
-              optional: '0 default',
-              type: 'number',
-              min: 0,
-              max: 256,
-              step: 1,
-            })}
-          </div>
-          <div class="field-grid two">
-            ${this._renderSelect('llama_flash_attn', 'Flash attention', stateNames)}
-            ${this._renderSelect('llama_jinja', 'Jinja templates', stateNames)}
-          </div>
-          <div class="field-grid three">
-            ${this._renderField('llama_batch_size', 'Batch size', {
-              optional: '0 default',
-              type: 'number',
-              min: 0,
-              max: 65536,
-              step: 1,
-            })}
-            ${this._renderField('llama_ubatch_size', 'Micro-batch', {
-              optional: '0 default',
-              type: 'number',
-              min: 0,
-              max: 65536,
-              step: 1,
-            })}
-            ${this._renderField('llama_cache_reuse', 'Prefix cache', {
-              optional: '0 off',
-              type: 'number',
-              min: 0,
-              max: 65536,
-              step: 1,
-            })}
-          </div>
-          <div class="field-grid two">
-            ${this._renderSelect('llama_kv_type_k', 'KV cache K', kvOptions)}
-            ${this._renderSelect('llama_kv_type_v', 'KV cache V', kvOptions)}
-          </div>
-          ${this._renderSwitch(
-            'llama_mmap',
-            'Memory-map model file',
-            'Off loads the whole model into RAM instead of mapping it.'
-          )}
-          ${this._renderSwitch(
-            'llama_mlock',
-            'Lock model in RAM',
-            'Prevents swapping; needs enough memory for the full model.'
-          )}
-          <div class="field-grid three">
-            ${this._renderSelect(
-              'llama_split_mode',
-              'Split mode',
-              [
-                { value: 'default', label: 'server default' },
-                { value: 'none', label: 'none' },
-                { value: 'layer', label: 'layer' },
-                { value: 'row', label: 'row' },
-                { value: 'tensor', label: 'tensor' },
-              ]
-            )}
-            ${this._renderField('llama_tensor_split', 'Tensor split', {
-              placeholder: '3,1',
-              spellcheck: false,
-            })}
-            ${this._renderField('llama_main_gpu', 'Main GPU', {
-              optional: '0 default',
-              type: 'number',
-              min: 0,
-              max: 16,
-              step: 1,
-            })}
-          </div>
-        </details>
-
-        ${this._renderLlamaStatusCard()}
-
-        <div class="inline-actions">
-          <button
-            class="btn btn-secondary btn-small"
-            id="llamaPreviewBtn"
-            type="button"
-            ?disabled=${this._busy('llamaPreview')}
-            @click=${this._previewLlamaCommand}
-          >${this._busy('llamaPreview') ? 'Building…' : 'Preview command'}</button>
-        </div>
-
-        ${installed
-          ? nothing
-          : html`
-              <div class="note" id="llamaBuildNote">
-                Needs <code>llama-server</code>. Build it from llama.cpp with
-                <code>cmake -B build &amp;&amp; cmake --build build -t llama-server</code>,
-                then point the binary field at it.
-              </div>
-            `}
-      </div>
-    `;
-  }
-
-  private _renderPluginProviderPanel(option: EngineOption, hidden: boolean) {
-    return html`
-      <div class="engine-panel" data-engine-panel=${option.id} data-plugin-panel="1" ?hidden=${hidden}>
-        <div class="note">${option.description}</div>
-        <p class="hint">Configure this provider in Settings → Plugins.</p>
-        <div class="inline-actions">
-          <button
-            class="btn btn-secondary btn-small"
-            type="button"
-            data-plugin-configure=${option.id}
-            @click=${() => this._configurePluginFromEngine(option.id)}
-          >Configure in Settings</button>
-        </div>
-      </div>
-    `;
-  }
-
-  private _renderWorkspaceSection() {
-    const state = this.workspaceImport || {};
-    const active = WORKSPACE_IMPORT_ACTIVE.includes(state.state);
-    const backups = Array.isArray(state.backups) ? state.backups : [];
-    const dotClass =
-      state.state === 'error'
-        ? 'is-error'
-        : active
-        ? 'is-loading'
-        : state.state === 'done'
-        ? 'is-running'
-        : '';
-    const line = state.target
-      ? 'Target: ' + state.target
-      : 'Clone a GitHub repository into the workspace and make it the working directory.';
-    const retention = state.retention_days || 3;
-    let metaText: string;
-    if (state.state === 'error') metaText = state.error || state.message || 'Import failed.';
-    else if (active) {
-      metaText =
-        (state.message || 'Working…') + (state.percent != null ? ' · ' + state.percent + '%' : '');
-    } else if (state.state === 'done' || state.state === 'cancelled') {
-      metaText = state.message || '';
-    } else {
-      metaText =
-        'The repository is cloned into the workspace folder and the folder it replaces is backed up for ' +
-        retention +
-        ' days.';
-    }
-    const showProgress = active && state.percent != null;
-    return html`
-      <section class="card settings-card" id="settings-workspace">
-        <div class="card-head">
-          <div>
-            <h2>Workspace &amp; safety</h2>
-            <p class="muted">Where handoffs live and where agents do their work.</p>
-          </div>
-        </div>
-
-        ${this._renderField('handoff_dir', 'Handoff folder', { spellcheck: false })}
-        ${this._renderField('workdir', 'Working directory', { spellcheck: false })}
-        ${this._renderField('workspace_root', 'Workspace root', {
-          optional: 'optional',
-          spellcheck: false,
-          fieldHint: 'Repository imports are placed here. Leave blank to use the working directory.',
-        })}
-
-        <div class="toolchain-card" id="workspaceImport">
-          <div class="toolchain-main">
-            <span class="status-dot ${dotClass}" id="workspaceImportDot"></span>
-            <div>
-              <strong id="workspaceImportTitle">Import a repository</strong>
-              <p class="muted" id="workspaceImportLine">${line}</p>
-            </div>
-          </div>
-          <div class="field-grid two">
-            <label class="field">
-              <span>Repository URL</span>
-              <input
-                id="workspaceRepoUrl"
-                spellcheck="false"
-                placeholder="https://github.com/owner/repo"
-                autocomplete="off"
-                .value=${this.workspaceRepoUrl}
-                @input=${(e: Event) => { this.workspaceRepoUrl = (e.target as HTMLInputElement).value; }}
-              >
-              <small class="field-hint">HTTPS uses the GitHub token; SSH needs a server-side SSH client and key.</small>
-            </label>
-            <label class="field">
-              <span>Branch <em>optional</em></span>
-              <input
-                id="workspaceRepoBranch"
-                spellcheck="false"
-                placeholder="Default branch"
-                autocomplete="off"
-                .value=${this.workspaceRepoBranch}
-                @input=${(e: Event) => { this.workspaceRepoBranch = (e.target as HTMLInputElement).value; }}
-              >
-            </label>
-          </div>
-          <div class="toolchain-actions">
-            <button
-              class="btn btn-secondary btn-small"
-              id="workspaceImportBtn"
-              type="button"
-              ?disabled=${active || this._busy('workspaceImport')}
-              @click=${this._startWorkspaceImport}
-            >${active ? 'Importing…' : 'Import repository'}</button>
-            <button
-              class="btn btn-secondary btn-small"
-              id="workspaceImportCancel"
-              type="button"
-              ?hidden=${!active}
-              @click=${this._cancelWorkspaceImport}
-            >Cancel</button>
-          </div>
-          <div class="download-progress" id="workspaceImportProgress" ?hidden=${!showProgress}>
-            <div
-              class="download-progress-fill"
-              id="workspaceImportProgressFill"
-              style=${`width:${active ? state.percent || 0 : 0}%`}
-            ></div>
-          </div>
-          <p class="hint" id="workspaceImportMeta">${metaText}</p>
-          <div class="workspace-import-backups" id="workspaceImportBackups" ?hidden=${backups.length === 0}>
-            ${backups.map((entry: any) => {
-              const when = entry.created_at ? relativeTime(entry.created_at) : '';
-              const size = entry.archive_bytes ? formatBytes(entry.archive_bytes) : '';
-              const target = entry.target || entry.name || entry.path;
-              return html`
-                <div class="workspace-backup">
-                  <div class="workspace-backup-main">
-                    <strong>${target}</strong>
-                    <span>${[when, size].filter(Boolean).join(' · ')}</span>
-                  </div>
-                  <button
-                    class="btn btn-secondary btn-small"
-                    type="button"
-                    ?disabled=${active || !entry.restorable}
-                    @click=${() => this._restoreWorkspaceBackup(String(entry.path))}
-                  >Restore</button>
-                  <button
-                    class="btn btn-secondary btn-small"
-                    type="button"
-                    ?disabled=${active}
-                    @click=${() => this._deleteWorkspaceBackup(String(entry.path))}
-                  >Delete</button>
-                </div>
-              `;
-            })}
-          </div>
-        </div>
-
-        ${this._renderSwitch(
-          'stop_on_failure',
-          'Stop on failure',
-          "Don't continue the queue after a failed handoff.",
-          { compact: true }
-        )}
-
-        ${this._renderSwitch(
-          'plan_then_code',
-          'Plan first, then code',
-          'Run a read-only planning session, save the result as a new handoff, then execute that handoff. Each engine can use a separate, faster plan model.'
-        )}
-        ${this._renderSwitch(
-          'enable_step_models',
-          'Per-step model overrides',
-          'Choose a different model for the handoff and for individual sub-steps.'
-        )}
-        ${this._renderSwitch(
-          'step_models_all_engines',
-          'Suggest models from every engine',
-          'Include OpenCode, Local API, and llama.cpp models in the override suggestions.',
-          { hidden: !this._checked('enable_step_models') }
-        )}
-
-        <h3 class="settings-subhead">Local agent loop <em>Local API &amp; llama.cpp</em></h3>
-        <div class="field-grid two">
-          ${this._renderField('local_max_steps', 'Max tool steps', {
-            type: 'number',
-            min: 0,
-            max: 200,
-            step: 1,
-            fieldHint: '1–200 steps per handoff. Set to 0 for unlimited.',
-          })}
-          ${this._renderSelect('tool_approval_mode', 'Tool approval', [
-            { value: 'auto_safe', label: 'Ask before writes & commands' },
-            { value: 'always', label: 'Ask before every tool' },
-            {
-              value: 'command_review',
-              label: 'Auto (Command Review) — prompt, auto-allow safe',
-            },
-            { value: 'never', label: 'Never ask (unsafe)' },
-          ])}
-        </div>
-        ${this._renderSelect(
-          'live_output_detail',
-          'Live output detail',
-          [
-            { value: 'quiet', label: 'Quiet — final text, writes & commands' },
-            { value: 'normal', label: 'Normal — text, tools, steps' },
-            { value: 'verbose', label: 'Verbose — also reasoning & token streaming' },
-          ],
-          { fieldHint: 'How much agent activity appears in the live output.' }
-        )}
-        <div
-          class="safety-note is-warning"
-          id="approvalSafetyNote"
-          ?hidden=${this._val('tool_approval_mode') !== 'never'}
-        >
-          ${icon('alert')}<span>Tool approval is off. The local model can write files and run commands without asking.</span>
-        </div>
-
-        <div class="note">Confinement and resource limits live in <strong>Sandbox &amp; limits</strong>.</div>
-      </section>
-    `;
-  }
-
-  private _renderSandboxSection() {
-    const available = this.sandbox ? this.sandbox.available !== false : true;
-    const prlimit = this.sandbox ? this.sandbox.prlimit !== false : true;
-    const sandboxOn = this._checked('sandbox_runs');
-    const noteClass = 'safety-note ' + (available ? 'is-ok' : 'is-warning');
-    const noteText = available
-      ? sandboxOn
-        ? 'bubblewrap detected. Agent commands and custom actions are confined to the working directory.'
-        : 'bubblewrap detected. Turn this on to confine agent commands and custom actions.'
-      : 'bubblewrap was not found. Runs continue without confinement, even when this is on.';
-    const limitKeys = [
-      'sandbox_memory_limit_mb',
-      'sandbox_max_file_size_mb',
-      'sandbox_cpu_seconds',
-      'sandbox_max_procs',
-      'sandbox_max_open_files',
-      'sandbox_tmpfs_size_mb',
-    ];
-    const limitsConfigured = limitKeys.some((key) => Number(this._val(key) || 0) > 0);
-    return html`
-      <section class="card settings-card" id="settings-sandbox">
-        <div class="card-head">
-          <div>
-            <h2>Sandbox &amp; limits</h2>
-            <p class="muted">Confinement and resource limits for agent commands and custom actions.</p>
-          </div>
-        </div>
-
-        ${this._renderSwitch(
-          'sandbox_runs',
-          'Confine agents to the working directory',
-          'Uses bubblewrap when installed so commands can only write inside the working directory (and their own config folders).'
-        )}
-        <div class=${noteClass} id="sandboxNote">${noteText}</div>
-
-        <h3 class="settings-subhead">Network, processes &amp; timeouts</h3>
-        <div class="field-grid two">
-          ${this._renderSelect(
-            'sandbox_unshare_net',
-            'Network isolation',
-            [
-              { value: 'off', label: 'Off — network allowed' },
-              { value: 'plan_only', label: 'Read-only planning passes only' },
-              { value: 'all_runs', label: 'Every run — no network' },
-            ],
-            {
-              fieldHint:
-                'Give the sandbox its own network namespace so it cannot reach the network.',
-            }
-          )}
-          ${this._renderField('per_file_timeout', 'Per-file timeout', {
-            optional: 'seconds',
-            type: 'number',
-            min: 0,
-            step: 30,
-            fieldHint: 'Wall-clock seconds one handoff or custom action may run. 0 = no timeout.',
-          })}
-        </div>
-        ${this._renderSwitch(
-          'sandbox_unshare_pid',
-          'Isolate process IDs',
-          'Give the sandbox its own PID namespace so agent processes only see themselves. Needs bubblewrap and may confuse tools that inspect host processes.'
-        )}
-
-        <h3 class="settings-subhead">Resource limits <em>0 = off</em></h3>
-        <div class="field-grid two">
-          ${this._renderField('sandbox_memory_limit_mb', 'Memory limit', {
-            optional: 'MB',
-            type: 'number',
-            min: 0,
-            max: 524288,
-            step: 64,
-            placeholder: '0',
-            fieldHint: 'Address space per process in MB (RLIMIT_AS). Too low a value can break memory-mapped tools.',
-          })}
-          ${this._renderField('sandbox_max_file_size_mb', 'Max file size', {
-            optional: 'MB',
-            type: 'number',
-            min: 0,
-            max: 102400,
-            step: 16,
-            placeholder: '0',
-            fieldHint: 'Largest single file an agent may write (RLIMIT_FSIZE).',
-          })}
-          ${this._renderField('sandbox_cpu_seconds', 'CPU time limit', {
-            optional: 'seconds',
-            type: 'number',
-            min: 0,
-            max: 86400,
-            step: 30,
-            placeholder: '0',
-            fieldHint: 'CPU-seconds one process may consume (RLIMIT_CPU), not wall-clock time.',
-          })}
-          ${this._renderField('sandbox_max_procs', 'Max processes', {
-            optional: 'processes',
-            type: 'number',
-            min: 0,
-            max: 16384,
-            step: 1,
-            placeholder: '0',
-            fieldHint: 'Processes/threads one agent may create (RLIMIT_NPROC); stops fork bombs.',
-          })}
-          ${this._renderField('sandbox_max_open_files', 'Max open files', {
-            optional: 'files',
-            type: 'number',
-            min: 0,
-            max: 1048576,
-            step: 64,
-            placeholder: '0',
-            fieldHint: 'Open file descriptors one agent may hold (RLIMIT_NOFILE); 0 keeps the server default.',
-          })}
-          ${this._renderField('sandbox_tmpfs_size_mb', 'Scratch space size', {
-            optional: 'MB',
-            type: 'number',
-            min: 0,
-            max: 32768,
-            step: 64,
-            placeholder: '0',
-            fieldHint: 'Private /tmp inside the sandbox; 0 uses the system default. Thrown away when the command ends.',
-          })}
-        </div>
-        ${!prlimit && limitsConfigured
-          ? html`<div class="safety-note is-warning" id="sandboxLimitsNote">
-              ${icon('alert')}<span>Resource limits are configured but prlimit is missing; runs will be refused until it is installed.</span>
-            </div>`
-          : nothing}
-      </section>
-    `;
-  }
-
-  private _renderDataSection() {
-    const mode = this._val('backup_retention_mode') || 'keep_all';
-    const keepLast = mode === 'keep_last';
-    const keepDays = mode === 'keep_days';
-    const totals = this.backups?.totals || {};
-    const summary = this.backups
-      ? `${totals.runs || 0} run${totals.runs === 1 ? '' : 's'} · ${totals.snapshots || 0} snapshot${
-          totals.snapshots === 1 ? '' : 's'
-        } · ${formatBytes(totals.bytes || 0)}`
-      : 'Loading snapshots…';
-    const runs = this.backups?.runs || [];
-    return html`
-      <section class="card settings-card" id="settings-data">
-        <div class="card-head">
-          <div>
-            <h2>Data &amp; backups</h2>
-            <p class="muted">Run history, snapshots, and what gets pruned.</p>
-          </div>
-        </div>
-
-        ${this._renderField('history_retention_runs', 'Keep history', {
-          optional: 'runs',
-          type: 'number',
-          min: 0,
-          step: 1,
-          fieldHint: '0 = keep every run. Older runs are pruned at startup.',
-        })}
-        ${this._renderSwitch(
-          'llama_log_window',
-          'Show llama.cpp log window',
-          html`Stream <code>llama-server</code> output in a separate window below Live output. Logs are always saved in the background so load errors, OOM, and GPU failures can be inspected later.`
-        )}
-        ${this._renderField('llama_log_max_lines', 'llama.cpp log lines', {
-          optional: 'per run',
-          type: 'number',
-          min: 100,
-          max: 100000,
-          step: 100,
-          fieldHint: 'Caps how much server output is stored for one run. 100–100000 lines.',
-        })}
-
-        <h3 class="settings-subhead">Backups</h3>
-        ${this._renderSwitch(
-          'backup_before_run',
-          'Back up before each handoff',
-          html`Copy the working directory to <code>data/backups/</code> before every handoff, so you can roll back to the step that broke.`
-        )}
-        ${this._renderSwitch(
-          'backup_per_substep',
-          'Back up before each sub-step',
-          'Take a fresh snapshot before every task inside a handoff, not just once per handoff.',
-          { hidden: !this._checked('backup_before_run') }
-        )}
-        ${this._renderSelect('backup_retention_mode', 'Backup retention policy', [
-          { value: 'keep_all', label: 'Never prune' },
-          { value: 'keep_last', label: 'Keep last N runs' },
-          { value: 'keep_days', label: 'Keep snapshots for N days' },
-        ])}
-        <div class="field-grid two">
-          ${this._renderField('max_backups', 'Keep last', {
-            optional: 'runs',
-            type: 'number',
-            min: 1,
-            step: 1,
-            hidden: !keepLast,
-            disabled: !keepLast,
-          })}
-          ${this._renderField('backup_retention_days', 'Keep for', {
-            optional: 'days',
-            type: 'number',
-            min: 1,
-            step: 1,
-            hidden: !keepDays,
-            disabled: !keepDays,
-          })}
-        </div>
-        <p class="hint">
-          Backups are never pruned automatically until you choose a policy. The active run's backup
-          folder is always protected.
-        </p>
-        <div class="inline-actions">
-          <button
-            class="btn btn-small btn-secondary"
-            id="backupPruneBtn"
-            type="button"
-            ?disabled=${this._busy('backupPrune')}
-            @click=${this._pruneBackups}
-          >${icon('refresh')}${this._busy('backupPrune') ? 'Pruning…' : 'Prune backups now'}</button>
-        </div>
-
-        <div class="data-browser">
-          <button
-            class="data-browser-toggle"
-            id="backupsCollapseBtn"
-            type="button"
-            aria-expanded=${this.backupsOpen ? 'true' : 'false'}
-            aria-controls="backupsBody"
-            @click=${this._toggleBackupsOpen}
-          >
-            <span class="data-browser-title">Browse snapshots</span>
-            <span class="muted" id="backupsSummary">${summary}</span>
-            <span class="data-browser-chevron">${icon('chevronDown')}</span>
-          </button>
-          <div class="data-browser-body" id="backupsBody" ?hidden=${!this.backupsOpen}>
-            <div class="inline-actions">
-              <button
-                class="btn btn-small btn-secondary"
-                id="backupsRefreshBtn"
-                type="button"
-                ?disabled=${this._busy('backupsRefresh')}
-                @click=${this._refreshBackupList}
-              >${icon('refresh')}Refresh</button>
-            </div>
-            <div class="backups-error" id="backupsError" ?hidden=${!this.backupsError}>
-              ${this.backupsError ? 'Could not load backups: ' + this.backupsError : ''}
-            </div>
-            <div class="backups-list" id="backupsList">
-              ${runs.map((run: any) => {
-                const snapshots = run.snapshots || [];
-                const collapsed = Boolean(this.collapsedBackupRuns[run.name]);
-                const selectedNames = snapshots
-                  .filter((snapshot: any) => this.backupChecks[`${run.name}|${snapshot.name}`])
-                  .map((snapshot: any) => snapshot.name);
-                const selectedCount = selectedNames.length;
-                const displayName = run.loose ? 'Loose snapshots' : run.name;
-                return html`
-                  <article class="backup-run ${selectedCount ? 'has-selection' : ''}" data-backup-run=${run.name}>
-                    <div class="backup-run-head">
-                      <button
-                        class="backup-run-toggle ${collapsed ? 'is-collapsed' : ''}"
-                        type="button"
-                        data-backup-toggle
-                        aria-expanded=${collapsed ? 'false' : 'true'}
-                        @click=${() => this._toggleBackupRun(run.name)}
-                      >${icon('chevronDown')}<span class="backup-run-name">${displayName}</span></button>
-                      <div class="backup-run-meta">
-                        <span>${runDate(run.created_at)}</span>
-                        <span>${snapshots.length} snapshot${snapshots.length === 1 ? '' : 's'}</span>
-                        <span>${formatBytes(run.bytes || 0)}</span>
-                      </div>
-                      <div class="backup-run-actions">
-                        <button class="link-btn" type="button" data-copy-path=${run.path} @click=${() => this._copyPath(String(run.path))}>Copy path</button>
-                        ${!run.loose
-                          ? html`<button
-                              class="btn btn-small btn-danger"
-                              type="button"
-                              data-backup-delete-run
-                              data-run=${run.name}
-                              @click=${() => this._confirmDeleteBackupRun(run.name)}
-                            >Delete run</button>`
-                          : nothing}
-                      </div>
-                    </div>
-                    <div class="backup-snapshots" ?hidden=${collapsed}>
-                      ${snapshots.map((snapshot: any) => {
-                        const key = `${run.name}|${snapshot.name}`;
-                        return html`
-                          <div class="backup-snapshot-row">
-                            <label class="backup-check-wrap">
-                              <input
-                                type="checkbox"
-                                data-backup-check
-                                data-run=${run.name}
-                                data-snapshot=${snapshot.name}
-                                .checked=${Boolean(this.backupChecks[key])}
-                                aria-label=${'Select ' + snapshot.name}
-                                @change=${(e: Event) =>
-                                  this._setBackupCheck(key, (e.target as HTMLInputElement).checked)}
-                              >
-                            </label>
-                            <div class="backup-snapshot-main">
-                              <span class="backup-snapshot-name">${snapshot.name}</span>
-                              <span class="backup-snapshot-meta">${runDate(snapshot.modified_at)} · ${
-                                snapshot.files || 0
-                              } file${snapshot.files === 1 ? '' : 's'} · ${formatBytes(snapshot.bytes || 0)}</span>
-                            </div>
-                            <span class="backup-badge ${snapshot.format === 'zip' ? 'is-current' : ''}">${this._backupFormatLabel(snapshot)}</span>
-                            <div class="backup-snapshot-actions">
-                              <button class="link-btn" type="button" data-copy-path=${snapshot.path} @click=${() => this._copyPath(String(snapshot.path))}>Copy path</button>
-                              <button
-                                class="link-btn"
-                                type="button"
-                                data-backup-restore
-                                data-run=${run.name}
-                                data-snapshot=${snapshot.name}
-                                @click=${() => this._openBackupRestoreModal(run.name, snapshot.name)}
-                              >Restore…</button>
-                            </div>
-                          </div>
-                        `;
-                      })}
-                      <div class="backup-run-foot">
-                        <button
-                          class="btn btn-small btn-danger"
-                          type="button"
-                          data-backup-delete-selected
-                          data-run=${run.name}
-                          ?disabled=${selectedCount === 0}
-                          @click=${() => this._confirmDeleteBackupSnapshots(run.name, selectedNames)}
-                        >${selectedCount ? `Delete selected (${selectedCount})` : 'Delete selected'}</button>
-                      </div>
-                    </div>
-                  </article>
-                `;
-              })}
-            </div>
-            <div class="empty backup-empty" id="backupsEmpty" ?hidden=${!this.backups || runs.length !== 0}>
-              <span class="empty-icon">${icon('folder')}</span>
-              <h3>No backups yet</h3>
-              <p>Turn on “Back up before each handoff” and run the queue to create a snapshot.</p>
-            </div>
-            <div class="note backup-restore-note">
-              <strong>Restoring merges files.</strong>
-              A restore writes the snapshot over your working directory. Files that exist in the
-              snapshot are overwritten; files created later and absent from the snapshot are left
-              alone. The restore action creates a pre-restore backup first.
-            </div>
-          </div>
-        </div>
-      </section>
-    `;
-  }
-
-  private _renderPerformanceSection() {
-    return html`
-      <section class="card settings-card" id="settings-performance">
-        <div class="card-head">
-          <div>
-            <h2>Performance</h2>
-            <p class="muted">Opt-in telemetry for the app, the local AI, and the host.</p>
-          </div>
-        </div>
-        ${this._renderSwitch(
-          'perf_enabled',
-          'Track performance',
-          'Samples CPU, memory, GPU, temperatures, and disk I/O in the background and shows a Performance tab. Off by default; no database is created until you enable it.'
-        )}
-        <div class="field-grid two">
-          ${this._renderField('perf_sample_seconds', 'Sample every', {
-            optional: 'seconds',
-            type: 'number',
-            min: 1,
-            max: 3600,
-            step: 1,
-            fieldHint: '1–3600 seconds. 5 seconds is a good balance.',
-          })}
-          ${this._renderField('perf_history_days', 'Keep', {
-            optional: 'days of history',
-            type: 'number',
-            min: 1,
-            max: 3650,
-            step: 1,
-            fieldHint: 'Older samples are pruned automatically.',
-          })}
-        </div>
-        ${this._renderField('perf_max_mb', 'Storage cap', {
-          optional: 'MB',
-          type: 'number',
-          min: 0,
-          max: 100000,
-          step: 1,
-          fieldHint: '0 = no size cap. The oldest samples are dropped first.',
-        })}
-        <h3 class="settings-subhead">What to sample</h3>
-        <div class="perf-track-grid">
-          ${this._renderSwitch(
-            'perf_track_ai',
-            'AI processes',
-            'RSS and CPU for llama.cpp and agent subprocesses.',
-            { track: true }
-          )}
-          ${this._renderSwitch(
-            'perf_track_gpu',
-            'GPU',
-            html`Utilisation, VRAM, and temperature via <code>nvidia-smi</code> or sysfs.`,
-            { track: true }
-          )}
-          ${this._renderSwitch(
-            'perf_track_power',
-            'Power',
-            'GPU watts plus RAPL package energy when readable.',
-            { track: true }
-          )}
-          ${this._renderSwitch(
-            'perf_track_temps',
-            'Temperatures',
-            html`CPU, GPU, and NVMe sensors from <code>/sys/class/hwmon</code>.`,
-            { track: true }
-          )}
-          ${this._renderSwitch(
-            'perf_track_disk_io',
-            'Disk I/O',
-            html`Physical device throughput from <code>/proc/diskstats</code>.`,
-            { track: true }
-          )}
-        </div>
-        <div class="note">
-          <strong>Running in Docker?</strong>
-          Temperatures and package power need <code>/sys/class/hwmon</code> and
-          <code>/sys/class/powercap</code> mounted read-only into the container.
-          Everything else degrades to “unavailable” when a probe is missing.
-        </div>
-      </section>
-    `;
-  }
-
-  private _renderPluginField(pluginId: string, field: PluginConfigField, descriptor: PluginDescriptor) {
-    const key = field.key;
-    const draft = this.pluginDrafts[pluginId] || {};
-    const config = descriptor.config || {};
-    const value = draft[key];
-    const hint = field.description
-      ? html`<button
-          type="button"
-          class="info-dot"
-          data-hint=${field.description}
-          title=${field.description}
-          aria-label=${'About ' + (field.label || key)}
-        >i</button>`
-      : nothing;
-    const label = html`<span>${field.label || key}${field.optional ? html` <em>optional</em>` : nothing}${hint}</span>`;
-    if (field.type === 'switch') {
-      return html`
-        <div class="switch-row compact">
-          <div>
-            <strong>${field.label || key}${hint}</strong>
-          </div>
-          <label class="switch">
-            <input
-              type="checkbox"
-              data-plugin-field=${key}
-              .checked=${Boolean(value)}
-              aria-label=${field.label || key}
-              @change=${(e: Event) =>
-                this._setPluginDraft(pluginId, key, (e.target as HTMLInputElement).checked)}
-            >
-            <span></span>
-          </label>
-        </div>
-      `;
-    }
-    if (field.type === 'secret_textarea') {
-      const placeholder = config[key + '__set']
-        ? 'Saved secret — leave blank to keep'
-        : 'Optional secret';
-      return html`
-        <label class="field">
-          ${label}
-          <textarea
-            data-plugin-field=${key}
-            rows="3"
-            placeholder=${placeholder}
-            spellcheck="false"
-            .value=${String(value ?? '')}
-            @input=${(e: Event) =>
-              this._setPluginDraft(pluginId, key, (e.target as HTMLTextAreaElement).value)}
-          ></textarea>
-        </label>
-      `;
-    }
-    if (field.type === 'textarea') {
-      return html`
-        <label class="field">
-          ${label}
-          <textarea
-            data-plugin-field=${key}
-            rows="3"
-            spellcheck="false"
-            .value=${String(value ?? '')}
-            @input=${(e: Event) =>
-              this._setPluginDraft(pluginId, key, (e.target as HTMLTextAreaElement).value)}
-          ></textarea>
-        </label>
-      `;
-    }
-    if (field.type === 'select') {
-      return html`
-        <label class="field">
-          ${label}
-          <select
-            data-plugin-field=${key}
-            @change=${(e: Event) =>
-              this._setPluginDraft(pluginId, key, (e.target as HTMLSelectElement).value)}
-          >
-            ${(field.options || []).map(
-              (option) =>
-                html`<option
-                  value=${option.value}
-                  .selected=${String(option.value) === String(value ?? '')}
-                >${option.label}</option>`
-            )}
-          </select>
-        </label>
-      `;
-    }
-    const type = field.type === 'secret' ? 'password' : field.type === 'number' ? 'number' : 'text';
-    const placeholder =
-      field.type === 'secret'
-        ? config[key + '__set']
-          ? 'Saved secret — leave blank to keep'
-          : 'Optional secret'
-        : '';
-    const inputValue = field.type === 'secret' ? '' : String(value ?? '');
-    return html`
-      <label class="field">
-        ${label}
-        <input
-          type=${type}
-          data-plugin-field=${key}
-          .value=${inputValue}
-          placeholder=${placeholder}
-          spellcheck="false"
-          @input=${(e: Event) =>
-            this._setPluginDraft(pluginId, key, (e.target as HTMLInputElement).value)}
-        >
-      </label>
-    `;
-  }
-
-  private _renderPluginConfigInner(descriptor: PluginDescriptor) {
-    const pluginId = descriptor.id;
-    const busyTest = this._busy(`plugin:${pluginId}:test`);
-    const busySave = this._busy(`plugin:${pluginId}:save`);
-    const probe = this.pluginProbeLines[pluginId];
-    return html`
-      <div class="plugin-config-form">
-        ${(descriptor.config_schema || []).map((field) => this._renderPluginField(pluginId, field, descriptor))}
-      </div>
-      <div class="inline-actions">
-        ${(descriptor.config_actions || []).map((action) => {
-          const busy = this._busy(`plugin:${pluginId}:action:${action.id}`);
-          return html`
-            <button
-              class="btn btn-secondary btn-small"
-              type="button"
-              data-plugin-action=${action.id}
-              ?disabled=${busy}
-              @click=${() => this._runPluginAction(pluginId, action.id)}
-            >${busy ? 'Sending…' : action.label || action.id}</button>
-          `;
-        })}
-        <button
-          class="btn btn-secondary btn-small"
-          type="button"
-          data-plugin-test
-          ?disabled=${busyTest || busySave}
-          @click=${() => this._testPlugin(pluginId)}
-        >${busyTest ? 'Testing…' : 'Test connection'}</button>
-        <span class="spacer"></span>
-        <button
-          class="btn btn-secondary btn-small"
-          type="button"
-          data-plugin-collapse
-          @click=${() => this._collapsePluginConfig(pluginId)}
-        >Cancel</button>
-        <button
-          class="btn btn-primary btn-small"
-          type="button"
-          data-plugin-save
-          ?disabled=${busySave}
-          @click=${() => this._savePluginConfig(pluginId)}
-        >${busySave ? 'Saving…' : 'Save plugin settings'}</button>
-      </div>
-      <p
-        class="hint plugin-probe ${probe && !probe.ok ? 'is-error' : ''}"
-        ?hidden=${!probe}
-        data-plugin-probe
-      >${probe ? probe.text : ''}</p>
-    `;
-  }
-
-  private _renderPluginRow(descriptor: PluginDescriptor) {
-    const isService = descriptor.kind === 'service';
-    const isModelSource = descriptor.kind === 'model_source';
-    const isToolSource = descriptor.kind === 'tool_source';
-    const kindLabel =
-      descriptor.kind === 'workflow'
-        ? 'Workflow'
-        : descriptor.kind === 'importer'
-        ? 'Importer'
-        : isService
-        ? 'Service'
-        : isModelSource
-        ? 'Model source'
-        : isToolSource
-        ? 'MCP'
-        : 'Provider';
-    const kindIcon =
-      descriptor.kind === 'workflow'
-        ? 'refresh'
-        : descriptor.kind === 'importer'
-        ? 'file'
-        : isService
-        ? 'monitor'
-        : isModelSource
-        ? 'download'
-        : isToolSource
-        ? 'terminal'
-        : 'server';
-    const badges = [
-      descriptor.builtin ? 'Built-in' : descriptor.bundled ? 'Bundled' : 'Installed',
-      kindLabel,
-      'v' + (descriptor.version || '?'),
-    ];
-    if (!descriptor.healthy) badges.push('Error');
-    else if (!descriptor.enabled) badges.push('Disabled');
-    const configurable =
-      !descriptor.builtin &&
-      !!descriptor.config_schema &&
-      descriptor.config_schema.length > 0 &&
-      descriptor.id !== 'opencode';
-    const canConfigureWhileDisabled = descriptor.kind === 'tool_source';
-    const showConfig = configurable && (descriptor.enabled || canConfigureWhileDisabled);
-    const open = showConfig && Boolean(this.openPluginPanels[descriptor.id]);
-    let statusLine: TemplateResult | typeof nothing = nothing;
-    if (isService && descriptor.enabled && descriptor.id === 'command-review') {
-      statusLine = this._commandReviewStatusLine(descriptor.status);
-    } else if (isService && descriptor.enabled) {
-      statusLine = this._serviceStatusLine(descriptor.status);
-    } else if (isToolSource) {
-      statusLine = this._toolSourceStatusLine(descriptor.status);
-    }
-    const probeLine = isToolSource ? this._probeStatusLine(descriptor.last_probe) : nothing;
-    return html`
-      <div
-        class="plugin-row ${descriptor.healthy ? '' : 'is-error'} ${descriptor.enabled ? '' : 'is-disabled'}"
-        data-plugin-row=${descriptor.id}
-      >
-        <div class="plugin-head">
-          <span class="plugin-icon" aria-hidden="true">${icon(kindIcon)}</span>
-          <div class="plugin-main">
-            <div class="plugin-name-row">
-              <strong>${descriptor.name}</strong>
-              ${badges.map(
-                (badge) =>
-                  html`<span
-                    class="plugin-badge ${badge === 'Error' ? 'is-error' : badge === 'Disabled' ? 'is-muted' : ''}"
-                  >${badge}</span>`
-              )}
-            </div>
-            <p>${descriptor.description || ''}</p>
-            ${!descriptor.healthy && descriptor.error
-              ? html`<p class="plugin-error">${icon('alert')}<span>${descriptor.error}</span></p>`
-              : nothing}
-            ${statusLine}
-            ${probeLine}
-            ${descriptor.id === 'opencode'
-              ? html`<button class="link-btn" type="button" data-plugin-settings="1" @click=${this._opencodePluginSettings}>Configure in Settings</button>`
-              : nothing}
-          </div>
-          <div class="plugin-actions">
-            ${isModelSource
-              ? html`<button
-                  class="btn btn-small btn-secondary"
-                  type="button"
-                  data-model-browse=${descriptor.id}
-                  ?disabled=${!descriptor.enabled}
-                  @click=${this._browseModels}
-                >Browse</button>`
-              : nothing}
-            ${configurable && showConfig
-              ? html`<button
-                  class="btn btn-small btn-secondary"
-                  type="button"
-                  data-plugin-expand=${descriptor.id}
-                  aria-expanded=${open ? 'true' : 'false'}
-                  @click=${() => this._togglePluginPanel(descriptor.id)}
-                >${open ? 'Close' : 'Configure'}</button>`
-              : nothing}
-            ${!descriptor.builtin
-              ? html`<label class="switch" title="Enable plugin">
-                  <input
-                    type="checkbox"
-                    data-plugin-toggle=${descriptor.id}
-                    .checked=${descriptor.enabled}
-                    aria-label=${'Enable ' + descriptor.name}
-                    @change=${(e: Event) => {
-                      const input = e.target as HTMLInputElement;
-                      this._togglePlugin(descriptor.id, input.checked, input);
-                    }}
-                  >
-                  <span></span>
-                </label>`
-              : nothing}
-          </div>
-        </div>
-        ${configurable
-          ? html`<div class="plugin-config" data-plugin-config-panel=${descriptor.id} ?hidden=${!open}>
-              ${open ? this._renderPluginConfigInner(descriptor) : nothing}
-            </div>`
-          : nothing}
-      </div>
-    `;
-  }
-
-  private _renderPluginErrorBanner(plugins: PluginDescriptor[], id = 'pluginErrors') {
-    const failed = plugins.filter((plugin) => !plugin.healthy);
-    return html`
-      <div class="app-error" id=${id} ?hidden=${failed.length === 0}>
-        ${icon('alert')}
-        <span id=${id + 'Text'}>
-          ${failed.map(
-            (plugin, index) =>
-              html`${index > 0 ? ' ' : ''}<button
-                class="link-btn"
-                type="button"
-                data-plugin-goto=${plugin.id}
-                @click=${() => this._gotoPlugin(plugin.id)}
-              >${plugin.id}${plugin.error ? ': ' + plugin.error : ''}</button>`
-          )}
-        </span>
-      </div>
-    `;
-  }
-
-  private _renderPluginsSection() {
-    const plugins = (this.pluginList || []).filter((plugin) => plugin.kind !== 'tool_source');
-    const collapseTitle = this.pluginsCollapsed
-      ? 'Expand plugins settings'
-      : 'Collapse plugins settings';
-    return html`
-      <section class="card settings-card" id="settings-plugins">
-        <div class="card-head">
-          <div>
-            <h2>Plugins</h2>
-            <p class="muted">Enable, configure, and inspect extensions.</p>
-          </div>
-          <button
-            class="icon-btn"
-            id="pluginsCollapseBtn"
-            type="button"
-            aria-expanded=${!this.pluginsCollapsed}
-            aria-controls="pluginsBody"
-            aria-label=${collapseTitle}
-            title=${collapseTitle}
-            @click=${this._togglePluginsCollapsed}
-          >${icon(this.pluginsCollapsed ? 'chevronDown' : 'chevronUp')}</button>
-        </div>
-
-        <div id="pluginsBody" ?hidden=${this.pluginsCollapsed}>
-          ${this._renderPluginErrorBanner(plugins)}
-
-          ${PLUGIN_KINDS.map((spec) => {
-            const items = plugins.filter((plugin) => plugin.kind === spec.kind);
-            return html`
-              <section class="card plugins-card">
-                <div class="card-head">
-                  <div>
-                    <h2>${spec.heading}</h2>
-                    <p class="muted">${spec.description}</p>
-                  </div>
-                </div>
-                <div class="plugin-list" id=${spec.root}>
-                  ${items.length
-                    ? items.map((plugin) => this._renderPluginRow(plugin))
-                    : html`<div class="empty compact"><p>${spec.empty}</p></div>`}
-                </div>
-              </section>
-            `;
-          })}
-
-          <div class="card-foot">
-            <button
-              class="btn btn-small btn-secondary"
-              id="pluginsFolderBtn"
-              type="button"
-              @click=${this._copyPluginsFolder}
-            >${icon('folder')}Plugins folder</button>
-            <button
-              class="btn btn-small btn-secondary"
-              id="pluginsReloadBtn"
-              type="button"
-              ?disabled=${this._busy('pluginsReload')}
-              @click=${this._reloadPlugins}
-            >${icon('refresh')}Reload plugins</button>
-          </div>
-          <p class="hint plugins-hint">
-            Drop a plugin folder into <code>plugins/</code> with a <code>plugin.json</code> manifest,
-            then press Reload. Plugins are trusted local Python code.
-          </p>
-        </div>
-      </section>
-    `;
-  }
-
-  private _renderMcpsSection() {
-    const plugins = (this.pluginList || []).filter((plugin) => plugin.kind === 'tool_source');
-    return html`
-      <section class="card settings-card" id="settings-mcps">
-        <div class="card-head">
-          <div>
-            <h2>MCPs</h2>
-            <p class="muted">
-              MCP servers that add tools to the local agent loop (llama.cpp and Local API engines).
-            </p>
-          </div>
-        </div>
-
-        ${this._renderPluginErrorBanner(plugins, 'mcpErrors')}
-        <div class="plugin-list" id="pluginToolSources">
-          ${plugins.length
-            ? plugins.map((plugin) => this._renderPluginRow(plugin))
-            : html`<div class="empty compact"><p>No MCP servers installed.</p></div>`}
-        </div>
-
-        <div class="card-foot">
-          <button
-            class="btn btn-small btn-secondary"
-            id="mcpsFolderBtn"
-            type="button"
-            @click=${this._copyPluginsFolder}
-          >${icon('folder')}Plugins folder</button>
-          <button
-            class="btn btn-small btn-secondary"
-            id="mcpsReloadBtn"
-            type="button"
-            ?disabled=${this._busy('pluginsReload')}
-            @click=${this._reloadPlugins}
-          >${icon('refresh')}Reload plugins</button>
-        </div>
-        <p class="hint plugins-hint">
-          Drop an MCP plugin folder into <code>plugins/</code> with a <code>plugin.json</code>
-          manifest, then press Reload. Plugins are trusted local Python code.
-        </p>
-      </section>
-    `;
-  }
-
-  private async _loadDiagnostics() {
+  async _loadDiagnostics() {
     if (this.diagnosticsLoading) return;
     this.diagnosticsLoading = true;
     this.diagnosticsError = '';
@@ -4829,7 +2834,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private _resetDiagnostics() {
+  _resetDiagnostics() {
     this._openConfirm({
       title: 'Reset local diagnostics?',
       text: 'Delete all locally stored diagnostic events. This cannot be undone and does not affect runs or settings.',
@@ -4843,7 +2848,7 @@ export class SettingsPanel extends LitElement {
     });
   }
 
-  private async _exportDiagnostics() {
+  async _exportDiagnostics() {
     try {
       const data = await api.exportDiagnostics();
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -4861,258 +2866,7 @@ export class SettingsPanel extends LitElement {
     }
   }
 
-  private _renderDiagnosticsSection() {
-    const diag = this.diagnostics;
-    const enabled = diag?.enabled === true && this._checked('diagnostics_enabled');
-    const totals = diag?.totals || {};
-    const js = diag?.js || {};
-    const apiInfo = diag?.api || {};
-    const tabs = diag?.tabs || {};
-    const sessions = diag?.sessions || {};
-    const actions = diag?.actions || {};
-    const timings = diag?.timings || {};
-    const perf = diag?.performance;
-    const privacy = diag?.privacy || 'Stored only on this machine in data/diagnostics.db. No prompts, file contents, request bodies, query strings, or model data are recorded.';
-    const statusCounts = apiInfo.errors_by_status || {};
-    const statusKeys = Array.from(new Set(['401', '404', '409', '500', ...Object.keys(statusCounts).sort()]));
-    const jsRecent = Array.isArray(js.recent) ? js.recent : [];
-    const apiRecent = Array.isArray(apiInfo.recent_errors) ? apiInfo.recent_errors : [];
-    const actionRecent = Array.isArray(actions.recent_failures) ? actions.recent_failures : [];
-    const actionRows = Array.isArray(actions.by_name) ? actions.by_name : [];
-    const tabViews = tabs.views || {};
-    const tabDurations = tabs.durations || {};
-    const tabNames = Array.from(new Set([...Object.keys(tabViews), ...Object.keys(tabDurations)]));
-    const pageLoad = timings.page_load?.latest || null;
-    const perfEnabled = perf?.enabled === true;
-    const perfAverages = perf?.averages || {};
-    const perfToday = perf?.totals?.today || {};
-    return html`
-      <section class="card settings-card" id="settings-diagnostics">
-        <div class="card-head">
-          <div>
-            <h2>Diagnostics</h2>
-            <p class="muted">Local, opt-in product diagnostics. Nothing is sent off this machine.</p>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn btn-small btn-secondary" type="button" ?disabled=${this.diagnosticsLoading} @click=${() => this._loadDiagnostics()}>
-              ${icon('refresh')}Refresh
-            </button>
-            <button class="btn btn-small btn-secondary" type="button" ?disabled=${!enabled} @click=${() => this._exportDiagnostics()}>
-              ${icon('download')}Export JSON
-            </button>
-            <button class="btn btn-small btn-danger" type="button" ?disabled=${!enabled} @click=${() => this._resetDiagnostics()}>
-              Reset
-            </button>
-          </div>
-        </div>
-        ${this._renderSwitch(
-          'diagnostics_enabled',
-          'Save local diagnostics',
-          'Opt-in, local-only collection of JavaScript errors, API error counts, tab/session usage, action failures, and timing summaries. Off by default; no database is created until enabled.'
-        )}
-        <div class="diag-note">
-          <strong>Privacy:</strong> ${privacy}
-          Diagnostics never include prompts, handoff contents, file contents, request bodies, query strings, cookies, or model payloads. Turning this off stops collection and clears unsent client diagnostics.
-        </div>
-        ${this.diagnosticsLoading && !diag
-          ? html`<p class="hint">Loading diagnostics…</p>`
-          : this.diagnosticsError
-            ? html`<div class="app-error"><span>${this.diagnosticsError}</span><button class="btn btn-small" type="button" @click=${() => this._loadDiagnostics()}>Retry</button></div>`
-            : !enabled
-              ? html`<p class="hint">Local diagnostics are off. Enable them above and save settings to start collecting.</p>`
-              : diag
-                ? html`
-                    <div class="diag-grid">
-                      <div class="system-row">
-                        <span>JS errors</span>
-                        <strong>${Number(js.total || 0)} total</strong>
-                      </div>
-                      <div class="system-row">
-                        <span>API errors</span>
-                        <strong>${Number(apiInfo.error_total || 0)} total</strong>
-                      </div>
-                      <div class="system-row">
-                        <span>Action failures</span>
-                        <strong>${Number(actions.failure || 0)} / ${Number(actions.total || 0)}</strong>
-                      </div>
-                      <div class="system-row">
-                        <span>Sessions</span>
-                        <strong>${Number(sessions.starts || 0)} · ${diagMs(sessions.avg_ms)} avg</strong>
-                      </div>
-                    </div>
-                    <div class="diag-grid">
-                      <div class="diag-block">
-                        <h3>JS errors <em>${Number(js.errors || 0)} errors · ${Number(js.rejections || 0)} rejections</em></h3>
-                        <div class="diag-list">
-                          ${jsRecent.length
-                            ? jsRecent.map((entry: any) => html`
-                                <div class="diag-item">
-                                  <strong>${entry.name || entry.kind}</strong>
-                                  <span>${entry.message || '(no message)'}</span>
-                                  <span>${diagTime(entry.ts)} · ${entry.kind}</span>
-                                </div>
-                              `)
-                            : html`<span class="hint">No JavaScript errors recorded.</span>`}
-                        </div>
-                      </div>
-                      <div class="diag-block">
-                        <h3>API errors <em>${Number(apiInfo.error_total || 0)} total</em></h3>
-                        <div class="diag-statuses">
-                          ${statusKeys.map((status) => html`
-                            <span class="diag-status ${Number(statusCounts[status] || 0) ? 'is-bad' : ''}">
-                              ${status}: ${Number(statusCounts[status] || 0)}
-                            </span>
-                          `)}
-                        </div>
-                        <div class="diag-list">
-                          ${apiRecent.length
-                            ? apiRecent.map((entry: any) => html`
-                                <div class="diag-item">
-                                  <strong>${entry.method} ${entry.route} → ${entry.status}</strong>
-                                  <span>${diagTime(entry.ts)}${entry.duration_ms != null ? ` · ${diagMs(entry.duration_ms)}` : ''}</span>
-                                </div>
-                              `)
-                            : html`<span class="hint">No API errors recorded.</span>`}
-                        </div>
-                      </div>
-                      <div class="diag-block">
-                        <h3>Tab &amp; session usage <em>${Number(sessions.starts || 0)} sessions</em></h3>
-                        <div class="diag-row"><span>Completed session time</span><strong>${diagMs(sessions.total_ms)}</strong></div>
-                        <div class="diag-row"><span>Average session</span><strong>${diagMs(sessions.avg_ms)}</strong></div>
-                        <div class="diag-list">
-                          ${tabNames.length
-                            ? tabNames.map((tab) => html`
-                                <div class="diag-row">
-                                  <span>${tab}</span>
-                                  <strong>${Number(tabViews[tab] || 0)} views · ${diagMs(tabDurations[tab]?.total_ms)}</strong>
-                                </div>
-                              `)
-                            : html`<span class="hint">No tab usage recorded yet.</span>`}
-                        </div>
-                      </div>
-                      <div class="diag-block">
-                        <h3>Action failures <em>${Number(actions.success || 0)} ok · ${Number(actions.failure || 0)} failed</em></h3>
-                        <div class="diag-list">
-                          ${actionRows.length
-                            ? actionRows.map((entry: any) => html`
-                                <div class="diag-row">
-                                  <span>${entry.name}</span>
-                                  <strong>${Number(entry.failure || 0)} failed / ${Number(entry.total || 0)} · ${diagMs(entry.avg_ms)} avg</strong>
-                                </div>
-                              `)
-                            : html`<span class="hint">No actions recorded yet.</span>`}
-                        </div>
-                        ${actionRecent.length
-                          ? html`
-                              <div class="diag-list">
-                                ${actionRecent.slice(0, 6).map((entry: any) => html`
-                                  <div class="diag-item">
-                                    <strong>${entry.name}: ${entry.message || 'failed'}</strong>
-                                    <span>${diagTime(entry.ts)}${entry.duration_ms != null ? ` · ${diagMs(entry.duration_ms)}` : ''}</span>
-                                  </div>
-                                `)}
-                              </div>
-                            `
-                          : nothing}
-                      </div>
-                    </div>
-                    <div class="diag-block">
-                      <h3>Performance summary timings</h3>
-                      <div class="diag-grid" style="margin:0">
-                        <div class="diag-row"><span>API requests</span><strong>${diagMs(timings.api?.avg_ms)} avg · ${diagMs(timings.api?.max_ms)} max (${Number(timings.api?.count || 0)})</strong></div>
-                        <div class="diag-row"><span>Client actions</span><strong>${diagMs(timings.actions?.avg_ms)} avg · ${diagMs(timings.actions?.max_ms)} max (${Number(timings.actions?.count || 0)})</strong></div>
-                        <div class="diag-row"><span>Tab dwell</span><strong>${diagMs(timings.tabs?.avg_ms)} avg · ${diagMs(timings.tabs?.max_ms)} max (${Number(timings.tabs?.count || 0)})</strong></div>
-                        <div class="diag-row"><span>Page load</span><strong>${pageLoad ? `${diagMs(pageLoad.duration_ms)} load · ${diagMs(pageLoad.ttfb_ms)} TTFB · ${diagMs(pageLoad.dom_ms)} DOM` : '—'}</strong></div>
-                      </div>
-                      ${perfEnabled
-                        ? html`
-                            <div class="diag-note">
-                              Performance sampler: ${perf?.running ? 'running' : 'not running'} ·
-                              ${Number(perf?.status?.samples || 0)} samples ·
-                              today ${Number(perfToday.runs || 0)} run${Number(perfToday.runs || 0) === 1 ? '' : 's'} ·
-                              avg CPU ${perfAverages.cpu_pct != null ? Number(perfAverages.cpu_pct).toFixed(1) + '%' : '—'} ·
-                              avg app RAM ${perfAverages.rss_bytes != null ? formatBytes(perfAverages.rss_bytes) : '—'} ·
-                              avg GPU ${perfAverages.gpu_util != null ? Number(perfAverages.gpu_util).toFixed(0) + '%' : '—'} ·
-                              avg KV ${perfAverages.kv_cache_pct != null ? Number(perfAverages.kv_cache_pct).toFixed(1) + '%' : '—'}
-                            </div>
-                          `
-                        : html`<p class="hint">Performance tracking is off. Enable it in Settings → Performance to include sampler timings here.</p>`}
-                    </div>
-                    <p class="hint">
-                      Stored events: ${Number(totals.events || 0)} · database ${formatBytes(Number(totals.db_bytes || 0))}${totals.last_event_at ? ` · last event ${diagTime(totals.last_event_at)}` : ''}
-                    </p>
-                  `
-                : nothing}
-      </section>
-    `;
-  }
-
-  private _renderSystemSection() {
-    const system = this.system;
-    let backupsText = '—';
-    if (system?.backups) {
-      const runs = system.backups.runs || 0;
-      const snapshots = (system.backups.archives || 0) + (system.backups.legacy || 0);
-      backupsText = `${runs} run${runs === 1 ? '' : 's'} · ${snapshots} snapshot${
-        snapshots === 1 ? '' : 's'
-      } · ${formatBytes(system.backups.bytes || 0)}`;
-    }
-    const dataPath = system?.paths?.data || '';
-    const backupsPath = system?.paths?.backups || '';
-    return html`
-      <section class="card settings-card" id="settings-system">
-        <div class="card-head">
-          <div>
-            <h2>System</h2>
-            <p class="muted">Version, local paths, and backup usage.</p>
-          </div>
-          <button
-            class="btn btn-small btn-secondary"
-            id="systemRefreshBtn"
-            type="button"
-            ?disabled=${this._busy('systemRefresh')}
-            @click=${this._refreshSystem}
-          >${icon('refresh')}Refresh</button>
-        </div>
-        <div class="system-grid">
-          <div class="system-row">
-            <span>Version</span>
-            <strong id="systemVersion">${system?.version || '—'}</strong>
-          </div>
-          <div class="system-row">
-            <span>Backups</span>
-            <strong id="systemBackups">${backupsText}</strong>
-          </div>
-        </div>
-        <label class="field">
-          <span>Data folder</span>
-          <div class="path-field">
-            <input id="systemDataPath" readonly spellcheck="false" .value=${dataPath}>
-            <button
-              class="icon-btn"
-              type="button"
-              aria-label="Copy data folder path"
-              @click=${() => this._copyField(dataPath)}
-            >${icon('copy')}</button>
-          </div>
-        </label>
-        <label class="field">
-          <span>Backups folder</span>
-          <div class="path-field">
-            <input id="systemBackupsPath" readonly spellcheck="false" .value=${backupsPath}>
-            <button
-              class="icon-btn"
-              type="button"
-              aria-label="Copy backups folder path"
-              @click=${() => this._copyField(backupsPath)}
-            >${icon('copy')}</button>
-          </div>
-        </label>
-      </section>
-    `;
-  }
-
-  private _renderModal() {
+  _renderModal() {
     const modal = this.modal;
     if (!modal) return nothing;
     let title = '';
@@ -5381,20 +3135,20 @@ export class SettingsPanel extends LitElement {
                   `
                 : nothing}
               ${this.activeSection === 'settings-engine'
-                ? this._renderEngineSection(engines, resolved)
+                ? renderEngineSection(this, engines, resolved)
                 : nothing}
-              ${this.activeSection === 'settings-workspace' ? this._renderWorkspaceSection() : nothing}
-              ${this.activeSection === 'settings-sandbox' ? this._renderSandboxSection() : nothing}
-              ${this.activeSection === 'settings-data' ? this._renderDataSection() : nothing}
+              ${this.activeSection === 'settings-workspace' ? renderWorkspaceSection(this) : nothing}
+              ${this.activeSection === 'settings-sandbox' ? renderSandboxSection(this) : nothing}
+              ${this.activeSection === 'settings-data' ? renderDataSection(this) : nothing}
               ${this.activeSection === 'settings-performance'
-                ? this._renderPerformanceSection()
+                ? renderPerformanceSection(this)
                 : nothing}
               ${this.activeSection === 'settings-diagnostics'
-                ? this._renderDiagnosticsSection()
+                ? renderDiagnosticsSection(this)
                 : nothing}
-              ${this.activeSection === 'settings-plugins' ? this._renderPluginsSection() : nothing}
-              ${this.activeSection === 'settings-mcps' ? this._renderMcpsSection() : nothing}
-              ${this.activeSection === 'settings-system' ? this._renderSystemSection() : nothing}
+              ${this.activeSection === 'settings-plugins' ? renderPluginsSection(this) : nothing}
+              ${this.activeSection === 'settings-mcps' ? renderMcpsSection(this) : nothing}
+              ${this.activeSection === 'settings-system' ? renderSystemSection(this) : nothing}
             </form>
           `}
       ${this._renderModal()}

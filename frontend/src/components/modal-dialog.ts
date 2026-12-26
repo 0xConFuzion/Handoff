@@ -1,12 +1,98 @@
-import { LitElement, html, css } from 'lit';
-import { customElement } from 'lit/decorators.js';
+import { html, css } from 'lit';
+import { customElement, property } from 'lit/decorators.js';
+import { trapFocus } from '../utils/focus-trap';
+import { BaseComponent } from './base-component';
 
+/**
+ * Generic modal wrapper around a native `<dialog>` (showModal gives focus
+ * trapping, Esc-to-cancel, and top-layer rendering for free; trapFocus is
+ * the explicit belt-and-braces layer). Content is projected through the
+ * default slot and styled by the parent component.
+ *
+ * - `open` controls visibility; closing via Esc/backdrop sets it false and
+ *   fires `modal-close`.
+ * - `dismissible=${false}` ignores Esc and backdrop clicks (e.g. the
+ *   session-expired dialog, which must be answered explicitly).
+ */
 @customElement('modal-dialog')
-export class ModalDialog extends LitElement {
+export class ModalDialog extends BaseComponent {
   static styles = css`
-    :host { display:block; }
+    :host { display: block; }
+    dialog {
+      border: none;
+      padding: 0;
+      background: transparent;
+      width: min(500px, calc(100vw - 48px));
+      max-width: none;
+      max-height: calc(100vh - 48px);
+    }
+    dialog::backdrop {
+      background: rgba(0, 0, 0, 0.5);
+    }
   `;
+
+  @property({ type: Boolean }) open = false;
+  @property({ type: Boolean }) dismissible = true;
+  @property({ type: String }) label = '';
+
+  private _releaseTrap: (() => void) | null = null;
+
+  private _dialog(): HTMLDialogElement | null {
+    return this.qs<HTMLDialogElement>('dialog');
+  }
+
+  protected updated(changed: Map<string, unknown>) {
+    super.updated(changed);
+    if (!changed.has('open')) return;
+    const dialog = this._dialog();
+    if (!dialog) return;
+    if (this.open && !dialog.open) {
+      try {
+        dialog.showModal();
+      } catch {
+        dialog.show();
+      }
+      this._releaseTrap = trapFocus(dialog);
+    } else if (!this.open && dialog.open) {
+      dialog.close();
+    }
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    this._releaseTrap?.();
+    this._releaseTrap = null;
+  }
+
+  private _onCancel = (e: Event) => {
+    if (!this.dismissible) e.preventDefault();
+  };
+
+  private _onBackdropClick = (e: MouseEvent) => {
+    if (this.dismissible && e.target === this._dialog()) {
+      this._dialog()?.close();
+    }
+  };
+
+  private _onClose = () => {
+    this._releaseTrap?.();
+    this._releaseTrap = null;
+    if (this.open) {
+      this.open = false;
+      this.dispatchEvent(new CustomEvent('modal-close', { bubbles: true, composed: true }));
+    }
+  };
+
   render() {
-    return html``;
+    return html`
+      <dialog
+        aria-label=${this.label || undefined}
+        @cancel=${this._onCancel}
+        @close=${this._onClose}
+        @click=${this._onBackdropClick}
+      >
+        <slot></slot>
+      </dialog>
+    `;
   }
 }

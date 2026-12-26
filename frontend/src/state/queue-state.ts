@@ -1,51 +1,66 @@
+import { createStore } from './store';
 import type { QueueFile, Step } from '../types/api';
 
-type Listener = () => void;
+type QueueEntry = QueueFile & { steps?: Step[] };
 
-type QueueState = {
-  filesByRunner: Map<string, (QueueFile & { steps?: Step[] })[]>;
+export type QueueStateData = {
+  filesByRunner: Map<string, QueueEntry[]>;
   activeRunnerId: string;
   loading: boolean;
   error: string | null;
-  privateListeners: Listener[];
-  subscribe(fn: Listener): () => void;
-  setLoading(v: boolean): void;
-  setError(msg: string | null): void;
-  setFiles(files: (QueueFile & { steps?: Step[] })[], runnerId?: string): void;
-  getFiles(runnerId?: string): (QueueFile & { steps?: Step[] })[];
-  setActiveRunner(id: string): void;
 };
 
-export const queueState: QueueState = {
-  filesByRunner: new Map<string, (QueueFile & { steps?: Step[] })[]>(),
+export const initialQueueState: QueueStateData = {
+  filesByRunner: new Map<string, QueueEntry[]>(),
   activeRunnerId: 'default',
   loading: false,
-  error: null as string | null,
-  privateListeners: [] as Listener[],
-  subscribe(fn: Listener) {
-    this.privateListeners.push(fn);
-    return () => {
-      this.privateListeners = this.privateListeners.filter(l => l !== fn);
-    };
+  error: null,
+};
+
+/**
+ * Queue files per runner, backed by the shared Store like every other state
+ * module. The `queueState` facade below preserves the previous public API
+ * (methods + directly-readable fields) so queue-panel and reset keep working;
+ * writes always go through the store so subscribers see fresh snapshots.
+ */
+export const queueStore = createStore<QueueStateData>({
+  ...initialQueueState,
+  filesByRunner: new Map<string, QueueEntry[]>(),
+});
+
+export const queueState = {
+  subscribe(fn: () => void): () => void {
+    return queueStore.subscribe(() => fn());
   },
-  setLoading(v: boolean) {
-    this.loading = v;
-    this.privateListeners.forEach(l => l());
+  setLoading(v: boolean): void {
+    queueStore.patch({ loading: v });
   },
-  setError(msg: string | null) {
-    this.error = msg;
-    this.privateListeners.forEach(l => l());
+  setError(msg: string | null): void {
+    queueStore.patch({ error: msg });
   },
-  setFiles(files: (QueueFile & { steps?: Step[] })[], runnerId = 'default') {
-    this.filesByRunner.set(runnerId, files);
-    this.privateListeners.forEach(l => l());
+  setFiles(files: QueueEntry[], runnerId = 'default'): void {
+    const filesByRunner = new Map(queueStore.get().filesByRunner);
+    filesByRunner.set(runnerId, files);
+    queueStore.patch({ filesByRunner });
   },
-  getFiles(runnerId?: string) {
-    const id = runnerId ?? this.activeRunnerId;
-    return this.filesByRunner.get(id) ?? [];
+  getFiles(runnerId?: string): QueueEntry[] {
+    const state = queueStore.get();
+    const id = runnerId ?? state.activeRunnerId;
+    return state.filesByRunner.get(id) ?? [];
   },
-  setActiveRunner(id: string) {
-    this.activeRunnerId = id;
-    this.privateListeners.forEach(l => l());
-  }
+  setActiveRunner(id: string): void {
+    queueStore.patch({ activeRunnerId: id });
+  },
+  get filesByRunner(): Map<string, QueueEntry[]> {
+    return queueStore.get().filesByRunner;
+  },
+  get activeRunnerId(): string {
+    return queueStore.get().activeRunnerId;
+  },
+  get loading(): boolean {
+    return queueStore.get().loading;
+  },
+  get error(): string | null {
+    return queueStore.get().error;
+  },
 };

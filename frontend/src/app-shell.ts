@@ -88,11 +88,6 @@ export class AppShell extends LitElement {
     .sidebar.collapsed .actions button { width:100%; padding:4px 0; font-size:11px; text-align:center; }
     .main-col { flex:1; display:flex; flex-direction:column; min-width:0; }
     .content { flex:1; overflow:auto; }
-    .session-backdrop {
-      position:fixed; inset:0; z-index:2000;
-      background:rgba(0,0,0,.5);
-      display:flex; align-items:center; justify-content:center; padding:24px;
-    }
     .session-card {
       width:min(500px, 100%);
       background:var(--surface, var(--bg));
@@ -436,14 +431,20 @@ export class AppShell extends LitElement {
             ${this.tab === 'performance' ? html`<performance-panel></performance-panel>` : nothing}
             ${this.tab === 'settings' ? html`<settings-panel .initialSection=${this.settingsSection}></settings-panel>` : nothing}
           </main>
-          <modal-dialog></modal-dialog>
           <toast-notif></toast-notif>
         </div>
       </div>
-      ${this.sessionExpired
-        ? html`
-            <div class="session-backdrop" role="alertdialog" aria-modal="true" aria-labelledby="sessionExpiredTitle" aria-describedby="sessionExpiredBody">
-              <div class="session-card">
+      <modal-dialog
+        .open=${this.sessionExpired}
+        .dismissible=${false}
+        label="Operator session expired"
+        @modal-close=${() => {
+          this.sessionExpired = false;
+        }}
+      >
+        ${this.sessionExpired
+          ? html`
+              <div class="session-card" role="alertdialog" aria-modal="true" aria-labelledby="sessionExpiredTitle" aria-describedby="sessionExpiredBody">
                 <h2 id="sessionExpiredTitle">Operator session expired</h2>
                 <p id="sessionExpiredBody">
                   Your browser session is no longer authorized, so live updates and actions have
@@ -459,9 +460,9 @@ export class AppShell extends LitElement {
                   <button type="button" class="primary" @click=${this._openLogin}>Sign in again</button>
                 </div>
               </div>
-            </div>
-          `
-        : nothing}
+            `
+          : nothing}
+      </modal-dialog>
     `;
   }
 }

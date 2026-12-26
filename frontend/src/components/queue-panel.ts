@@ -2,6 +2,7 @@ import { LitElement, html, css, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import { api } from '../services/api';
 import { trackAction } from '../services/diagnostics';
+import { toast } from '../services/toast';
 import { queueState } from '../state/queue-state';
 import {
   activeRunner,
@@ -14,215 +15,25 @@ import {
 } from '../state/runners-state';
 import { runnerActions, runnerState } from '../state/runner-state';
 import type { ModelSuggestion, QueueFile, Step, StepAction, StepModelOverride } from '../types/api';
-
-type UploadEntry = { name: string; content: string; title: string; tasks: number | null; error: string };
-type UploadDialog = {
-  entries: UploadEntry[];
-  asSteps: boolean;
-  enabled: boolean;
-  importerId: string;
-  saving: boolean;
-};
-type NewDialog = { filename: string; content: string; saving: boolean };
-type FileDialog = {
-  mode: 'preview' | 'edit';
-  filename: string;
-  content: string;
-  loading: boolean;
-  saving: boolean;
-  error: string;
-};
-type EditDialog = {
-  filename: string;
-  content: string;
-  originalContent: string;
-  loading: boolean;
-  saving: boolean;
-  error: string;
-  mode: 'single' | 'steps';
-  stepsImporter: string;
-  parser: string;
-  enabled: boolean;
-  model: string;
-  modelEngine: string;
-  rawModel: string;
-  parsedSteps: Step[];
-  stepInputs: Record<string, string>;
-  savedStepModels: Record<string, StepModelOverride>;
-  reparsing: boolean;
-  parseError: string;
-  droppedOverrides: string[];
-  stepDraft: {
-    type: 'prompt' | 'backup' | 'agent' | 'command';
-    title: string;
-    body: string;
-    placement: string;
-    engine: string;
-    model: string;
-    command: string;
-    timeout: string;
-  };
-};
-type ImportTaskRow = {
-  index: number;
-  title: string;
-  kind: string;
-  completed: boolean;
-  start_line: number;
-  end_line: number;
-  section?: string;
-  excerpt?: string;
-};
-type ImportPreview = {
-  source?: { name?: string; hash?: string; bytes?: number; lines?: number };
-  mode?: string;
-  preview_hash?: string;
-  tasks?: ImportTaskRow[];
-  completed?: number;
-  warnings?: string[];
-};
-type ImportDialog = {
-  importerId: string;
-  content: string;
-  sourceName: string;
-  mode: string;
-  url: string;
-  loading: boolean;
-  fetching: boolean;
-  saving: boolean;
-  error: string;
-  preview: ImportPreview | null;
-  selected: number[];
-  includeCompleted: boolean;
-  enabled: boolean;
-  addMode: 'files' | 'substeps';
-};
-
-const NEW_HANDOFF_TEMPLATE = `# New handoff
-
-## Context
-
-What has already happened?
-
-## Goal
-
-What should the next agent accomplish?
-
-## Constraints
-
-- Keep changes focused.
-- Leave a short summary when done.
-`;
-
-function handoffTitle(content: string): string {
-  for (const line of content.split('\n', 200)) {
-    const text = line.trim().replace(/^#+\s*/, '');
-    if (text) return text.slice(0, 120);
-  }
-  return 'Untitled handoff';
-}
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes)) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10240 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function defaultModelForEngine(settings: Record<string, any>): string {
-  const engine = String(settings?.engine || '');
-  if (engine === 'api') return String(settings?.api_model || 'server default');
-  if (engine === 'opencode') return String(settings?.opencode_model || 'default model');
-  if (engine === 'local') {
-    const path = String(settings?.model_path || '');
-    return path ? path.split(/[\\/]/).pop() || path : 'no model selected';
-  }
-  if (engine === 'cli') return String(settings?.cli_model || 'engine default');
-  return 'not configurable';
-}
-
-function importKindLabel(kind: string): string {
-  if (kind === 'checkbox') return 'Checkbox';
-  if (kind === 'numbered') return 'Numbered';
-  if (kind === 'heading' || kind === 'sections') return 'Section';
-  if (kind === 'document') return 'Document';
-  return kind || 'Task';
-}
-
-function stepActionSummary(action?: StepAction): string {
-  if (!action) return '';
-  if (action.type === 'backup') return 'backup checkpoint';
-  if (action.type === 'agent') {
-    return `change agent${action.engine ? ` · ${action.engine}` : ''}${action.model ? ` · ${action.model}` : ''}`;
-  }
-  if (action.type === 'command') {
-    const command = String(action.command || '').split('\n')[0].slice(0, 70);
-    return `custom command${command ? ` · ${command}` : ''}`;
-  }
-  return String((action as any).type || 'action');
-}
-
-type StepBlock = { step: Step; start: number; end: number };
-
-function markdownLineState(content: string): { lines: string[]; trailingNewline: boolean } {
-  const normalized = content.replace(/\r\n?/g, '\n');
-  const trailingNewline = normalized.endsWith('\n');
-  const lines = normalized.split('\n');
-  if (trailingNewline) lines.pop();
-  return { lines, trailingNewline };
-}
-
-function joinMarkdownLines(lines: string[], trailingNewline: boolean): string {
-  if (!lines.length) return '';
-  return lines.join('\n') + (trailingNewline ? '\n' : '');
-}
-
-function markdownProtectedLines(lines: string[]): Set<number> {
-  const protectedLines = new Set<number>();
-  let index = 0;
-  if (lines.length && /^(---|\.\.\.)[ \t]*$/.test(lines[0])) {
-    for (let candidate = 1; candidate < lines.length; candidate += 1) {
-      if (/^(---|\.\.\.)[ \t]*$/.test(lines[candidate])) {
-        for (let i = 0; i <= candidate; i += 1) protectedLines.add(i);
-        index = candidate + 1;
-        break;
-      }
-    }
-  }
-  let fence = '';
-  let fenceLength = 0;
-  while (index < lines.length) {
-    const line = lines[index];
-    const match = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence) {
-      protectedLines.add(index);
-      if (
-        match &&
-        match[1][0] === fence &&
-        match[1].length >= fenceLength &&
-        !match[2].trim()
-      ) {
-        fence = '';
-        fenceLength = 0;
-      }
-      index += 1;
-      continue;
-    }
-    if (match) {
-      fence = match[1][0];
-      fenceLength = match[1].length;
-      protectedLines.add(index);
-    }
-    index += 1;
-  }
-  return protectedLines;
-}
-
-function headingLevelAt(lines: string[], index: number, protectedLines: Set<number>): number {
-  if (index < 0 || index >= lines.length || protectedLines.has(index)) return 0;
-  const match = /^(#{1,6})[ \t]+\S/.exec(lines[index]);
-  return match ? match[1].length : 0;
-}
+import { defaultModelForEngine, formatBytes, stepActionSummary } from '../utils/format';
+import {
+  NEW_HANDOFF_TEMPLATE,
+  handoffTitle,
+  importKindLabel,
+  joinMarkdownLines,
+  markdownLineState,
+  markdownProtectedLines,
+  headingLevelAt,
+  type EditDialog,
+  type FileDialog,
+  type ImportDialog,
+  type ImportPreview,
+  type ImportTaskRow,
+  type NewDialog,
+  type StepBlock,
+  type UploadDialog,
+  type UploadEntry,
+} from './queue/helpers';
 
 @customElement('queue-panel')
 export class QueuePanel extends LitElement {
@@ -408,10 +219,6 @@ export class QueuePanel extends LitElement {
     return runnersStore.get().activeRunnerId || 'default';
   }
 
-  private toast(message: string, type = 'info') {
-    window.dispatchEvent(new CustomEvent('toast', { detail: { message, type }, bubbles: true, composed: true }));
-  }
-
   private onWindowKeyDown = (e: KeyboardEvent) => {
     if (e.key !== 'Escape') return;
     if (this.runnerMenuOpen) {
@@ -555,7 +362,7 @@ export class QueuePanel extends LitElement {
     await loadRunners();
     const runnerId = this.currentRunnerId();
     await Promise.all([this.loadModelContext(runnerId), this.loadQueue(runnerId)]);
-    this.toast('Queue refreshed.', 'info');
+    toast('Queue refreshed.', 'info');
   }
 
   private engineForModel(value: string): string {
@@ -583,10 +390,10 @@ export class QueuePanel extends LitElement {
     try {
       await api.setHandoffModel(filename, model, engine, runnerId);
       this.updateQueueFile(filename, { model, modelEngine: engine });
-      this.toast(model ? 'Handoff model override saved' : 'Handoff model override cleared');
+      toast(model ? 'Handoff model override saved' : 'Handoff model override cleared');
     } catch (error: any) {
       trackAction('set_model_override', { ok: false, error });
-      this.toast(error?.message || 'Could not save the model override.', 'error');
+      toast(error?.message || 'Could not save the model override.', 'error');
       await this.loadQueue(runnerId);
     }
   }
@@ -607,10 +414,10 @@ export class QueuePanel extends LitElement {
         : { ...(current?.stepModels || {}), ...(model ? { [stepKey]: { model, engine } } : {}) };
       if (!model && data?.steps == null && stepModels[stepKey]) delete stepModels[stepKey];
       this.updateQueueFile(filename, { stepModels });
-      this.toast(model ? 'Step model override saved' : 'Step model override cleared');
+      toast(model ? 'Step model override saved' : 'Step model override cleared');
     } catch (error: any) {
       trackAction('set_step_model_override', { ok: false, error });
-      this.toast(error?.message || 'Could not save the step model override.', 'error');
+      toast(error?.message || 'Could not save the step model override.', 'error');
       await this.loadQueue(runnerId);
     }
   }
@@ -621,10 +428,10 @@ export class QueuePanel extends LitElement {
     try {
       await api.setFileMode(filename, mode, runnerId);
       this.updateQueueFile(filename, { mode, stepsMode: mode === 'steps' });
-      this.toast(mode === 'steps' ? 'Handoff will run as steps' : 'Handoff will run as one handoff');
+      toast(mode === 'steps' ? 'Handoff will run as steps' : 'Handoff will run as one handoff');
     } catch (error: any) {
       trackAction('queue_set_mode', { ok: false, error });
-      this.toast(error?.message || 'Could not update the run mode.', 'error');
+      toast(error?.message || 'Could not update the run mode.', 'error');
       await this.loadQueue(runnerId);
     }
   }
@@ -673,11 +480,11 @@ export class QueuePanel extends LitElement {
     try {
       await api.reorderQueue(order, runnerId);
       queueState.setFiles(files, runnerId);
-      this.toast('Queue reordered');
+      toast('Queue reordered');
     } catch (error: any) {
       trackAction('queue_reorder', { ok: false, error });
       queueState.setError(error?.message || 'Failed to reorder queue');
-      this.toast(error?.message || 'Reorder failed', 'error');
+      toast(error?.message || 'Reorder failed', 'error');
     }
   }
 
@@ -691,11 +498,11 @@ export class QueuePanel extends LitElement {
       );
       queueState.setFiles(files, runnerId);
       await loadRunners();
-      this.toast(enabled ? 'Handoff enabled' : 'Handoff paused');
+      toast(enabled ? 'Handoff enabled' : 'Handoff paused');
     } catch (error: any) {
       trackAction('queue_toggle', { ok: false, error });
       queueState.setError(error?.message || 'Failed to toggle handoff');
-      this.toast(error?.message || 'Toggle failed', 'error');
+      toast(error?.message || 'Toggle failed', 'error');
     }
   }
 
@@ -708,10 +515,10 @@ export class QueuePanel extends LitElement {
         file.filename === filename ? { ...file, githubReadonly: enabled } : file
       );
       queueState.setFiles(files, runnerId);
-      this.toast(`GitHub read-only ${enabled ? 'enabled' : 'disabled'} for ${filename}`);
+      toast(`GitHub read-only ${enabled ? 'enabled' : 'disabled'} for ${filename}`);
     } catch (error: any) {
       trackAction('queue_github_readonly', { ok: false, error });
-      this.toast(error?.message || 'Could not update GitHub read-only.', 'error');
+      toast(error?.message || 'Could not update GitHub read-only.', 'error');
     }
   }
 
@@ -736,11 +543,11 @@ export class QueuePanel extends LitElement {
       const files = queueState.getFiles(runnerId).filter((file) => file.filename !== filename);
       queueState.setFiles(files, runnerId);
       await loadRunners();
-      this.toast(result?.file_deleted ? 'Handoff deleted' : 'Removed from this runner');
+      toast(result?.file_deleted ? 'Handoff deleted' : 'Removed from this runner');
     } catch (error: any) {
       trackAction('delete_handoff', { ok: false, error });
       queueState.setError(error?.message || 'Failed to delete handoff');
-      this.toast(error?.message || 'Delete failed', 'error');
+      toast(error?.message || 'Delete failed', 'error');
     }
   }
 
@@ -759,10 +566,10 @@ export class QueuePanel extends LitElement {
         file.filename === filename ? { ...file, stepParser: parser, steps } : file
       );
       queueState.setFiles(files, runnerId);
-      this.toast(`Step parser set to ${parser}`);
+      toast(`Step parser set to ${parser}`);
     } catch (error: any) {
       trackAction('set_step_parser', { ok: false, error });
-      this.toast(error?.message || 'Parser update failed', 'error');
+      toast(error?.message || 'Parser update failed', 'error');
     }
   }
 
@@ -1202,7 +1009,7 @@ export class QueuePanel extends LitElement {
     const dialog = this.editDialog;
     if (!dialog || dialog.loading || dialog.saving) return;
     if (this.runActive) {
-      this.toast('Stop the active run before editing a handoff.', 'info');
+      toast('Stop the active run before editing a handoff.', 'info');
       return;
     }
     const runnerId = this.currentRunnerId();
@@ -1274,7 +1081,7 @@ export class QueuePanel extends LitElement {
       }
       await api.patchQueueFile(working.filename, patch, runnerId);
       this.editDialog = null;
-      this.toast('Handoff saved.', 'success');
+      toast('Handoff saved.', 'success');
       await loadRunners();
       await this.loadQueue(runnerId);
     } catch (error: any) {
@@ -1295,10 +1102,10 @@ export class QueuePanel extends LitElement {
     const runnerId = this.currentRunnerId();
     const snapshot = await runnerActions.startRun([filename], runnerId);
     if (snapshot) {
-      this.toast('Run started', 'success');
+      toast('Run started', 'success');
       this.dispatchEvent(new CustomEvent('navigate-tab', { detail: 'runner', bubbles: true, composed: true }));
     } else {
-      this.toast(runnerState.get().lastError || 'Could not start the run.', 'error');
+      toast(runnerState.get().lastError || 'Could not start the run.', 'error');
     }
   }
 
@@ -1306,22 +1113,22 @@ export class QueuePanel extends LitElement {
     const runnerId = this.currentRunnerId();
     const files = queueState.getFiles(runnerId).filter((file) => file.enabled);
     if (!files.length) {
-      this.toast('Enable at least one handoff before starting the queue.', 'info');
+      toast('Enable at least one handoff before starting the queue.', 'info');
       return;
     }
     const snapshot = await runnerActions.startRun(files.map((file) => file.filename), runnerId);
     if (snapshot) {
-      this.toast('Queue started', 'success');
+      toast('Queue started', 'success');
       this.dispatchEvent(new CustomEvent('navigate-tab', { detail: 'runner', bubbles: true, composed: true }));
     } else {
-      this.toast(runnerState.get().lastError || 'Could not start the queue.', 'error');
+      toast(runnerState.get().lastError || 'Could not start the queue.', 'error');
     }
   }
 
   private async stopQueue() {
     const stopped = await runnerActions.stopRun();
-    if (stopped) this.toast('Stopping run…', 'info');
-    else this.toast(runnerState.get().lastError || 'No run is in progress.', 'info');
+    if (stopped) toast('Stopping run…', 'info');
+    else toast(runnerState.get().lastError || 'No run is in progress.', 'info');
   }
 
   private async handleRunnerChange(e: Event) {
@@ -1342,10 +1149,10 @@ export class QueuePanel extends LitElement {
       if (!runner) return;
       queueState.setActiveRunner(runner.id);
       await this.loadQueue(runner.id);
-      this.toast(`Runner "${runner.name}" added`);
+      toast(`Runner "${runner.name}" added`);
     } catch (error: any) {
       trackAction('add_runner', { ok: false, error });
-      this.toast(error?.message || 'Could not add runner.', 'error');
+      toast(error?.message || 'Could not add runner.', 'error');
     }
   }
 
@@ -1356,10 +1163,10 @@ export class QueuePanel extends LitElement {
     if (!name || !name.trim() || name.trim() === current.name) return;
     try {
       await renameRunner(current.id, name.trim());
-      this.toast('Runner renamed');
+      toast('Runner renamed');
     } catch (error: any) {
       trackAction('rename_runner', { ok: false, error });
-      this.toast(error?.message || 'Could not rename runner.', 'error');
+      toast(error?.message || 'Could not rename runner.', 'error');
     }
   }
 
@@ -1372,10 +1179,10 @@ export class QueuePanel extends LitElement {
       const activeId = this.currentRunnerId();
       queueState.setActiveRunner(activeId);
       await this.loadQueue(activeId);
-      this.toast('Runner removed');
+      toast('Runner removed');
     } catch (error: any) {
       trackAction('remove_runner', { ok: false, error });
-      this.toast(error?.message || 'Could not remove runner.', 'error');
+      toast(error?.message || 'Could not remove runner.', 'error');
     }
   }
 
@@ -1415,11 +1222,11 @@ export class QueuePanel extends LitElement {
     const all = Array.from(fileList);
     const markdown = all.filter((file) => /\.md$/i.test(file.name));
     if (!markdown.length) {
-      this.toast('Only .md files can be added.', 'error');
+      toast('Only .md files can be added.', 'error');
       return;
     }
     if (markdown.length < all.length) {
-      this.toast(`${all.length - markdown.length} non-markdown file(s) skipped.`, 'info');
+      toast(`${all.length - markdown.length} non-markdown file(s) skipped.`, 'info');
     }
     const entries: UploadEntry[] = await Promise.all(
       markdown.map(async (file) => {
@@ -1478,7 +1285,7 @@ export class QueuePanel extends LitElement {
           if (filename !== entry.name) renamed.push(`${entry.name} → ${filename}`);
           saved.push({ filename, steps: dialog.asSteps && (entry.tasks ?? 0) >= 2 });
         } catch (error: any) {
-          this.toast(`${entry.name}: ${error?.message || 'Could not add file.'}`, 'error');
+          toast(`${entry.name}: ${error?.message || 'Could not add file.'}`, 'error');
         }
       }
       for (const item of saved) {
@@ -1492,7 +1299,7 @@ export class QueuePanel extends LitElement {
             await api.setFileEnabled(item.filename, false, runnerId);
           }
         } catch (error: any) {
-          this.toast(`${item.filename}: ${error?.message || 'Could not update queue row.'}`, 'error');
+          toast(`${item.filename}: ${error?.message || 'Could not update queue row.'}`, 'error');
         }
       }
     } finally {
@@ -1500,7 +1307,7 @@ export class QueuePanel extends LitElement {
     }
     this.uploadDialog = null;
     if (!saved.length) return;
-    this.toast(
+    toast(
       `Added ${saved.length} handoff${saved.length === 1 ? '' : 's'}` +
         (renamed.length ? ` · saved as ${renamed.join(', ')}` : '') +
         '.',
@@ -1528,12 +1335,12 @@ export class QueuePanel extends LitElement {
     try {
       const data = await api.createFile(filename, dialog.content);
       this.newDialog = null;
-      this.toast(`Handoff created as ${data.filename || filename}.`, 'success');
+      toast(`Handoff created as ${data.filename || filename}.`, 'success');
       await loadRunners();
       await this.loadQueue(this.currentRunnerId());
     } catch (error: any) {
       trackAction('create_handoff', { ok: false, error });
-      this.toast(error?.message || 'Could not create the handoff.', 'error');
+      toast(error?.message || 'Could not create the handoff.', 'error');
       if (this.newDialog) this.newDialog = { ...this.newDialog, saving: false };
     }
   }
@@ -1561,7 +1368,7 @@ export class QueuePanel extends LitElement {
     try {
       await api.updateFile(dialog.filename, dialog.content);
       this.fileDialog = null;
-      this.toast(`Saved ${dialog.filename}.`, 'success');
+      toast(`Saved ${dialog.filename}.`, 'success');
       await this.loadQueue(this.currentRunnerId());
     } catch (error: any) {
       trackAction('edit_handoff', { ok: false, error });
@@ -1591,7 +1398,7 @@ export class QueuePanel extends LitElement {
   private async openImportDialog() {
     const importerId = await this.resolveImporterId();
     if (!importerId) {
-      this.toast('No enabled task importer is available. Enable one in Settings → Plugins.', 'info');
+      toast('No enabled task importer is available. Enable one in Settings → Plugins.', 'info');
       return;
     }
     this.importDialog = {
@@ -1635,7 +1442,7 @@ export class QueuePanel extends LitElement {
         preview: null,
         selected: [],
       });
-      this.toast('Fetched markdown; review and preview tasks.', 'success');
+      toast('Fetched markdown; review and preview tasks.', 'success');
     } catch (error: any) {
       trackAction('fetch_import', { ok: false, error });
       this.updateImport({ fetching: false, error: error?.message || 'Could not fetch URL.' });
@@ -1730,7 +1537,7 @@ export class QueuePanel extends LitElement {
           : await api.addImporter(dialog.importerId, payload);
       const added = Array.isArray(data?.added) ? data.added.length : 0;
       this.importDialog = null;
-      this.toast(`Added ${added} handoff${added === 1 ? '' : 's'}.`, 'success');
+      toast(`Added ${added} handoff${added === 1 ? '' : 's'}.`, 'success');
       await loadRunners();
       await this.loadQueue(this.currentRunnerId());
     } catch (error: any) {
@@ -2110,7 +1917,7 @@ export class QueuePanel extends LitElement {
                                 <div class="edit-step-main">
                                   <strong>${step.index + 1}. ${step.title}${step.completed ? ' ✓' : ''}</strong>
                                   <span>${step.action
-                                    ? `action · ${stepActionSummary(step.action)} · lines ${step.start_line}–${step.end_line}${step.section ? ` · ${step.section}` : ''}`
+                                    ? `action · ${stepActionSummary(step.action, 70)} · lines ${step.start_line}–${step.end_line}${step.section ? ` · ${step.section}` : ''}`
                                     : `${step.kind} · lines ${step.start_line}–${step.end_line}${step.section ? ` · ${step.section}` : ''}`}</span>
                                 </div>
                                 <div class="edit-step-side">

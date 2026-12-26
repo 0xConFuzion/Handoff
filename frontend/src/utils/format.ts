@@ -1,3 +1,5 @@
+import type { StepAction } from '../types/api';
+
 export const formatBytes = (bytes: unknown) => {
   const number = Number(bytes) || 0;
   if (number < 1024) return number + ' B';
@@ -30,7 +32,57 @@ export const runDate = (iso?: string | null) => {
 
 export const basename = (path?: string | null) => {
   if (!path) return '';
-  return String(path).split('/').pop() || '';
+  // Accept Windows separators too (model paths may come from either OS);
+  // fall back to the whole path when it ends in a separator.
+  return String(path).split(/[\\/]/).pop() || String(path);
+};
+
+export const clock = (iso?: string | null) => {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+};
+
+const STATUS_LABELS: Record<string, string> = {
+  success: 'Success',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+  running: 'Running',
+  skipped: 'Skipped',
+};
+
+export const statusLabel = (status?: string | null, emptyFallback = ''): string =>
+  STATUS_LABELS[String(status || '')] || String(status || emptyFallback);
+
+export const stepActionSummary = (action?: StepAction, commandLimit = 60): string => {
+  if (!action) return '';
+  if (action.type === 'backup') return 'backup checkpoint';
+  if (action.type === 'agent') {
+    return `change agent${action.engine ? ` · ${action.engine}` : ''}${action.model ? ` · ${action.model}` : ''}`;
+  }
+  if (action.type === 'command') {
+    const command = String(action.command || '').split('\n')[0].slice(0, commandLimit);
+    return `custom command${command ? ` · ${command}` : ''}`;
+  }
+  return String((action as { type?: string }).type || 'action');
+};
+
+export const defaultModelForEngine = (settings: Record<string, any>): string => {
+  const engine = String(settings?.engine || '');
+  if (engine === 'api') return String(settings?.api_model || 'server default');
+  if (engine === 'opencode') return String(settings?.opencode_model || 'default model');
+  if (engine === 'local') {
+    const path = String(settings?.model_path || '');
+    return path ? basename(path) : 'no model selected';
+  }
+  if (engine === 'cli') return String(settings?.cli_model || 'engine default');
+  return 'not configurable';
 };
 
 export const shellQuote = (value: unknown) => "'" + String(value).replace(/'/g, "'\\''") + "'";

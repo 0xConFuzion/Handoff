@@ -16,18 +16,11 @@ import {
   shouldShowDownloadCard,
   type ModelsState,
 } from '../state/models-state';
+import { toast } from '../services/toast';
 import type { ModelDownloadManifest, ModelFile } from '../types/api';
-import { formatBytes, relativeTime } from '../utils/format';
+import { basename, formatBytes, relativeTime } from '../utils/format';
 
 type ModelsView = 'local' | 'browse' | 'downloads';
-
-function toast(message: string, type = 'info') {
-  window.dispatchEvent(new CustomEvent('toast', { detail: { message, type }, bubbles: true, composed: true }));
-}
-
-function basename(path?: string | null): string {
-  return String(path || '').split(/[\\/]/).pop() || String(path || '');
-}
 
 function formatSpeed(speed?: number | null): string {
   const value = Number(speed || 0);

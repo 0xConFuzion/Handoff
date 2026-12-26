@@ -11,9 +11,10 @@ import {
   type HistoryState,
   type HistoryStatusFilter,
 } from '../state/history-state';
+import { toast } from '../services/toast';
 import { failedLeaves, runnerActions, runnerState } from '../state/runner-state';
 import type { HistoryRunDetail, HistoryRunSummary, RunItem, RunLogEntry } from '../types/api';
-import { formatDuration, runDate } from '../utils/format';
+import { clock, formatDuration, runDate, statusLabel } from '../utils/format';
 
 const ENGINE_LABELS: Record<string, string> = {
   preview: 'Preview',
@@ -22,22 +23,6 @@ const ENGINE_LABELS: Record<string, string> = {
   local: 'llama.cpp',
   api: 'Local API',
 };
-
-function toast(message: string, type = 'info') {
-  window.dispatchEvent(new CustomEvent('toast', { detail: { message, type }, bubbles: true, composed: true }));
-}
-
-function clock(iso?: string | null): string {
-  if (!iso) return '';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  });
-}
 
 function median(values: number[]): number | null {
   if (!values.length) return null;
@@ -57,15 +42,6 @@ function engineLabel(run: { engine?: string; command_template?: string } | null 
   if (template.startsWith('Local API')) return 'Local API';
   if (template.startsWith('Preview')) return 'Preview';
   return 'Custom CLI';
-}
-
-function statusLabel(status: string): string {
-  if (status === 'success') return 'Success';
-  if (status === 'failed') return 'Failed';
-  if (status === 'cancelled') return 'Cancelled';
-  if (status === 'skipped') return 'Skipped';
-  if (status === 'running') return 'Running';
-  return status || 'idle';
 }
 
 function subtitle(run: HistoryRunSummary | HistoryRunDetail): string {
@@ -389,7 +365,7 @@ export class HistoryPanel extends LitElement {
         }}
       >
         <div class="history-main">
-          <span class="pill is-${run.status}">${statusLabel(run.status)}</span>
+          <span class="pill is-${run.status}">${statusLabel(run.status, 'idle')}</span>
           <div style="min-width:0">
             <div class="history-title">
               Run #${run.id} <span>· ${run.total_items || run.item_count || 0} file${(run.total_items || run.item_count || 0) === 1 ? '' : 's'}</span>
@@ -600,7 +576,7 @@ export class HistoryPanel extends LitElement {
         @toggle=${(e: Event) => this.onItemToggle(item.id, e)}
       >
         <summary>
-          <span class="pill is-${item.status}">${statusLabel(item.status)}</span>
+          <span class="pill is-${item.status}">${statusLabel(item.status, 'idle')}</span>
           <span class="hi-name">${label}</span>
           ${item.kind === 'action'
             ? html`<span class="hi-action">Action</span>`
@@ -677,7 +653,7 @@ export class HistoryPanel extends LitElement {
                 : run
                   ? html`
                       <div class="detail-summary">
-                        <div class="detail-stat"><span>Status</span><strong>${statusLabel(run.status)}</strong></div>
+                        <div class="detail-stat"><span>Status</span><strong>${statusLabel(run.status, 'idle')}</strong></div>
                         <div class="detail-stat"><span>Started</span><strong>${runDate(run.started_at)}</strong></div>
                         <div class="detail-stat"><span>Duration</span><strong>${formatDuration(this.duration(run))}</strong></div>
                         <div class="detail-stat"><span>Engine</span><strong>${engineLabel(run)}</strong></div>
@@ -757,7 +733,7 @@ export class HistoryPanel extends LitElement {
           if (!steps.length) return this.renderItem(run, parent, 0);
           return html`
             <div class="history-group">
-              <span class="pill is-${parent.status}">${statusLabel(parent.status)}</span>
+              <span class="pill is-${parent.status}">${statusLabel(parent.status, 'idle')}</span>
               <span class="hi-name">${parent.filename}</span>
               <span class="history-group-count">${steps.length} steps</span>
             </div>

@@ -1,8 +1,8 @@
 import { LitElement, html, css, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
-import { unsafeSVG } from 'lit/directives/unsafe-svg.js';
 import { api } from '../services/api';
 import { appEvents } from '../services/sse';
+import { toast } from '../services/toast';
 import {
   failedLeaves,
   runnerActions,
@@ -18,6 +18,8 @@ import type {
   ToolApproval,
 } from '../types/api';
 import { basename, formatDuration, formatElapsed } from '../utils/format';
+import { svgIcon } from '../utils/icons';
+import { prefGet, prefSet } from '../utils/prefs';
 
 const ICONS: Record<string, string> = {
   stop: '<rect x="6" y="6" width="12" height="12" rx="2.6" fill="currentColor" stroke="none"/>',
@@ -25,37 +27,7 @@ const ICONS: Record<string, string> = {
   history: '<path d="M3 12a9 9 0 1 0 2.6-6.3"/><path d="M3 4.5V9h4.5"/><path d="M12 8v4.5l3 1.8"/>',
 };
 
-function icon(name: string) {
-  return unsafeSVG(
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
-      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-      (ICONS[name] || '') +
-      '</svg>'
-  );
-}
-
-function toast(message: string, type = 'info') {
-  window.dispatchEvent(
-    new CustomEvent('toast', { detail: { message, type }, bubbles: true, composed: true })
-  );
-}
-
-function prefGet(key: string, fallback: string): string {
-  try {
-    const value = localStorage.getItem(key);
-    return value === null ? fallback : value;
-  } catch {
-    return fallback;
-  }
-}
-
-function prefSet(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* ignore */
-  }
-}
+const icon = (name: string) => svgIcon(name, ICONS);
 
 const RUNNER_ENGINE_LABELS: Record<string, string> = {
   preview: 'Preview',

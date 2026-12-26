@@ -1,15 +1,12 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
+import { toast } from '../services/toast';
 import type { LocalModel } from '../types/api';
 import { formatBytes } from '../utils/format';
 
 function quantOf(name: string): string {
   const match = String(name || '').match(/(IQ\d+_[A-Z0-9]+|Q\d+_K_[SML]|Q\d+_K|Q\d+_\d|Q\d+_[A-Z0-9]+)/i);
   return match ? match[0].toUpperCase() : 'GGUF';
-}
-
-function toast(message: string, type = 'info') {
-  window.dispatchEvent(new CustomEvent('toast', { detail: { message, type }, bubbles: true, composed: true }));
 }
 
 /** One local GGUF model row with use and copy-path actions. */

@@ -1,7 +1,8 @@
 import { LitElement, html, css, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
-import { unsafeSVG } from 'lit/directives/unsafe-svg.js';
-import type { ModelSuggestion, QueueFile, Step, StepAction } from '../types/api';
+import type { ModelSuggestion, QueueFile, Step } from '../types/api';
+import { defaultModelForEngine, statusLabel, stepActionSummary } from '../utils/format';
+import { svgIcon } from '../utils/icons';
 
 const ICONS: Record<string, string> = {
   play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/>',
@@ -10,48 +11,7 @@ const ICONS: Record<string, string> = {
   edit: '<path d="M4 20h4l10-10-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
 };
 
-function icon(name: string) {
-  return unsafeSVG(
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
-      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-      (ICONS[name] || '') +
-      '</svg>'
-  );
-}
-
-function statusLabel(status?: string): string {
-  if (status === 'success') return 'Success';
-  if (status === 'failed') return 'Failed';
-  if (status === 'cancelled') return 'Cancelled';
-  if (status === 'running') return 'Running';
-  if (status === 'skipped') return 'Skipped';
-  return status || '';
-}
-
-function stepActionSummary(action?: StepAction): string {
-  if (!action) return '';
-  if (action.type === 'backup') return 'backup checkpoint';
-  if (action.type === 'agent') {
-    return `change agent${action.engine ? ` · ${action.engine}` : ''}${action.model ? ` · ${action.model}` : ''}`;
-  }
-  if (action.type === 'command') {
-    const command = String(action.command || '').split('\n')[0].slice(0, 60);
-    return `custom command${command ? ` · ${command}` : ''}`;
-  }
-  return String((action as any).type || 'action');
-}
-
-function defaultModelForEngine(settings: Record<string, any>): string {
-  const engine = String(settings?.engine || '');
-  if (engine === 'api') return String(settings?.api_model || 'server default');
-  if (engine === 'opencode') return String(settings?.opencode_model || 'default model');
-  if (engine === 'local') {
-    const path = String(settings?.model_path || '');
-    return path ? path.split(/[\\/]/).pop() || path : 'no model selected';
-  }
-  if (engine === 'cli') return String(settings?.cli_model || 'engine default');
-  return 'not configurable';
-}
+const icon = (name: string) => svgIcon(name, ICONS);
 
 @customElement('queue-row')
 export class QueueRow extends LitElement {
