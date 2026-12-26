@@ -1770,16 +1770,17 @@ class ToolExecutor:
         lines: queue.Queue[str | None] = queue.Queue()
 
         def pump() -> None:
-            try:
-                assert proc.stdout is not None
-                for line in proc.stdout:
-                    lines.put(line.rstrip("\r\n"))
-            finally:
+            stream = proc.stdout
+            if stream is not None:
                 try:
-                    proc.stdout.close()  # type: ignore[union-attr]
-                except Exception:  # noqa: BLE001
-                    pass
-                lines.put(None)
+                    for line in stream:
+                        lines.put(line.rstrip("\r\n"))
+                finally:
+                    try:
+                        stream.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+            lines.put(None)
 
         reader = threading.Thread(target=pump, daemon=True)
         reader.start()

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import errno
+import logging
 import os
 import queue
 import re
@@ -43,6 +44,8 @@ from handoff_runner.backup import (
     prune_backups_from_settings,
     timestamp_slug,
 )
+
+LOGGER = logging.getLogger(__name__)
 
 try:
     import pty
@@ -533,6 +536,9 @@ class RunManager:
                 for task in self._store.list_tasks(run_id)
             ]
         except Exception:  # noqa: BLE001 - a task list must not break status
+            LOGGER.warning(
+                "Could not list tasks for run %s", run_id, exc_info=True
+            )
             return []
 
     @property
@@ -1431,7 +1437,11 @@ class RunManager:
                 run_id, llama_errors=errors, llama_warnings=warnings
             )
         except Exception:  # noqa: BLE001 - the badge must never fail a run
-            pass
+            LOGGER.warning(
+                "Could not record llama.cpp issue counts for run %s",
+                run_id,
+                exc_info=True,
+            )
 
     def _flush_logs(self) -> None:
         with self._log_lock:
@@ -2351,7 +2361,11 @@ class RunManager:
                         ),
                     )
                 except Exception:
-                    pass
+                    LOGGER.warning(
+                        "Could not persist final status for run %s",
+                        run_id,
+                        exc_info=True,
+                    )
 
                 self._log(
                     None,
@@ -2383,7 +2397,11 @@ class RunManager:
                                 protect=prune_protect,
                             )
                         except Exception:  # noqa: BLE001 - retention is best-effort
-                            pass
+                            LOGGER.warning(
+                                "Could not prune backups after run %s",
+                                run_id,
+                                exc_info=True,
+                            )
 
     # -- provider execution ----------------------------------------------
     def _run_provider(

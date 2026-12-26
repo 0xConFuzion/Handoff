@@ -640,8 +640,10 @@ def clone_repository(
         timer.daemon = True
         timer.start()
     try:
-        assert process.stdout is not None
-        for line in process.stdout:
+        stream = process.stdout
+        if stream is None:  # pragma: no cover - stdout is always piped
+            raise RepoImportError("Could not capture git output.")
+        for line in stream:
             text = line.strip()
             if not text:
                 continue

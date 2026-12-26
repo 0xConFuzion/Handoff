@@ -7,9 +7,11 @@ enables tracking. Providers report per-turn token timings through
 """
 from __future__ import annotations
 
+import logging
 import threading
 from typing import Any, Callable
 
+LOGGER = logging.getLogger(__name__)
 _sink: Callable[[dict[str, Any]], None] | None = None
 _lock = threading.Lock()
 
@@ -29,7 +31,7 @@ def emit_timing(payload: dict[str, Any]) -> None:
     try:
         sink(payload)
     except Exception:  # noqa: BLE001 - telemetry must stay invisible to runs
-        pass
+        LOGGER.warning("Performance timing sink failed", exc_info=True)
 
 
 __all__ = ["emit_timing", "set_sink"]

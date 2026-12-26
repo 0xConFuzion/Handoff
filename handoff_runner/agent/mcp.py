@@ -297,18 +297,19 @@ class _StdioClient:
         self._stderr_reader.start()
 
     def _read_lines(self, proc: subprocess.Popen, lines: queue.Queue) -> None:
+        stream = proc.stdout
         try:
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                line = line.strip()
-                if not line or len(line) > MAX_LINE_BYTES:
-                    continue
-                try:
-                    message = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(message, dict):
-                    lines.put(message)
+            if stream is not None:
+                for line in stream:
+                    line = line.strip()
+                    if not line or len(line) > MAX_LINE_BYTES:
+                        continue
+                    try:
+                        message = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(message, dict):
+                        lines.put(message)
         except Exception:  # noqa: BLE001 - the reader must never crash the app
             pass
         finally:
@@ -316,19 +317,21 @@ class _StdioClient:
 
     def _read_stderr(self, proc: subprocess.Popen) -> None:
         """Keep the server's last stderr lines for error reports."""
+        stream = proc.stderr
         try:
-            assert proc.stderr is not None
-            for line in proc.stderr:
-                text = line.strip()
-                if text:
-                    self._stderr_lines.append(text[-2000:])
+            if stream is not None:
+                for line in stream:
+                    text = line.strip()
+                    if text:
+                        self._stderr_lines.append(text[-2000:])
         except Exception:  # noqa: BLE001 - diagnostics must not break the client
             pass
         finally:
-            try:
-                proc.stderr.close()  # type: ignore[union-attr]
-            except Exception:  # noqa: BLE001
-                pass
+            if stream is not None:
+                try:
+                    stream.close()
+                except Exception:  # noqa: BLE001
+                    pass
 
     def stderr_tail(self, count: int = 10) -> str:
         """The server's recent stderr output (empty when there is none)."""

@@ -7,6 +7,7 @@ the same rows plus the app's own run records and provider timing events.
 """
 from __future__ import annotations
 
+import logging
 import os
 import sqlite3
 import threading
@@ -18,6 +19,8 @@ from typing import Any, Callable
 from handoff_runner.performance import set_sink
 from handoff_runner.performance import probes
 from handoff_runner.performance.storage import PerfStore, dumps_models
+
+LOGGER = logging.getLogger(__name__)
 
 TERMINAL = {"success", "failed", "cancelled", "skipped"}
 SAMPLE_DEFAULTS = {
@@ -191,10 +194,11 @@ class PerfCollector:
                     rows = connection.execute("SELECT key, value FROM settings").fetchall()
                     return {row["key"]: row["value"] for row in rows}
                 except sqlite3.Error:
-                    pass
+                    LOGGER.debug("Perf collector settings query failed", exc_info=True)
         try:
             return self._get_settings() or {}
         except Exception:  # noqa: BLE001 - settings must never stop sampling
+            LOGGER.warning("Performance settings getter failed", exc_info=True)
             return {}
 
     # -- public data -------------------------------------------------------
@@ -633,6 +637,11 @@ class PerfCollector:
         try:
             run = self._app_store.get_run(run_id, include_logs=False)
         except Exception:  # noqa: BLE001
+            LOGGER.warning(
+                "Could not load run %s while finalizing performance stats",
+                run_id,
+                exc_info=True,
+            )
             run = None
         items = (run or {}).get("items") or []
         top = [item for item in items if item.get("parent_id") is None] or items
@@ -741,10 +750,14 @@ class PerfCollector:
             try:
                 return getter() or {"run": None}
             except Exception:  # noqa: BLE001 - never break sampling
-                pass
+                LOGGER.warning(
+                    "Run snapshot getter failed; falling back to full snapshot",
+                    exc_info=True,
+                )
         try:
             return self._manager.snapshot()
         except Exception:  # noqa: BLE001
+            LOGGER.warning("Could not read run snapshot for performance", exc_info=True)
             return {"run": None}
 
     def _cached_temps(self, ttl: float = 30.0) -> dict[str, float | None]:
@@ -760,6 +773,7 @@ class PerfCollector:
         try:
             temps = probes.read_hwmon_temps()
         except Exception:  # noqa: BLE001
+            LOGGER.warning("Could not read hardware temperatures", exc_info=True)
             return self._temps_cache or {}
         self._temps_cache = temps
         self._temps_until = now + max(1.0, ttl)
@@ -824,7 +838,7 @@ class PerfCollector:
         try:
             self._manager.publish("perf", payload)
         except Exception:  # noqa: BLE001
-            pass
+            LOGGER.warning("Could not publish live performance sample", exc_info=True)
 
     def _prune(self, settings: dict[str, Any]) -> None:
         days = _number(settings.get("perf_history_days"), SAMPLE_DEFAULTS["perf_history_days"], 0, 3650)
@@ -841,4 +855,4 @@ class PerfCollector:
         try:
             self._log(f"performance: {clean}")
         except Exception:  # noqa: BLE001
-            pass
+            LOGGER.warning("Could not write performance log line", exc_info=True)

@@ -916,3 +916,43 @@ def test_light_summary_omits_dedicated_sections(app_module):
     # Dedicated endpoints remain available for those sections.
     for path in ("/api/performance/series", "/api/performance/history", "/api/performance/models"):
         assert client.get(path).get_json()["enabled"] is True
+
+
+def test_emit_timing_logs_sink_failure(caplog):
+    import logging
+
+    from handoff_runner.performance import emit_timing, set_sink
+
+    def broken_sink(_payload):
+        raise RuntimeError("sink exploded")
+
+    set_sink(broken_sink)
+    try:
+        with caplog.at_level(
+            logging.WARNING, logger="handoff_runner.performance"
+        ):
+            emit_timing({"run_id": 1})
+    finally:
+        set_sink(None)
+    assert "timing sink failed" in caplog.text.lower()
+
+
+def test_collector_logs_settings_getter_failure(tmp_path, caplog):
+    import logging
+
+    from handoff_runner.performance.collector import PerfCollector
+
+    def broken_settings():
+        raise RuntimeError("settings unavailable")
+
+    collector = PerfCollector(
+        db_path=tmp_path / "perf.db",
+        app_store=object(),
+        manager=object(),
+        settings_getter=broken_settings,
+    )
+    with caplog.at_level(
+        logging.WARNING, logger="handoff_runner.performance.collector"
+    ):
+        assert collector._read_settings() == {}
+    assert "settings getter failed" in caplog.text.lower()

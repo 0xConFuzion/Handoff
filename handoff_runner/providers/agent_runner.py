@@ -1,6 +1,7 @@
 """Shared bridge from a provider context to the bounded agent loop."""
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from handoff_runner.agent.loop import AgentLoop
@@ -15,6 +16,8 @@ from handoff_runner.performance import emit_timing, probes
 from handoff_runner.plugin_api import ProviderContext, ProviderResult
 from handoff_runner.providers.common import LineEmitter
 from handoff_runner.visibility import detail_level
+
+LOGGER = logging.getLogger(__name__)
 
 
 def _local_engine(options: dict[str, Any]) -> bool:
@@ -52,6 +55,7 @@ def kv_cache_pct(ctx: ProviderContext) -> float | None:
         try:
             metrics = probes.llama_metrics(port)
         except Exception:  # noqa: BLE001 - telemetry must never break a run
+            LOGGER.debug("Llama metrics probe failed", exc_info=True)
             metrics = None
         pct = probes.kv_cache_pct_from_metrics(metrics)
         if pct is not None:
@@ -61,11 +65,13 @@ def kv_cache_pct(ctx: ProviderContext) -> float | None:
         try:
             slots = probes.llama_slots(port)
         except Exception:  # noqa: BLE001
+            LOGGER.debug("Llama slots probe failed", exc_info=True)
             slots = None
         activity = probes.slot_activity(slots)
         if activity and activity.get("kv_cache_pct") is not None:
             return round(float(activity["kv_cache_pct"]), 1)
     except Exception:  # noqa: BLE001 - telemetry must never break a run
+        LOGGER.warning("KV cache telemetry failed", exc_info=True)
         return None
     return None
 
@@ -121,6 +127,7 @@ def _llama_model(llama: Any) -> str:
     try:
         return str(llama.status().get("model") or "")
     except Exception:  # noqa: BLE001 - telemetry must never break a run
+        LOGGER.debug("Could not read llama model name", exc_info=True)
         return ""
 
 
@@ -197,7 +204,7 @@ def run_agent_loop(
             try:
                 ctx.report_context(payload)
             except Exception:  # noqa: BLE001 - the runner view must not fail a run
-                pass
+                LOGGER.warning("Could not report context telemetry", exc_info=True)
         emit_timing(
             {
                 "run_id": ctx.run_id,

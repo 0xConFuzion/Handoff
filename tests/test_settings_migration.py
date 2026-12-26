@@ -264,3 +264,29 @@ def test_visibility_settings_are_known() -> None:
     assert "opencode_live_output" in ALLOWED_SETTINGS
     assert "opencode_live_output" in BOOLEAN_SETTINGS
     assert "live_output_detail" not in BOOLEAN_SETTINGS
+
+
+class TestSettingsCacheFreshness:
+    """Migrations and default seeding read past any warm cache."""
+
+    def test_store_migration_sees_an_out_of_band_version_stamp(self, tmp_path):
+        store = Store(tmp_path / "app.db")
+        store.set_settings(_legacy_opencode())
+        # Warm this Store's cache with the pre-migration values.
+        assert "settings_version" not in store.get_settings()
+        other = Store(tmp_path / "app.db")
+        other.set_settings({"settings_version": str(SETTINGS_VERSION)})
+
+        assert store.migrate_settings(config.migrate_settings) == {}
+        assert store.get_settings()["engine"] == "cli"
+
+    def test_store_ensure_settings_does_not_overwrite_an_out_of_band_key(
+        self, tmp_path
+    ):
+        store = Store(tmp_path / "app.db")
+        assert "later_key" not in store.get_settings()  # warm the cache
+        other = Store(tmp_path / "app.db")
+        other.set_settings({"later_key": "operator-value"})
+
+        store.ensure_settings({"later_key": "default-value"})
+        assert store.get_settings()["later_key"] == "operator-value"

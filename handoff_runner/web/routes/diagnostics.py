@@ -1,6 +1,8 @@
 """Local opt-in diagnostics: JS errors, API error counts, usage, timings."""
 from __future__ import annotations
 
+import logging
+
 from flask import Blueprint, jsonify, request
 
 from handoff_runner import config
@@ -12,6 +14,8 @@ from handoff_runner.diagnostics import (
 )
 from handoff_runner.performance.collector import perf_enabled
 from handoff_runner.web import deps, helpers
+
+LOGGER = logging.getLogger(__name__)
 
 bp = Blueprint("diagnostics", __name__)
 
@@ -34,6 +38,7 @@ def _performance_summary() -> dict | None:
     try:
         summary = collector.summary()
     except Exception:  # noqa: BLE001 - diagnostics must never fail the request
+        LOGGER.warning("Performance summary unavailable", exc_info=True)
         return {"enabled": True, "running": False, "error": "Performance summary unavailable."}
     return {
         "enabled": True,

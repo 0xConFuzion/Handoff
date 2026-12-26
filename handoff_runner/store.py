@@ -371,7 +371,9 @@ class Store:
         self.invalidate_settings_cache()
 
     def ensure_settings(self, defaults: dict[str, str]) -> None:
-        existing = self.get_settings()
+        # Migrations happen at startup and must see what is actually on disk,
+        # not a cache warmed by an earlier read in another Store/open path.
+        existing = self.get_settings(refresh=True)
         missing = {key: value for key, value in defaults.items() if key not in existing}
         if missing:
             self.set_settings(missing)
@@ -380,7 +382,7 @@ class Store:
         self, mutate: Callable[[dict[str, str]], dict[str, str]]
     ) -> dict[str, str]:
         """Apply a one-way settings migration, persisting the changes it returns."""
-        changes = mutate(self.get_settings())
+        changes = mutate(self.get_settings(refresh=True))
         if changes:
             self.set_settings(changes)
         return changes
@@ -881,7 +883,8 @@ class Store:
         finally:
             conn.close()
         runner = self.get_runner(runner_id)
-        assert runner is not None
+        if runner is None:
+            raise RuntimeError(f"Created runner {runner_id!r} could not be loaded.")
         return runner
 
     def update_runner(

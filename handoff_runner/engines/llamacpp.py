@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shlex
@@ -25,6 +26,8 @@ from handoff_runner.tasks import (
     process_group_id,
     windows_creation_flags,
 )
+
+LOGGER = logging.getLogger(__name__)
 
 ANSI_RE = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[@-Z\\-_])"
@@ -759,7 +762,7 @@ class LlamaServer:
             try:
                 self._line_sink(text)
             except Exception:  # noqa: BLE001 - logging must not stop the server
-                pass
+                LOGGER.debug("llama-server line sink failed", exc_info=True)
 
     # -- lifecycle --------------------------------------------------------
     def ensure_running(self, config: dict, stop_event: threading.Event | None = None) -> dict:
@@ -1220,17 +1223,18 @@ class LlamaServer:
             return False
 
     def _read_output(self, proc: subprocess.Popen) -> None:
-        try:
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                self._append_log(line)
-        except Exception:
-            pass
-        finally:
+        stream = proc.stdout
+        if stream is not None:
             try:
-                proc.stdout.close()  # type: ignore[union-attr]
-            except Exception:
-                pass
+                for line in stream:
+                    self._append_log(line)
+            except Exception:  # noqa: BLE001 - diagnostics must not stop the server
+                LOGGER.warning("Could not read llama-server output", exc_info=True)
+            finally:
+                try:
+                    stream.close()
+                except Exception:  # noqa: BLE001
+                    pass
         if self._stopping:
             return
         with self._lock:
