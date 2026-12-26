@@ -394,6 +394,31 @@ stays on the card as `Last test: …`.
 | Playwright | `playwright-mcp` server binary on PATH, plus a browser | stdio transport; headless by default |
 | Taskmanager | `mcp-shrimp-task-manager` binary on PATH; task data defaults to `{workdir}/.taskmanager` so it stays with the project (and out of backups), override via the plugin's env field | Default command `mcp-shrimp-task-manager` must exist, or set your own |
 
+#### Per-handoff GitHub read-only toggle
+
+The GitHub source also supports the restriction headers `X-MCP-Toolsets`,
+`X-MCP-Exclude-Tools`, and `X-MCP-Readonly` from its plugin settings
+(`plugins/mcp-github/plugin.py`), plus a per-handoff **GitHub read-only**
+switch (queue row menu and task import dialog, with a `GitHub RO` badge) so
+one run can be planned read-only while another may push branches and open
+pull requests:
+
+- Stored per handoff (`queue.github_readonly` in `store_queue.py`, written by
+  `set_queue_github_readonly`; migration via `_ensure_columns` in
+  `store.py`), not per run. Default off; imported handoffs inherit the
+  import dialog's value (`task_import.py`, `web/routes/importers.py`).
+- Effective state is the OR of the plugin-level `readonly` switch and the
+  queue entry's flag (`POST /api/queue/github-readonly` in
+  `web/routes/queue.py`): the runner merges `{"readonly": "1"}` into the
+  `mcp-github` tool source config in `runner_execution.py` without mutating
+  shared options. Restrictions only narrow what the PAT allows.
+- The flag is GitHub-specific rather than generic; generalize it if another
+  tool source grows a read-only mode. Planning passes are unchanged (they
+  already expose only read-annotated tools).
+- Coverage: `tests/test_queue.py`, `tests/test_migrations.py`,
+  `tests/test_queue_mode_api.py`, `tests/test_import_api.py`,
+  `tests/test_runner_refactor.py`.
+
 ## Discovery and validation
 
 At startup and on **Reload plugins**, the registry:

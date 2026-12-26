@@ -55,10 +55,18 @@ def index():
             password_source=deps.control.password_source,
         )
     dist_path = os.path.join(current_app.root_path, "frontend", "dist")
-    return send_from_directory(dist_path, "index.html")
+    response = send_from_directory(dist_path, "index.html")
+    # The shell must revalidate so a new build's hashed assets are picked up.
+    response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 @bp.get("/<litpath:filename>")
 def lit_static(filename):
     dist_path = os.path.join(current_app.root_path, "frontend", "dist")
-    return send_from_directory(dist_path, filename)
+    response = send_from_directory(dist_path, filename)
+    if filename.startswith("assets/"):
+        # Vite fingerprints everything under assets/ (content hash in the
+        # filename), so a changed file always gets a new URL: cache forever.
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response

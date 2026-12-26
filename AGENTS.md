@@ -9,7 +9,7 @@ Handoff Runner: a local Flask + SQLite app that runs ordered markdown handoffs t
 - One test: `.venv/bin/pytest tests/test_queue.py::test_name -q`.
 - Lint (Python): `.venv/bin/ruff check .` — rules in `ruff.toml` (pyflakes + isort only); CI runs it in the unit job.
 - E2E tests: `python -m playwright install chromium`, then `.venv/bin/pytest -m e2e`. Fixtures skip instead of failing when Playwright/Chromium is absent.
-- Lit frontend: `cd frontend && npm install && npm run typecheck && npm run build`. There is no lint script even though `.eslintrc.json` exists.
+- Lit frontend: `cd frontend && npm install && npm run typecheck && npm run build`. No frontend lint/format gate is configured; strict typecheck is the gate.
 - Lit dev server: `./ui-dev-run.sh` (Vite on 5173, proxies `/api`, `/login`, and `/first-run` to Flask on 8765). Start `./run.sh` separately; the script only starts Vite.
 - Containers: `docker compose up --build`. Compose publishes `127.0.0.1:8765` only; the container itself binds `0.0.0.0` behind the app's Host allowlist.
 
