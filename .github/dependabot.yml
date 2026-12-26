@@ -10,6 +10,18 @@ updates:
       actions:
         patterns: ["*"]
 
+  # Frontend dependencies (lit/vite/typescript) get the same grouped
+  # minor/patch treatment so security fixes don't wait for a manual bump.
+  - package-ecosystem: "npm"
+    directory: "/frontend"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+    groups:
+      frontend-deps:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
   # Python dependencies float within their ranges in requirements.txt, so a
   # single grouped monthly PR for minor/patch bumps is enough; major bumps
   # arrive on their own for review.

@@ -416,6 +416,16 @@ and never returned in plaintext.
 
 Runs an optional provider action.
 
+### `POST /api/plugins/<id>/test`
+
+Probes an MCP tool source with the saved configuration merged with any
+unsaved form values in the request body (the probe itself saves nothing),
+using a fresh short-lived client so a running task's cached client is
+untouched. Returns `{ "probe": {...}, "plugins": [...] }`; the probe
+(`ok`, `transport`, `tool_count`, `tools`, plus `error`/`hint` on failure)
+is kept in memory and surfaced in descriptors as `last_probe`. Only tool
+sources can be tested. During a run it returns the run-conflict `409`.
+
 ## Importers
 
 Importer endpoints are available only when the plugin is healthy and enabled.
@@ -657,6 +667,11 @@ Returns saved runners in display order:
 }
 ```
 
+### `GET /api/runners/<id>`
+
+Returns one saved runner summary (`{ "runner": {...} }`, same shape as the
+list entries). Unknown id: `404`.
+
 ### `POST /api/runners`
 
 Create a saved runner by copying settings and queue from `copy_from` (defaults
@@ -780,6 +795,14 @@ Response includes the queue and the updated map:
   "steps": { "0123456789abcdef": { "model": "provider/model", "engine": "opencode" } }
 }
 ```
+
+### `POST /api/queue/github-readonly`
+
+Sets the per-handoff GitHub read-only flag (see
+[Plugins](plugins.md#per-handoff-github-read-only-toggle)). Body:
+`{ "filename": "...", "enabled": true }`, plus optional `runner_id`;
+`enabled` must be a boolean. Responds with the updated queue payload like
+the other queue mutations.
 
 ### `PATCH /api/queue/files/<filename>`
 
@@ -964,8 +987,27 @@ Server-Sent Events. The first event is a `snapshot`; subsequent event names are:
 | `model_download` | model download progress (any model source) |
 | `service` | service plugin status: `{"id","status"}` (throttled to 2 s; forced on state changes) |
 | `perf` | live sample `{"live":{…},"current":{…}}`, or `{"run_finished":<id>}` when a tracked run ends (throttled to 2 s) |
+| `task_spawned` | public background-task view for a newly spawned task |
+| `task_status` | public background-task view on task status changes |
+| `task_exit` | task view plus `exit_code`/`finished_at` when a task ends |
+| `workspace_import` | workspace import/restore snapshot (state, target, backups) |
 
 A `: ping` comment is sent during idle periods.
+
+### `GET /api/runs/<id>/tasks`
+
+Lists background tasks spawned during a run (`{ "run_id": ..., "tasks": [...] }`,
+API-safe task views). Unknown run: `404`.
+
+### `GET /api/runs/<id>/tasks/<task_id>/output?offset=0&limit=204800`
+
+Returns the task's captured output page (`offset`/`limit` byte window)
+for polling/incremental display. Unknown task: `404`.
+
+### `POST /api/runs/<id>/tasks/<task_id>/stop`
+
+Stops a running background task and returns its final task view. Unknown
+task: `404`; already finished: `409`.
 
 ## History
 
@@ -1084,6 +1126,18 @@ When the file names an `active` profile and its content changed since the last
 start, the settings above are copied into the settings table during startup.
 See [Settings](settings.md#model-profiles).
 
+### `POST /api/model-profiles`
+
+Creates or replaces a profile. Body: `{ "name": "...", "profile": { ... } }`
+where `profile` is the settings object stored under that name. Returns the
+full profile file state (same shape as the GET), with any validation
+`errors` merged in. A non-empty `name` and an object `profile` are required.
+
+### `DELETE /api/model-profiles/<name>`
+
+Deletes a profile and returns the full profile file state. Unknown name:
+`404`.
+
 ### `POST /api/settings`
 
 Partial update of allowed settings. Boolean values may be JSON booleans. Numeric
@@ -1127,6 +1181,40 @@ Backup retention settings:
 `keep_last` requires `max_backups >= 1`; `keep_days` requires
 `backup_retention_days >= 1`. `keep_all` ignores both counters. Saving a policy
 applies it immediately when no run is active.
+
+## Workspace import
+
+Repository import runs async in a worker thread; progress is published on
+the SSE stream as `workspace_import` events (see [Runs](#runs)) and also
+returned by the status endpoint. While an import or restore runs, run
+starts are gated by the workspace operation lock (`409`).
+
+### `GET /api/workspace/import`
+
+Returns the current import state plus workspace info (target, backups,
+retention): the `_payload()` shape used by the Settings → Workspace tab.
+
+### `POST /api/workspace/import`
+
+Starts cloning a repository into the workspace root. Body:
+`{ "url": "...", "branch": "..." }` (branch optional). Returns `202` with
+the import payload; `409` when another import/restore is running or a run
+holds the operation gate, `400` for a rejected URL.
+
+### `POST /api/workspace/import/cancel`
+
+Cancels the running import. Returns `202`; `409` when nothing is running.
+
+### `POST /api/workspace/import/restore`
+
+Restores the workspace from a temp backup. Body: `{ "path": "..." }`
+(a path from the import payload's backup list). Returns `202`; `409` when
+another operation is running.
+
+### `POST /api/workspace/import/delete`
+
+Deletes one temp workspace backup by path. Returns the remaining backup
+list; `409` while an operation is running, `400` for an invalid path.
 
 ## OpenCode
 
@@ -1312,6 +1400,18 @@ Model sources are plugins (bundled: Hugging Face, ModelScope) that the core
 drives through these routes. A source that is missing, disabled, or broken
 returns `404`/`409` for browsing routes; the app keeps working. Download
 status and cancel stay reachable even while a source is disabled.
+
+### `GET /api/downloads`
+
+Returns persisted download manifests plus any orphaned `.part` files found
+in the models folder (stale orphans are cleaned up opportunistically), and
+the live download state: `{ "downloads": [...], "active": {...} }`.
+
+### `DELETE /api/downloads`
+
+Deletes one recorded download by path. Body: `{ "path": "..." }` (must be
+inside the models folder). Returns the refreshed download list; unknown
+path: `404`.
 
 ### `GET /api/model-sources`
 

@@ -35,5 +35,5 @@ Handoff Runner: a local Flask + SQLite app that runs ordered markdown handoffs t
 
 - Python 3.10+ is the support floor (the local `.venv` may be newer). Keep syntax compatible with 3.10.
 - Every `/api/*` route and the SSE stream requires an operator session from `/login` (password hash in `data/operator-auth.json`, or `HANDOFF_PASSWORD`); a plain `curl` gets 401. `/healthz` is the unauthenticated exception.
-- The version is defined in `handoff_runner/config.py` (`VERSION`), not package metadata. `README.md` and `release-plan.md` disagree on the target version; do not bump it unless asked.
+- The version is defined in `handoff_runner/config.py` (`VERSION`), not package metadata. Keep `frontend/package.json` and `README.md` in sync (CI checks); do not bump it unless asked.
 - Docs worth checking before changing behavior: `docs/architecture.md` (backend flow and data model), `docs/api.md` (endpoints/SSE), `docs/plugins.md` (extension contracts), `docs/settings.md` (safety settings).

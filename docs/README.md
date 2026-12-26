@@ -35,12 +35,12 @@ This documentation is organised by what you are trying to do.
 
 The recent UI and engine pass added:
 
-- a compact, contextual shell with the global Run control in the top bar;
+- a compact, contextual shell with sidebar navigation and the Run controls in the Queue/Runner panels;
 - a viewport-bound runner terminal with internal scrolling;
 - queue rows that show the last run and “changed since run” state;
 - a mobile queue that is readable and reorderable;
 - real history filters, search across handoff filenames, and per-run actions;
-- accessible dialogs (labelled, focus-trapped, safe initial focus);
+- labelled dialogs, with the session-expired modal built on a native `<dialog>` (focus trapping and safe initial focus);
 - guarded settings with a sticky save bar and save-before-run handling;
 - honest refresh/save feedback, toast actions, and undo for handoff delete;
 - GPU-aware llama.cpp installation (CPU/Vulkan/CUDA/ROCm/Metal);
