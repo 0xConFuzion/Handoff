@@ -1,0 +1,1 @@
+function e(e,t=`info`){window.dispatchEvent(new CustomEvent(`toast`,{detail:{message:e,type:t},bubbles:!0,composed:!0}))}export{e as t};

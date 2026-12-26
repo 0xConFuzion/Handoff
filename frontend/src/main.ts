@@ -14,19 +14,11 @@ import './styles/tokens.css';
 import './styles/global.css';
 import './app-shell';
 import './components/side-nav';
-import './components/performance-panel';
-import './components/queue-panel';
-import './components/queue-row';
-import './components/runner-panel';
-import './components/terminal-view';
-import './components/history-panel';
-import './components/history-card';
-import './components/models-panel';
-import './components/model-card';
-import './components/settings-panel';
-import './components/settings-section';
 import './components/modal-dialog';
 import './components/toast-notif';
+// Panels (queue/runner/history/models/performance/settings) are lazy-loaded
+// by app-shell via dynamic import() on first navigation to their tab, so the
+// initial bundle only carries the shell.
 import { appEvents } from './services/sse';
 import { installDiagnostics } from './services/diagnostics';
 import { bindRunnerEvents } from './state/runner-state';

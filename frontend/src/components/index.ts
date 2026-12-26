@@ -5,7 +5,6 @@ export * from './queue-row';
 export * from './runner-panel';
 export * from './terminal-view';
 export * from './history-panel';
-export * from './history-card';
 export * from './models-panel';
 export * from './model-card';
 export * from './settings-panel';

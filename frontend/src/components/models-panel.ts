@@ -1,5 +1,6 @@
 import { LitElement, html, css, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
+import './model-card';
 import { api } from '../services/api';
 import {
   currentModelSource,

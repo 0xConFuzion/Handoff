@@ -283,7 +283,7 @@ export type ModelSource = {
   name: string;
   description?: string;
   storage_subdir?: string;
-  config_schema?: any[];
+  config_schema?: PluginConfigField[];
 };
 
 export type ModelSearchResult = {

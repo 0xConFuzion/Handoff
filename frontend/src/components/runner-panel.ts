@@ -19,6 +19,7 @@ import type {
 } from '../types/api';
 import { basename, formatDuration, formatElapsed } from '../utils/format';
 import { svgIcon } from '../utils/icons';
+import './terminal-view';
 import { prefGet, prefSet } from '../utils/prefs';
 
 const ICONS: Record<string, string> = {

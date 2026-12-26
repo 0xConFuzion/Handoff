@@ -23,6 +23,16 @@ const SETTINGS_SECTIONS: Record<string, string> = {
 };
 const VALID_SETTINGS_SECTIONS = new Set(Object.values(SETTINGS_SECTIONS));
 
+/** Panels load on first navigation to their tab (code-split chunks). */
+const PANEL_LOADERS: Record<Tab, () => Promise<unknown>> = {
+  queue: () => import('./components/queue-panel'),
+  runner: () => import('./components/runner-panel'),
+  history: () => import('./components/history-panel'),
+  models: () => import('./components/models-panel'),
+  performance: () => import('./components/performance-panel'),
+  settings: () => import('./components/settings-panel'),
+};
+
 @customElement('app-shell')
 export class AppShell extends LitElement {
   static styles = [sharedStyles, css`
@@ -121,6 +131,16 @@ export class AppShell extends LitElement {
   @state() loggingOut = false;
   private lastHandledHash = '';
   private routeReady = false;
+  private _loadedPanels = new Set<Tab>();
+
+  private async _ensurePanel(tab: Tab): Promise<void> {
+    if (this._loadedPanels.has(tab)) return;
+    await PANEL_LOADERS[tab]();
+    this._loadedPanels.add(tab);
+    // The tab may already be current (initial route), so ask for a render
+    // rather than relying on the tab state change to trigger one.
+    this.requestUpdate();
+  }
 
   connectedCallback() {
     super.connectedCallback();
@@ -262,6 +282,7 @@ export class AppShell extends LitElement {
     if (hash !== window.location.hash) {
       window.history.replaceState({}, '', hash);
     }
+    await this._ensurePanel(route.tab);
     this._applyRoute(route);
   }
 
@@ -279,6 +300,7 @@ export class AppShell extends LitElement {
       parsed.tab === 'performance' && !this.perfEnabled
         ? { tab: 'queue' }
         : parsed;
+    await this._ensurePanel(route.tab);
     this._applyRoute(route);
     this.routeReady = true;
     const hash = this._hashFor(route);
@@ -366,6 +388,7 @@ export class AppShell extends LitElement {
       route.tab === this.tab &&
       (route.tab !== 'settings' || route.section === this.settingsSection) &&
       (route.tab !== 'history' || (route.runId ?? null) === (this.historyRunId ?? null));
+    await this._ensurePanel(route.tab);
     this._applyRoute(route);
     if (hash !== window.location.hash) {
       window.history.pushState({ tab: route.tab }, '', hash);
@@ -424,12 +447,12 @@ export class AppShell extends LitElement {
         </aside>
         <div class="main-col">
           <main class="content">
-            ${this.tab === 'queue' ? html`<queue-panel></queue-panel>` : nothing}
-            ${this.tab === 'runner' ? html`<runner-panel></runner-panel>` : nothing}
-            ${this.tab === 'history' ? html`<history-panel .initialRunId=${this.historyRunId}></history-panel>` : nothing}
-            ${this.tab === 'models' ? html`<models-panel></models-panel>` : nothing}
-            ${this.tab === 'performance' ? html`<performance-panel></performance-panel>` : nothing}
-            ${this.tab === 'settings' ? html`<settings-panel .initialSection=${this.settingsSection}></settings-panel>` : nothing}
+            ${this.tab === 'queue' && this._loadedPanels.has('queue') ? html`<queue-panel></queue-panel>` : nothing}
+            ${this.tab === 'runner' && this._loadedPanels.has('runner') ? html`<runner-panel></runner-panel>` : nothing}
+            ${this.tab === 'history' && this._loadedPanels.has('history') ? html`<history-panel .initialRunId=${this.historyRunId}></history-panel>` : nothing}
+            ${this.tab === 'models' && this._loadedPanels.has('models') ? html`<models-panel></models-panel>` : nothing}
+            ${this.tab === 'performance' && this._loadedPanels.has('performance') ? html`<performance-panel></performance-panel>` : nothing}
+            ${this.tab === 'settings' && this._loadedPanels.has('settings') ? html`<settings-panel .initialSection=${this.settingsSection}></settings-panel>` : nothing}
           </main>
           <toast-notif></toast-notif>
         </div>

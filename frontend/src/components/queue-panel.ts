@@ -16,6 +16,15 @@ import {
 import { runnerActions, runnerState } from '../state/runner-state';
 import type { ModelSuggestion, QueueFile, Step, StepAction, StepModelOverride } from '../types/api';
 import { defaultModelForEngine, formatBytes, stepActionSummary } from '../utils/format';
+import './queue-row';
+import {
+  renderEditDialog,
+  renderFileDialog,
+  renderImportDialog,
+  renderNewDialog,
+  renderRunnerMenu,
+  renderUploadDialog,
+} from './queue/dialogs';
 import {
   NEW_HANDOFF_TEMPLATE,
   handoffTitle,
@@ -175,10 +184,10 @@ export class QueuePanel extends LitElement {
   @state() modelSettings: Record<string, any> = {};
   @state() modelSuggestions: ModelSuggestion[] = [];
   @state() availableEngines: { id: string; name: string; enabled: boolean }[] = [];
-  private unsubscribeQueue?: () => void;
-  private unsubscribeRunners?: () => void;
-  private unsubscribeRunner?: () => void;
-  private dragDepth = 0;
+  unsubscribeQueue?: () => void;
+  unsubscribeRunners?: () => void;
+  unsubscribeRunner?: () => void;
+  dragDepth = 0;
 
   connectedCallback() {
     super.connectedCallback();
@@ -215,11 +224,11 @@ export class QueuePanel extends LitElement {
     window.removeEventListener('keydown', this.onWindowKeyDown);
   }
 
-  private currentRunnerId(): string {
+  currentRunnerId(): string {
     return runnersStore.get().activeRunnerId || 'default';
   }
 
-  private onWindowKeyDown = (e: KeyboardEvent) => {
+  onWindowKeyDown = (e: KeyboardEvent) => {
     if (e.key !== 'Escape') return;
     if (this.runnerMenuOpen) {
       this.runnerMenuOpen = false;
@@ -230,27 +239,27 @@ export class QueuePanel extends LitElement {
     }
   };
 
-  private hasDraggedFiles(e: DragEvent): boolean {
+  hasDraggedFiles(e: DragEvent): boolean {
     const transfer = e.dataTransfer;
     if (!transfer) return false;
     if (transfer.files && transfer.files.length) return true;
     return Array.from(transfer.types || []).includes('Files');
   }
 
-  private onDocumentDragEnter = (e: DragEvent) => {
+  onDocumentDragEnter = (e: DragEvent) => {
     if (!this.hasDraggedFiles(e)) return;
     if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) e.preventDefault();
     this.dragDepth += 1;
     this.dragOverFiles = true;
   };
 
-  private onDocumentDragOver = (e: DragEvent) => {
+  onDocumentDragOver = (e: DragEvent) => {
     if (!this.hasDraggedFiles(e)) return;
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
   };
 
-  private onDocumentDragLeave = (e: DragEvent) => {
+  onDocumentDragLeave = (e: DragEvent) => {
     if (!this.hasDraggedFiles(e)) return;
     this.dragDepth = Math.max(0, this.dragDepth - 1);
     if (this.dragDepth === 0 || e.relatedTarget === null) {
@@ -259,7 +268,7 @@ export class QueuePanel extends LitElement {
     }
   };
 
-  private onDocumentDrop = (e: DragEvent) => {
+  onDocumentDrop = (e: DragEvent) => {
     if (!this.hasDraggedFiles(e)) return;
     e.preventDefault();
     this.dragDepth = 0;
@@ -268,7 +277,7 @@ export class QueuePanel extends LitElement {
     if (files && files.length) void this.handleUploadFiles(files);
   };
 
-  private async loadQueue(runnerId: string) {
+  async loadQueue(runnerId: string) {
     queueState.setLoading(true);
     queueState.setError(null);
     try {
@@ -301,7 +310,7 @@ export class QueuePanel extends LitElement {
     await Promise.all([this.loadModelContext(activeId), this.loadQueue(activeId)]);
   }
 
-  private async loadModelContext(runnerId: string) {
+  async loadModelContext(runnerId: string) {
     try {
       const [settings, pluginsData] = await Promise.all([
         api.getSettingsValues(runnerId),
@@ -358,25 +367,25 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private async refreshQueue() {
+  async refreshQueue() {
     await loadRunners();
     const runnerId = this.currentRunnerId();
     await Promise.all([this.loadModelContext(runnerId), this.loadQueue(runnerId)]);
     toast('Queue refreshed.', 'info');
   }
 
-  private engineForModel(value: string): string {
+  engineForModel(value: string): string {
     const match = this.modelSuggestions.find((entry) => entry.value === value);
     return match ? match.engine : '';
   }
 
-  private ignoredEngineBadge(engine: string) {
+  ignoredEngineBadge(engine: string) {
     const active = String(this.modelSettings?.engine || '');
     if (!engine || !active || engine === active) return nothing;
     return html`<span class="model-badge" title="Saved for another engine; ignored while running the current engine">ignored · ${engine}</span>`;
   }
 
-  private updateQueueFile(filename: string, patch: Partial<QueueFile>) {
+  updateQueueFile(filename: string, patch: Partial<QueueFile>) {
     const runnerId = this.currentRunnerId();
     const files = queueState.getFiles(runnerId).map((file) =>
       file.filename === filename ? { ...file, ...patch } : file
@@ -384,7 +393,7 @@ export class QueuePanel extends LitElement {
     queueState.setFiles(files, runnerId);
   }
 
-  private async handleModelChange(e: CustomEvent) {
+  async handleModelChange(e: CustomEvent) {
     const { filename, model, engine } = e.detail as { filename: string; model: string; engine: string };
     const runnerId = this.currentRunnerId();
     try {
@@ -398,7 +407,7 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private async handleStepModelChange(e: CustomEvent) {
+  async handleStepModelChange(e: CustomEvent) {
     const { filename, stepKey, model, engine } = e.detail as {
       filename: string;
       stepKey: string;
@@ -422,7 +431,7 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private async handleModeChange(e: CustomEvent) {
+  async handleModeChange(e: CustomEvent) {
     const { filename, mode } = e.detail as { filename: string; mode: 'single' | 'steps' };
     const runnerId = this.currentRunnerId();
     try {
@@ -436,7 +445,7 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private closeDialogs() {
+  closeDialogs() {
     if (this.editDialog?.saving) return;
     this.uploadDialog = null;
     this.newDialog = null;
@@ -445,11 +454,11 @@ export class QueuePanel extends LitElement {
     this.importDialog = null;
   }
 
-  private closeDialogsOnBackdrop = (e: Event) => {
+  closeDialogsOnBackdrop = (e: Event) => {
     if (e.target === e.currentTarget) this.closeDialogs();
   };
 
-  private async handleMove(e: CustomEvent) {
+  async handleMove(e: CustomEvent) {
     const { dir, filename } = e.detail as { dir: 'up' | 'down'; filename: string };
     const runnerId = this.currentRunnerId();
     const files = [...queueState.getFiles(runnerId)];
@@ -461,7 +470,7 @@ export class QueuePanel extends LitElement {
     await this.applyReorder(files, runnerId);
   }
 
-  private async handleDropRow(e: CustomEvent) {
+  async handleDropRow(e: CustomEvent) {
     const { from, to } = e.detail as { from: string; to: string };
     if (!from || !to || from === to || this.runActive) return;
     const runnerId = this.currentRunnerId();
@@ -475,7 +484,7 @@ export class QueuePanel extends LitElement {
     await this.applyReorder(files, runnerId);
   }
 
-  private async applyReorder(files: (QueueFile & { steps?: Step[] })[], runnerId: string) {
+  async applyReorder(files: (QueueFile & { steps?: Step[] })[], runnerId: string) {
     const order = files.map((file) => file.filename);
     try {
       await api.reorderQueue(order, runnerId);
@@ -488,7 +497,7 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private async handleToggle(e: CustomEvent) {
+  async handleToggle(e: CustomEvent) {
     const { filename, enabled } = e.detail as { filename: string; enabled: boolean };
     const runnerId = this.currentRunnerId();
     try {
@@ -506,7 +515,7 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private async handleGithubReadonly(e: CustomEvent) {
+  async handleGithubReadonly(e: CustomEvent) {
     const { filename, enabled } = e.detail as { filename: string; enabled: boolean };
     const runnerId = this.currentRunnerId();
     try {
@@ -522,7 +531,7 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private async handleDelete(e: CustomEvent) {
+  async handleDelete(e: CustomEvent) {
     const { filename } = e.detail as { filename: string };
     const runnerId = this.currentRunnerId();
     if (this.runActive) return;
@@ -551,7 +560,7 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private async handleParserChange(e: CustomEvent) {
+  async handleParserChange(e: CustomEvent) {
     const { filename, parser } = e.detail as { filename: string; parser: string };
     const runnerId = this.currentRunnerId();
     try {
@@ -573,17 +582,17 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private updateEdit(partial: Partial<EditDialog>) {
+  updateEdit(partial: Partial<EditDialog>) {
     if (!this.editDialog) return;
     this.editDialog = { ...this.editDialog, ...partial };
   }
 
-  private closeEditDialog() {
+  closeEditDialog() {
     if (this.editDialog?.saving) return;
     this.editDialog = null;
   }
 
-  private migrateStepInputs(
+  migrateStepInputs(
     oldSteps: Step[],
     newSteps: Step[],
     oldInputs: Record<string, string>
@@ -631,7 +640,7 @@ export class QueuePanel extends LitElement {
     return { inputs, dropped };
   }
 
-  private normalizeParsedSteps(tasks: any[]): Step[] {
+  normalizeParsedSteps(tasks: any[]): Step[] {
     return (tasks || []).map((task) => ({
       index: Number(task.index) || 0,
       title: String(task.title || ''),
@@ -646,7 +655,7 @@ export class QueuePanel extends LitElement {
     }));
   }
 
-  private editStepBlocks(dialog: EditDialog): StepBlock[] {
+  editStepBlocks(dialog: EditDialog): StepBlock[] {
     const { lines } = markdownLineState(dialog.content);
     const protectedLines = markdownProtectedLines(lines);
     const format = this.editStepFormat(dialog);
@@ -698,7 +707,7 @@ export class QueuePanel extends LitElement {
     });
   }
 
-  private editStepFormat(dialog: EditDialog): 'checkbox' | 'numbered' | 'heading' | null {
+  editStepFormat(dialog: EditDialog): 'checkbox' | 'numbered' | 'heading' | null {
     if (dialog.parser === 'document') return null;
     if (dialog.parser === 'checkbox') return 'checkbox';
     if (dialog.parser === 'numbered') return 'numbered';
@@ -718,12 +727,12 @@ export class QueuePanel extends LitElement {
     return 'checkbox';
   }
 
-  private updateStepDraft(partial: Partial<EditDialog['stepDraft']>) {
+  updateStepDraft(partial: Partial<EditDialog['stepDraft']>) {
     if (!this.editDialog) return;
     this.updateEdit({ stepDraft: { ...this.editDialog.stepDraft, ...partial } });
   }
 
-  private async applyEditMarkdown(nextContent: string, extra: Partial<EditDialog> = {}) {
+  async applyEditMarkdown(nextContent: string, extra: Partial<EditDialog> = {}) {
     if (!this.editDialog) return;
     this.editDialog = {
       ...this.editDialog,
@@ -735,7 +744,7 @@ export class QueuePanel extends LitElement {
     await this.reparseEditTasks();
   }
 
-  private moveEditStep(index: number, direction: -1 | 1) {
+  moveEditStep(index: number, direction: -1 | 1) {
     const dialog = this.editDialog;
     if (!dialog || dialog.loading || dialog.saving || dialog.reparsing) return;
     const blocks = this.editStepBlocks(dialog);
@@ -760,7 +769,7 @@ export class QueuePanel extends LitElement {
     void this.applyEditMarkdown(joinMarkdownLines(nextLines, trailingNewline));
   }
 
-  private deleteEditStep(index: number) {
+  deleteEditStep(index: number) {
     const dialog = this.editDialog;
     if (!dialog || dialog.loading || dialog.saving || dialog.reparsing) return;
     const block = this.editStepBlocks(dialog)[index];
@@ -770,7 +779,7 @@ export class QueuePanel extends LitElement {
     void this.applyEditMarkdown(joinMarkdownLines(nextLines, trailingNewline));
   }
 
-  private addEditStep() {
+  addEditStep() {
     const dialog = this.editDialog;
     if (!dialog || dialog.loading || dialog.saving || dialog.reparsing) return;
     const draft = dialog.stepDraft;
@@ -908,7 +917,7 @@ export class QueuePanel extends LitElement {
     void this.applyEditMarkdown(joinMarkdownLines(nextLines, trailingNewline), { stepDraft: resetDraft });
   }
 
-  private async openEditHandoff(filename: string) {
+  async openEditHandoff(filename: string) {
     const runnerId = this.currentRunnerId();
     const file = queueState.getFiles(runnerId).find((entry) => entry.filename === filename);
     if (!file) return;
@@ -970,7 +979,7 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private async reparseEditTasks(showSpinner = true): Promise<Step[] | null> {
+  async reparseEditTasks(showSpinner = true): Promise<Step[] | null> {
     const dialog = this.editDialog;
     if (!dialog || dialog.reparsing) return null;
     if (showSpinner) this.editDialog = { ...dialog, reparsing: true, parseError: '' };
@@ -1005,7 +1014,7 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private async saveEditHandoff() {
+  async saveEditHandoff() {
     const dialog = this.editDialog;
     if (!dialog || dialog.loading || dialog.saving) return;
     if (this.runActive) {
@@ -1097,7 +1106,7 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private async handleRun(e: CustomEvent) {
+  async handleRun(e: CustomEvent) {
     const { filename } = e.detail as { filename: string };
     const runnerId = this.currentRunnerId();
     const snapshot = await runnerActions.startRun([filename], runnerId);
@@ -1109,7 +1118,7 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private async runQueue() {
+  async runQueue() {
     const runnerId = this.currentRunnerId();
     const files = queueState.getFiles(runnerId).filter((file) => file.enabled);
     if (!files.length) {
@@ -1125,13 +1134,13 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private async stopQueue() {
+  async stopQueue() {
     const stopped = await runnerActions.stopRun();
     if (stopped) toast('Stopping run…', 'info');
     else toast(runnerState.get().lastError || 'No run is in progress.', 'info');
   }
 
-  private async handleRunnerChange(e: Event) {
+  async handleRunnerChange(e: Event) {
     const select = e.target as HTMLSelectElement;
     const runnerId = select.value;
     selectRunner(runnerId);
@@ -1140,7 +1149,7 @@ export class QueuePanel extends LitElement {
     await Promise.all([this.loadModelContext(runnerId), this.loadQueue(runnerId)]);
   }
 
-  private async addRunner() {
+  async addRunner() {
     const suggested = `Runner ${runnersStore.get().runners.length + 1}`;
     const name = window.prompt('New runner name', suggested);
     if (!name || !name.trim()) return;
@@ -1156,7 +1165,7 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private async renameRunner() {
+  async renameRunner() {
     const current = activeRunner();
     if (!current || current.is_default) return;
     const name = window.prompt('Rename runner', current.name);
@@ -1170,7 +1179,7 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private async removeRunner() {
+  async removeRunner() {
     const current = activeRunner();
     if (!current || current.is_default) return;
     if (!confirm(`Remove runner "${current.name}"? Its saved queue and configuration will be deleted.`)) return;
@@ -1186,26 +1195,26 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private configureRunner() {
+  configureRunner() {
     this.runnerMenuOpen = false;
     this.dispatchEvent(new CustomEvent('navigate-tab', { detail: 'settings', bubbles: true, composed: true }));
   }
 
   // -- files: choose/upload -------------------------------------------------
 
-  private triggerFilePicker() {
+  triggerFilePicker() {
     const input = this.renderRoot.querySelector('#queueFileInput') as HTMLInputElement | null;
     input?.click();
   }
 
-  private onFileInputChange(e: Event) {
+  onFileInputChange(e: Event) {
     const input = e.target as HTMLInputElement;
     const files = Array.from(input.files || []);
     input.value = '';
     if (files.length) void this.handleUploadFiles(files);
   }
 
-  private async resolveImporterId(): Promise<string> {
+  async resolveImporterId(): Promise<string> {
     try {
       const data = await api.getPlugins();
       const plugins = Array.isArray(data?.plugins) ? data.plugins : [];
@@ -1218,7 +1227,7 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private async handleUploadFiles(fileList: FileList | File[]) {
+  async handleUploadFiles(fileList: FileList | File[]) {
     const all = Array.from(fileList);
     const markdown = all.filter((file) => /\.md$/i.test(file.name));
     if (!markdown.length) {
@@ -1261,7 +1270,7 @@ export class QueuePanel extends LitElement {
     };
   }
 
-  private uploadModeLabel(entry: UploadEntry, asSteps: boolean): string {
+  uploadModeLabel(entry: UploadEntry, asSteps: boolean): string {
     if (entry.error) return 'Preview failed';
     const tasks = entry.tasks ?? 0;
     if (asSteps && tasks >= 2) return `Steps · ${tasks} tasks`;
@@ -1270,7 +1279,7 @@ export class QueuePanel extends LitElement {
     return 'Single handoff';
   }
 
-  private async confirmUploads() {
+  async confirmUploads() {
     const dialog = this.uploadDialog;
     if (!dialog || dialog.saving) return;
     const runnerId = this.currentRunnerId();
@@ -1319,7 +1328,7 @@ export class QueuePanel extends LitElement {
 
   // -- files: new / preview / edit -----------------------------------------
 
-  private openNewHandoff() {
+  openNewHandoff() {
     this.newDialog = {
       filename: 'handoff.md',
       content: NEW_HANDOFF_TEMPLATE,
@@ -1327,7 +1336,7 @@ export class QueuePanel extends LitElement {
     };
   }
 
-  private async confirmNewHandoff() {
+  async confirmNewHandoff() {
     const dialog = this.newDialog;
     if (!dialog || dialog.saving) return;
     const filename = dialog.filename.trim() || 'handoff.md';
@@ -1345,7 +1354,7 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private async openFileDialog(mode: 'preview' | 'edit', filename: string) {
+  async openFileDialog(mode: 'preview' | 'edit', filename: string) {
     this.fileDialog = { mode, filename, content: '', loading: true, saving: false, error: '' };
     try {
       const data = await api.getFileContent(filename);
@@ -1361,7 +1370,7 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private async saveFileDialog() {
+  async saveFileDialog() {
     const dialog = this.fileDialog;
     if (!dialog || dialog.mode !== 'edit' || dialog.saving) return;
     this.fileDialog = { ...dialog, saving: true, error: '' };
@@ -1382,12 +1391,12 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private handlePreviewRow = (e: CustomEvent) => {
+  handlePreviewRow = (e: CustomEvent) => {
     const { filename } = e.detail as { filename: string };
     void this.openFileDialog('preview', filename);
   };
 
-  private handleEditRow = (e: CustomEvent) => {
+  handleEditRow = (e: CustomEvent) => {
     const { filename } = e.detail as { filename: string };
     if (this.runActive) return;
     void this.openEditHandoff(filename);
@@ -1395,7 +1404,7 @@ export class QueuePanel extends LitElement {
 
   // -- task importer -------------------------------------------------------
 
-  private async openImportDialog() {
+  async openImportDialog() {
     const importerId = await this.resolveImporterId();
     if (!importerId) {
       toast('No enabled task importer is available. Enable one in Settings → Plugins.', 'info');
@@ -1419,12 +1428,12 @@ export class QueuePanel extends LitElement {
     };
   }
 
-  private updateImport(partial: Partial<ImportDialog>) {
+  updateImport(partial: Partial<ImportDialog>) {
     if (!this.importDialog) return;
     this.importDialog = { ...this.importDialog, ...partial };
   }
 
-  private async fetchImportUrl() {
+  async fetchImportUrl() {
     const dialog = this.importDialog;
     if (!dialog || dialog.fetching) return;
     const url = dialog.url.trim();
@@ -1449,7 +1458,7 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private async previewImport() {
+  async previewImport() {
     const dialog = this.importDialog;
     if (!dialog || dialog.loading) return;
     if (!dialog.content.trim()) {
@@ -1481,7 +1490,7 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private toggleImportTask(task: ImportTaskRow) {
+  toggleImportTask(task: ImportTaskRow) {
     const dialog = this.importDialog;
     if (!dialog) return;
     if (task.completed && !dialog.includeCompleted) return;
@@ -1492,7 +1501,7 @@ export class QueuePanel extends LitElement {
     this.updateImport({ selected });
   }
 
-  private toggleIncludeCompleted(e: Event) {
+  toggleIncludeCompleted(e: Event) {
     const dialog = this.importDialog;
     if (!dialog) return;
     const checked = (e.target as HTMLInputElement).checked;
@@ -1507,7 +1516,7 @@ export class QueuePanel extends LitElement {
     this.updateImport({ includeCompleted: checked, selected });
   }
 
-  private async commitImport() {
+  async commitImport() {
     const dialog = this.importDialog;
     if (!dialog || dialog.saving) return;
     const preview = dialog.preview;
@@ -1552,7 +1561,7 @@ export class QueuePanel extends LitElement {
     }
   }
 
-  private handleDrop(e: DragEvent) {
+  handleDrop(e: DragEvent) {
     if (e.dataTransfer?.files && e.dataTransfer.files.length) {
       e.preventDefault();
       e.stopPropagation();
@@ -1563,749 +1572,6 @@ export class QueuePanel extends LitElement {
   }
 
   // -- rendering -----------------------------------------------------------
-
-  private renderRunnerMenu() {
-    const active = activeRunner();
-    return html`
-      <div class="runner-menu" role="menu">
-        <button role="menuitem" @click=${() => { this.runnerMenuOpen = false; void this.addRunner(); }}>
-          Add runner…
-        </button>
-        <button
-          role="menuitem"
-          @click=${() => { this.runnerMenuOpen = false; void this.renameRunner(); }}
-          ?disabled=${!active || active.is_default}
-        >Rename runner…</button>
-        <button
-          role="menuitem"
-          @click=${() => { this.runnerMenuOpen = false; void this.removeRunner(); }}
-          ?disabled=${!active || active.is_default}
-        >Remove runner…</button>
-        <button role="menuitem" @click=${() => this.configureRunner()}>
-          Configure runner settings…
-        </button>
-      </div>
-    `;
-  }
-
-  private renderUploadDialog() {
-    const dialog = this.uploadDialog;
-    if (!dialog) return nothing;
-    return html`
-      <div class="modal-backdrop" @mousedown=${this.closeDialogsOnBackdrop}>
-        <div class="modal is-wide" role="dialog" aria-modal="true" aria-label="Add handoffs">
-          <div class="modal-head">
-            <div>
-              <h3>Add handoffs</h3>
-              <p class="modal-sub">Review what will be added before it reaches the queue.</p>
-            </div>
-            <button class="btn" @click=${() => (this.uploadDialog = null)} aria-label="Close">✕</button>
-          </div>
-          <div class="modal-body">
-            <div class="preview-list">
-              ${dialog.entries.map((entry, index) => {
-                const label = this.uploadModeLabel(entry, dialog.asSteps);
-                return html`
-                  <div class="upload-row">
-                    <div class="upload-row-main">
-                      <strong title=${entry.name}>${entry.name}</strong>
-                      <span class="muted">${entry.error || `${entry.title} · ${formatBytes(new Blob([entry.content]).size)}`}</span>
-                    </div>
-                    <span class="badge ${label.startsWith('Steps') ? 'is-steps' : ''}">${label}</span>
-                  </div>
-                `;
-              })}
-            </div>
-            ${dialog.importerId
-              ? html`
-                  <div class="switch-row">
-                    <div>
-                      <strong>Auto-detect sub-steps</strong>
-                      <p>Files with 2+ tasks are added in Steps mode.</p>
-                    </div>
-                    <label>
-                      <input
-                        type="checkbox"
-                        .checked=${dialog.asSteps}
-                        @change=${(e: Event) =>
-                          (this.uploadDialog = { ...dialog, asSteps: (e.target as HTMLInputElement).checked })}
-                      >
-                      On
-                    </label>
-                  </div>
-                `
-              : nothing}
-            <div class="switch-row">
-              <div>
-                <strong>Add enabled</strong>
-                <p>Uncheck to add the new handoffs paused.</p>
-              </div>
-              <label>
-                <input
-                  type="checkbox"
-                  .checked=${dialog.enabled}
-                  @change=${(e: Event) =>
-                    (this.uploadDialog = { ...dialog, enabled: (e.target as HTMLInputElement).checked })}
-                >
-                Enabled
-              </label>
-            </div>
-          </div>
-          <div class="modal-foot">
-            <button class="btn" @click=${() => (this.uploadDialog = null)} ?disabled=${dialog.saving}>Cancel</button>
-            <button class="btn btn-primary" @click=${this.confirmUploads} ?disabled=${dialog.saving}>
-              ${dialog.saving ? 'Adding…' : `Add ${dialog.entries.length} handoff${dialog.entries.length === 1 ? '' : 's'}`}
-            </button>
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
-  private renderNewDialog() {
-    const dialog = this.newDialog;
-    if (!dialog) return nothing;
-    return html`
-      <div class="modal-backdrop" @mousedown=${this.closeDialogsOnBackdrop}>
-        <div class="modal is-wide" role="dialog" aria-modal="true" aria-label="New handoff">
-          <div class="modal-head">
-            <div>
-              <h3>New handoff</h3>
-              <p class="modal-sub">Saved into your handoff folder and added to the queue.</p>
-            </div>
-            <button class="btn" @click=${() => (this.newDialog = null)} aria-label="Close">✕</button>
-          </div>
-          <div class="modal-body">
-            <label class="field">
-              <span>Filename</span>
-              <input
-                .value=${dialog.filename}
-                spellcheck="false"
-                @input=${(e: Event) =>
-                  (this.newDialog = { ...dialog, filename: (e.target as HTMLInputElement).value })}
-              >
-            </label>
-            <label class="field">
-              <span>Content</span>
-              <textarea
-                class="code"
-                .value=${dialog.content}
-                @input=${(e: Event) =>
-                  (this.newDialog = { ...dialog, content: (e.target as HTMLTextAreaElement).value })}
-                @keydown=${(e: KeyboardEvent) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') void this.confirmNewHandoff();
-                }}
-              ></textarea>
-            </label>
-          </div>
-          <div class="modal-foot">
-            <button class="btn" @click=${() => (this.newDialog = null)} ?disabled=${dialog.saving}>Cancel</button>
-            <button class="btn btn-primary" @click=${this.confirmNewHandoff} ?disabled=${dialog.saving}>
-              ${dialog.saving ? 'Creating…' : 'Create handoff'}
-            </button>
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
-  private renderFileDialog() {
-    const dialog = this.fileDialog;
-    if (!dialog) return nothing;
-    const editing = dialog.mode === 'edit';
-    return html`
-      <div class="modal-backdrop" @mousedown=${this.closeDialogsOnBackdrop}>
-        <div class="modal is-wide" role="dialog" aria-modal="true" aria-label=${editing ? 'Edit handoff' : 'Preview handoff'}>
-          <div class="modal-head">
-            <div>
-              <h3>${editing ? 'Edit handoff' : 'Preview handoff'}</h3>
-              <p class="modal-sub">${dialog.filename}</p>
-            </div>
-            <button class="btn" @click=${() => (this.fileDialog = null)} aria-label="Close">✕</button>
-          </div>
-          <div class="modal-body">
-            ${dialog.error ? html`<div class="error">${dialog.error}</div>` : nothing}
-            ${dialog.loading
-              ? html`<p class="hint">Loading…</p>`
-              : editing
-                ? html`
-                    <label class="field">
-                      <span>Content</span>
-                      <textarea
-                        class="code"
-                        .value=${dialog.content}
-                        @input=${(e: Event) =>
-                          (this.fileDialog = {
-                            ...dialog,
-                            content: (e.target as HTMLTextAreaElement).value,
-                          })}
-                      ></textarea>
-                    </label>
-                  `
-                : html`<pre class="content">${dialog.content}</pre>`}
-          </div>
-          <div class="modal-foot">
-            <button class="btn" @click=${() => (this.fileDialog = null)} ?disabled=${dialog.saving}>
-              ${editing ? 'Cancel' : 'Close'}
-            </button>
-            ${editing
-              ? html`
-                  <button
-                    class="btn btn-primary"
-                    @click=${this.saveFileDialog}
-                    ?disabled=${dialog.loading || dialog.saving}
-                  >${dialog.saving ? 'Saving…' : 'Save file'}</button>
-                `
-              : nothing}
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
-  private renderEditDialog() {
-    const dialog = this.editDialog;
-    if (!dialog) return nothing;
-    const modelsEnabled = Boolean(this.modelSettings?.enable_step_models);
-    const canEditModels = Boolean(modelsEnabled && this.modelSettings?.model_supported);
-    const activeEngine = String(this.modelSettings?.engine || '');
-    const fallback = defaultModelForEngine(this.modelSettings);
-    const listId = 'edit-handoff-model-options';
-    const modelValue = dialog.model.trim();
-    const ownEngine = modelValue && modelValue === dialog.rawModel
-      ? dialog.modelEngine
-      : this.engineForModel(modelValue);
-    const currentEngine = String(this.modelSettings?.engine || '');
-    const fallbackEngines = [
-      { id: 'opencode', name: 'OpenCode', enabled: true },
-      { id: 'cli', name: 'Custom CLI', enabled: true },
-      { id: 'local', name: 'Local llama.cpp', enabled: true },
-      { id: 'api', name: 'Local API', enabled: true },
-    ];
-    const engineChoices = [...(this.availableEngines.length ? this.availableEngines : fallbackEngines)];
-    if (currentEngine && !engineChoices.some((engine) => engine.id === currentEngine)) {
-      engineChoices.unshift({ id: currentEngine, name: `${currentEngine} (current)`, enabled: true });
-    }
-    const draftType = dialog.stepDraft.type || 'prompt';
-    const titlePlaceholders: Record<string, string> = {
-      prompt: 'e.g. Update the changelog',
-      backup: 'Backup checkpoint',
-      agent: 'Change agent',
-      command: 'Custom action',
-    };
-    return html`
-      <div class="modal-backdrop" @mousedown=${this.closeDialogsOnBackdrop}>
-        <div class="modal is-wide" role="dialog" aria-modal="true" aria-label=${`Edit ${dialog.filename}`}>
-          <div class="modal-head">
-            <div>
-              <h3>Edit ${dialog.filename}</h3>
-              <p class="modal-sub">Update the markdown and how this handoff runs.</p>
-            </div>
-            <button class="btn" type="button" @click=${this.closeEditDialog} aria-label="Close">✕</button>
-          </div>
-          <div class="modal-body">
-            ${dialog.error ? html`<div class="notice is-error">${dialog.error}</div>` : nothing}
-            ${dialog.loading
-              ? html`<p class="hint">Loading handoff…</p>`
-              : html`
-                  <label class="field">
-                    <span>Content</span>
-                    <textarea
-                      class="code"
-                      spellcheck="false"
-                      .value=${dialog.content}
-                      ?disabled=${dialog.saving}
-                      @input=${(e: Event) =>
-                        this.updateEdit({ content: (e.target as HTMLTextAreaElement).value })}
-                    ></textarea>
-                  </label>
-                  <div class="edit-state-grid">
-                    <label class="field">
-                      <span>Run mode</span>
-                      <select
-                        .value=${dialog.mode}
-                        ?disabled=${dialog.saving}
-                        @change=${(e: Event) =>
-                          this.updateEdit({ mode: (e.target as HTMLSelectElement).value as 'single' | 'steps' })}
-                      >
-                        <option value="single">Single run</option>
-                        <option value="steps">Steps</option>
-                      </select>
-                    </label>
-                    <label class="field">
-                      <span>Step parser</span>
-                      <select
-                        .value=${dialog.parser}
-                        ?disabled=${dialog.saving || dialog.reparsing}
-                        @change=${(e: Event) => {
-                          this.updateEdit({ parser: (e.target as HTMLSelectElement).value });
-                          void this.reparseEditTasks();
-                        }}
-                      >
-                        <option value="auto">Auto (detect)</option>
-                        <option value="checkbox">Checkboxes</option>
-                        <option value="numbered">Numbered list</option>
-                        <option value="sections">Sections (headings)</option>
-                        <option value="document">Whole document</option>
-                      </select>
-                    </label>
-                    <label class="check-field">
-                      <input
-                        type="checkbox"
-                        .checked=${dialog.enabled}
-                        ?disabled=${dialog.saving}
-                        @change=${(e: Event) =>
-                          this.updateEdit({ enabled: (e.target as HTMLInputElement).checked })}
-                      >
-                      <span>Enabled in queue</span>
-                    </label>
-                  </div>
-                  ${!modelsEnabled
-                    ? html`<p class="hint">Model overrides are off. Enable “Per-step model overrides” in Settings → Engine to configure handoff and step models.</p>`
-                    : !this.modelSettings?.model_supported
-                      ? html`<p class="hint">Model overrides are not available for this engine.</p>`
-                      : html`
-                          <label class="field model-edit-field">
-                            <span>Handoff model override</span>
-                            <div class="model-edit-line">
-                              <input
-                                type="text"
-                                list=${listId}
-                                spellcheck="false"
-                                placeholder=${`Default · ${fallback}`}
-                                .value=${dialog.model}
-                                ?disabled=${dialog.saving}
-                                @input=${(e: Event) =>
-                                  this.updateEdit({ model: (e.target as HTMLInputElement).value })}
-                              >
-                              ${this.ignoredEngineBadge(ownEngine || '')}
-                            </div>
-                          </label>
-                        `}
-                  <div class="edit-steps-section">
-                    <div class="edit-steps-head">
-                      <div>
-                        <strong>Tasks &amp; step models</strong>
-                        <span class="hint">${dialog.parsedSteps.length} task${dialog.parsedSteps.length === 1 ? '' : 's'} · applied when run mode is Steps</span>
-                      </div>
-                      <button
-                        class="btn btn-small"
-                        type="button"
-                        ?disabled=${dialog.loading || dialog.saving || dialog.reparsing}
-                        @click=${() => void this.reparseEditTasks()}
-                      >${dialog.reparsing ? 'Parsing…' : 'Reparse tasks'}</button>
-                    </div>
-                    ${dialog.parseError
-                      ? html`<div class="notice is-error">${dialog.parseError}</div>`
-                      : nothing}
-                    ${dialog.droppedOverrides.length
-                      ? html`<div class="notice is-warn">Saved model override${dialog.droppedOverrides.length === 1 ? '' : 's'} for ${dialog.droppedOverrides.join(', ')} no longer match a task after re-parsing and will be removed on save.</div>`
-                      : nothing}
-                    ${dialog.reparsing
-                      ? html`<p class="hint">Parsing tasks…</p>`
-                      : dialog.parsedSteps.length
-                        ? dialog.parsedSteps.map((step) => {
-                            const value = dialog.stepInputs[step.key] ?? '';
-                            const saved = dialog.savedStepModels?.[step.key];
-                            const trimmed = value.trim();
-                            const engine = trimmed && saved && saved.model === trimmed
-                              ? (saved.engine || '')
-                              : this.engineForModel(trimmed);
-                            const structureBusy = dialog.loading || dialog.saving || dialog.reparsing;
-                            return html`
-                              <div class="edit-step-row">
-                                <div class="edit-step-main">
-                                  <strong>${step.index + 1}. ${step.title}${step.completed ? ' ✓' : ''}</strong>
-                                  <span>${step.action
-                                    ? `action · ${stepActionSummary(step.action, 70)} · lines ${step.start_line}–${step.end_line}${step.section ? ` · ${step.section}` : ''}`
-                                    : `${step.kind} · lines ${step.start_line}–${step.end_line}${step.section ? ` · ${step.section}` : ''}`}</span>
-                                </div>
-                                <div class="edit-step-side">
-                                  ${canEditModels && !step.action && step.kind !== 'action'
-                                    ? html`
-                                        <label class="edit-step-model">
-                                          <span>Model</span>
-                                          <input
-                                            type="text"
-                                            list=${listId}
-                                            spellcheck="false"
-                                            placeholder=${`Default · ${dialog.model.trim() || fallback}`}
-                                            .value=${value}
-                                            ?disabled=${dialog.saving}
-                                            @input=${(e: Event) =>
-                                              this.updateEdit({
-                                                stepInputs: {
-                                                  ...dialog.stepInputs,
-                                                  [step.key]: (e.target as HTMLInputElement).value,
-                                                },
-                                              })}
-                                          >
-                                          ${this.ignoredEngineBadge(engine || '')}
-                                        </label>
-                                      `
-                                    : nothing}
-                                  ${this.editStepFormat(dialog)
-                                    ? html`
-                                        <div class="edit-step-actions">
-                                          <button
-                                            class="btn step-mini"
-                                            type="button"
-                                            title="Move step up"
-                                            aria-label=${`Move ${step.title} up`}
-                                            ?disabled=${structureBusy || step.index === 0}
-                                            @click=${() => this.moveEditStep(step.index, -1)}
-                                          >↑</button>
-                                          <button
-                                            class="btn step-mini"
-                                            type="button"
-                                            title="Move step down"
-                                            aria-label=${`Move ${step.title} down`}
-                                            ?disabled=${structureBusy || step.index === dialog.parsedSteps.length - 1}
-                                            @click=${() => this.moveEditStep(step.index, 1)}
-                                          >↓</button>
-                                          <button
-                                            class="btn btn-small btn-danger"
-                                            type="button"
-                                            title="Delete step from markdown"
-                                            aria-label=${`Delete ${step.title}`}
-                                            ?disabled=${structureBusy}
-                                            @click=${() => this.deleteEditStep(step.index)}
-                                          >Delete</button>
-                                        </div>
-                                      `
-                                    : nothing}
-                                </div>
-                              </div>
-                            `;
-                          })
-                        : html`<p class="hint">No tasks detected. In single mode this handoff still runs as one step.</p>`}
-                    ${this.editStepFormat(dialog)
-                      ? html`
-                          <div class="edit-step-add">
-                            <div class="edit-step-add-head">
-                              <strong>Add step or action</strong>
-                              <span class="hint">Writes a new task into the markdown; the parser stays the source of truth.</span>
-                            </div>
-                            <div class="edit-step-add-grid ${draftType !== 'prompt' ? 'is-action' : ''}">
-                              <label class="field">
-                                <span>Type</span>
-                                <select
-                                  class="step-add-type"
-                                  .value=${draftType}
-                                  ?disabled=${dialog.saving || dialog.reparsing}
-                                  @change=${(e: Event) =>
-                                    this.updateStepDraft({
-                                      type: (e.target as HTMLSelectElement).value as 'prompt' | 'backup' | 'agent' | 'command',
-                                    })}
-                                >
-                                  <option value="prompt">Prompt step</option>
-                                  <option value="backup">Action · Backup checkpoint</option>
-                                  <option value="agent">Action · Change agent</option>
-                                  <option value="command">Action · Custom command</option>
-                                </select>
-                              </label>
-                              <label class="field">
-                                <span>Insert after</span>
-                                <select
-                                  class="step-add-placement"
-                                  .value=${dialog.stepDraft.placement}
-                                  ?disabled=${dialog.saving || dialog.reparsing}
-                                  @change=${(e: Event) =>
-                                    this.updateStepDraft({ placement: (e.target as HTMLSelectElement).value })}
-                                >
-                                  <option value="end">End of handoff</option>
-                                  ${dialog.parsedSteps.map(
-                                    (step) => html`<option value=${`after:${step.index}`}>Step ${step.index + 1}: ${step.title}</option>`
-                                  )}
-                                </select>
-                              </label>
-                              <label class="field">
-                                <span>Title</span>
-                                <input
-                                  type="text"
-                                  spellcheck="false"
-                                  placeholder=${titlePlaceholders[draftType] || titlePlaceholders.prompt}
-                                  .value=${dialog.stepDraft.title}
-                                  ?disabled=${dialog.saving || dialog.reparsing}
-                                  @input=${(e: Event) =>
-                                    this.updateStepDraft({ title: (e.target as HTMLInputElement).value })}
-                                >
-                              </label>
-                            </div>
-                            ${draftType === 'prompt'
-                              ? html`
-                                  <label class="field">
-                                    <span>Step body (optional)</span>
-                                    <textarea
-                                      rows="3"
-                                      spellcheck="false"
-                                      placeholder="Extra instructions for this step"
-                                      .value=${dialog.stepDraft.body}
-                                      ?disabled=${dialog.saving || dialog.reparsing}
-                                      @input=${(e: Event) =>
-                                        this.updateStepDraft({ body: (e.target as HTMLTextAreaElement).value })}
-                                    ></textarea>
-                                  </label>
-                                `
-                              : nothing}
-                            ${draftType === 'agent'
-                              ? html`
-                                  <div class="edit-step-add-grid">
-                                    <label class="field">
-                                      <span>Engine</span>
-                                      <select
-                                        class="step-add-engine"
-                                        .value=${dialog.stepDraft.engine}
-                                        ?disabled=${dialog.saving || dialog.reparsing}
-                                        @change=${(e: Event) =>
-                                          this.updateStepDraft({ engine: (e.target as HTMLSelectElement).value })}
-                                      >
-                                        <option value="">Keep current engine</option>
-                                        ${engineChoices.map(
-                                          (engine) => html`<option value=${engine.id} ?disabled=${!engine.enabled}>${engine.name}${engine.enabled ? '' : ' (disabled)'}</option>`
-                                        )}
-                                      </select>
-                                    </label>
-                                    <label class="field">
-                                      <span>Model (optional)</span>
-                                      <input
-                                        type="text"
-                                        list=${listId}
-                                        spellcheck="false"
-                                        placeholder="Keep engine default"
-                                        .value=${dialog.stepDraft.model}
-                                        ?disabled=${dialog.saving || dialog.reparsing}
-                                        @input=${(e: Event) =>
-                                          this.updateStepDraft({ model: (e.target as HTMLInputElement).value })}
-                                      >
-                                    </label>
-                                  </div>
-                                `
-                              : nothing}
-                            ${draftType === 'command'
-                              ? html`
-                                  <div class="edit-step-add-grid">
-                                    <label class="field">
-                                      <span>Command</span>
-                                      <textarea
-                                        rows="3"
-                                        spellcheck="false"
-                                        placeholder="npm test"
-                                        .value=${dialog.stepDraft.command}
-                                        ?disabled=${dialog.saving || dialog.reparsing}
-                                        @input=${(e: Event) =>
-                                          this.updateStepDraft({ command: (e.target as HTMLTextAreaElement).value })}
-                                      ></textarea>
-                                    </label>
-                                    <label class="field">
-                                      <span>Timeout (seconds)</span>
-                                      <input
-                                        type="number"
-                                        min="1"
-                                        max="86400"
-                                        step="1"
-                                        placeholder="Use run timeout"
-                                        .value=${dialog.stepDraft.timeout}
-                                        ?disabled=${dialog.saving || dialog.reparsing}
-                                        @input=${(e: Event) =>
-                                          this.updateStepDraft({ timeout: (e.target as HTMLInputElement).value })}
-                                      >
-                                    </label>
-                                  </div>
-                                `
-                              : nothing}
-                            ${draftType === 'backup'
-                              ? html`<p class="hint">Creates a backup checkpoint snapshot in the backups folder before the following step runs.</p>`
-                              : nothing}
-                            <div class="edit-step-add-actions">
-                              <button
-                                class="btn btn-small"
-                                type="button"
-                                ?disabled=${dialog.saving || dialog.reparsing}
-                                @click=${this.addEditStep}
-                              >+ ${draftType === 'prompt' ? 'Add step' : 'Add action'}</button>
-                              <span class="hint">Reordering and deleting also rewrite the markdown task lines.</span>
-                            </div>
-                          </div>
-                        `
-                      : html`<p class="hint">Whole-document mode runs the file as one step. Choose another step parser to add, reorder, or delete steps.</p>`}
-                  </div>
-                  <datalist id=${listId}>
-                    ${this.modelSuggestions.map(
-                      (entry) => html`<option value=${entry.value}>${entry.engine || ''}</option>`
-                    )}
-                  </datalist>
-                `}
-          </div>
-          <div class="modal-foot">
-            <button class="btn" type="button" @click=${this.closeEditDialog} ?disabled=${dialog.saving}>Cancel</button>
-            <button
-              class="btn btn-primary"
-              type="button"
-              @click=${this.saveEditHandoff}
-              ?disabled=${dialog.loading || dialog.saving || dialog.reparsing}
-            >${dialog.saving ? 'Saving…' : 'Save changes'}</button>
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
-  private renderImportDialog() {
-    const dialog = this.importDialog;
-    if (!dialog) return nothing;
-    const preview = dialog.preview;
-    const tasks = preview?.tasks || [];
-    return html`
-      <div class="modal-backdrop" @mousedown=${this.closeDialogsOnBackdrop}>
-        <div class="modal is-wide" role="dialog" aria-modal="true" aria-label="Import tasks">
-          <div class="modal-head">
-            <div>
-              <h3>Import tasks</h3>
-              <p class="modal-sub">Paste markdown or fetch a URL, preview the tasks, then add selected tasks.</p>
-            </div>
-            <button class="btn" @click=${() => (this.importDialog = null)} aria-label="Close">✕</button>
-          </div>
-          <div class="modal-body">
-            ${dialog.error ? html`<div class="error">${dialog.error}</div>` : nothing}
-            <div class="row-actions">
-              <label class="field" style="flex:1;min-width:220px">
-                <span>Fetch markdown URL</span>
-                <input
-                  placeholder="https://example.com/plan.md"
-                  .value=${dialog.url}
-                  @input=${(e: Event) => this.updateImport({ url: (e.target as HTMLInputElement).value })}
-                >
-              </label>
-              <button class="btn" @click=${this.fetchImportUrl} ?disabled=${dialog.fetching}>
-                ${dialog.fetching ? 'Fetching…' : 'Fetch'}
-              </button>
-            </div>
-            <div class="row-actions">
-              <label class="field" style="min-width:220px">
-                <span>Source name</span>
-                <input
-                  .value=${dialog.sourceName}
-                  @input=${(e: Event) => this.updateImport({ sourceName: (e.target as HTMLInputElement).value })}
-                >
-              </label>
-              <label class="field">
-                <span>Mode</span>
-                <select
-                  .value=${dialog.mode}
-                  @change=${(e: Event) => this.updateImport({ mode: (e.target as HTMLSelectElement).value })}
-                >
-                  <option value="auto">Auto (detect)</option>
-                  <option value="checkbox">Checkboxes</option>
-                  <option value="numbered">Numbered list</option>
-                  <option value="sections">Sections (headings)</option>
-                  <option value="document">Whole document</option>
-                </select>
-              </label>
-              <button class="btn" @click=${this.previewImport} ?disabled=${dialog.loading}>
-                ${dialog.loading ? 'Previewing…' : 'Preview tasks'}
-              </button>
-            </div>
-            <label class="field">
-              <span>Markdown source</span>
-              <textarea
-                class="code"
-                style="min-height:150px"
-                placeholder="# Plan&#10;&#10;- [ ] First task&#10;- [ ] Second task"
-                .value=${dialog.content}
-                @input=${(e: Event) =>
-                  this.updateImport({
-                    content: (e.target as HTMLTextAreaElement).value,
-                    preview: null,
-                    selected: [],
-                  })}
-              ></textarea>
-            </label>
-            ${preview
-              ? html`
-                  <div class="switch-row">
-                    <div>
-                      <strong>${tasks.length} task${tasks.length === 1 ? '' : 's'} found</strong>
-                      <p>${preview.completed || 0} already completed. Source: ${preview.source?.name || dialog.sourceName}</p>
-                    </div>
-                    <label>
-                      <input
-                        type="checkbox"
-                        .checked=${dialog.includeCompleted}
-                        @change=${this.toggleIncludeCompleted}
-                      >
-                      Include completed
-                    </label>
-                  </div>
-                  <div class="switch-row">
-                    <div>
-                      <strong>Add as</strong>
-                      <p>One handoff per task, or one combined handoff with steps.</p>
-                    </div>
-                    <select
-                      .value=${dialog.addMode}
-                      @change=${(e: Event) =>
-                        this.updateImport({
-                          addMode: (e.target as HTMLSelectElement).value as 'files' | 'substeps',
-                        })}
-                    >
-                      <option value="files">Separate handoffs</option>
-                      <option value="substeps" ?disabled=${dialog.selected.length < 2}>Combined steps handoff</option>
-                    </select>
-                  </div>
-                  <div class="switch-row">
-                    <div>
-                      <strong>Add enabled</strong>
-                      <p>Uncheck to add the new handoffs paused.</p>
-                    </div>
-                    <label>
-                      <input
-                        type="checkbox"
-                        .checked=${dialog.enabled}
-                        @change=${(e: Event) =>
-                          this.updateImport({ enabled: (e.target as HTMLInputElement).checked })}
-                      >
-                      Enabled
-                    </label>
-                  </div>
-                  <div class="preview-list">
-                    ${tasks.map((task) => {
-                      const blocked = task.completed && !dialog.includeCompleted;
-                      const checked = dialog.selected.includes(task.index);
-                      return html`
-                        <label class="import-row ${blocked ? 'is-disabled' : ''}">
-                          <input
-                            type="checkbox"
-                            .checked=${checked}
-                            ?disabled=${blocked}
-                            @change=${() => this.toggleImportTask(task)}
-                          >
-                          <div class="upload-row-main">
-                            <strong>${task.index + 1}. ${task.title}</strong>
-                            <span class="muted">
-                              ${importKindLabel(task.kind)} · lines ${task.start_line}–${task.end_line}${task.section ? ` · ${task.section}` : ''}
-                              ${task.completed ? ' · completed' : ''}
-                            </span>
-                          </div>
-                        </label>
-                      `;
-                    })}
-                  </div>
-                `
-              : nothing}
-          </div>
-          <div class="modal-foot">
-            <button class="btn" @click=${() => (this.importDialog = null)} ?disabled=${dialog.saving}>Cancel</button>
-            <button
-              class="btn btn-primary"
-              @click=${this.commitImport}
-              ?disabled=${dialog.saving || !preview || !dialog.selected.length}
-            >${dialog.saving ? 'Adding…' : `Add ${dialog.selected.length || ''} selected`}</button>
-          </div>
-        </div>
-      </div>
-    `;
-  }
 
   render() {
     const active = activeRunner();
@@ -2369,7 +1635,7 @@ export class QueuePanel extends LitElement {
                 aria-label="Runner settings"
                 aria-expanded=${this.runnerMenuOpen ? 'true' : 'false'}
               >⚙</button>
-              ${this.runnerMenuOpen ? this.renderRunnerMenu() : ''}
+              ${this.runnerMenuOpen ? renderRunnerMenu(this) : ''}
             </div>
             <span class="runner-meta">
               ${active
@@ -2469,11 +1735,11 @@ export class QueuePanel extends LitElement {
                   `}
         </div>
       </section>
-      ${this.renderUploadDialog()}
-      ${this.renderNewDialog()}
-      ${this.renderFileDialog()}
-      ${this.renderEditDialog()}
-      ${this.renderImportDialog()}
+      ${renderUploadDialog(this)}
+      ${renderNewDialog(this)}
+      ${renderFileDialog(this)}
+      ${renderEditDialog(this)}
+      ${renderImportDialog(this)}
     `;
   }
 }
