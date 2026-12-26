@@ -112,6 +112,7 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - run: pytest -q tests/test_e2e_lit_*.py
 
+  # Full browser suite plus container builds (see steps below).
   e2e:
     name: e2e · playwright + containers
     runs-on: ubuntu-latest
