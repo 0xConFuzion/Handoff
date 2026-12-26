@@ -7,7 +7,6 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 from handoff_runner.agent.chat import ToolCall
@@ -19,6 +18,7 @@ from handoff_runner.agent.tool_specs import (
     TOOL_SCHEMAS,
     TOOL_SPECS,
 )
+from handoff_runner.runner_helpers import _tool_name as _tool_name
 
 
 class ToolCallError(ValueError):
@@ -234,18 +234,6 @@ def validate_tool_call(call: ToolCall) -> ParsedToolCall:
         arguments=arguments,
         raw_arguments=call.arguments,
     )
-
-
-def _tool_name(command: str) -> str:
-    try:
-        tokens = shlex_split(command)
-    except ValueError:
-        return ""
-    for token in tokens:
-        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", token):
-            continue
-        return Path(token).name
-    return ""
 
 
 def shlex_split(command: str) -> list[str]:

@@ -469,14 +469,10 @@ See [Plugins](plugins.md) for the extension contract.
 
 ## Appearance
 
-The top-bar appearance button cycles:
-
-1. **System** — follow the operating system.
-2. **Light**
-3. **Dark**
-
-The browser `theme-color` is updated for mobile chrome. The selected mode is
-stored in `localStorage`.
+The **Theme** button in the sidebar header toggles between light and dark;
+the choice is stored in `localStorage` (`theme`). With no stored choice, the
+app follows the operating system's preference on first load. The page declares
+`color-scheme: light dark`, so browser chrome follows the selected theme.
 
 ## Notifications
 

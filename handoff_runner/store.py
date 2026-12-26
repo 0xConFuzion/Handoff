@@ -12,7 +12,6 @@ from handoff_runner.store_queue import QueueMixin
 from handoff_runner.store_runners import RunnersMixin
 from handoff_runner.store_runs import RunsMixin
 from handoff_runner.store_runs import public_task as public_task
-from handoff_runner.store_settings import SETTINGS_CACHE_TTL as SETTINGS_CACHE_TTL
 from handoff_runner.store_settings import SettingsMixin
 from handoff_runner.store_tasks import TasksMixin
 from handoff_runner.values import now_iso_local as now_iso  # noqa: F401  (re-exported)

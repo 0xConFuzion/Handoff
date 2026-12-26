@@ -28,9 +28,6 @@ from handoff_runner.llama_log_analysis import analyze_llama_logs
 # still reference them here, though implementations now live in
 # runner_helpers / runner_execution.
 from handoff_runner.runner_execution import ExecutionMixin
-from handoff_runner.runner_helpers import ENGINE_LABELS as ENGINE_LABELS
-from handoff_runner.runner_helpers import MAX_MODEL_LENGTH as MAX_MODEL_LENGTH
-from handoff_runner.runner_helpers import REDACTED as REDACTED
 from handoff_runner.runner_helpers import (
     RunnerConflict,
     RunnerError,
@@ -40,19 +37,12 @@ from handoff_runner.runner_helpers import (
 )
 from handoff_runner.runner_helpers import _clean_pty_line as _clean_pty_line
 from handoff_runner.runner_helpers import _collect_secrets as _collect_secrets
-from handoff_runner.runner_helpers import _int_option as _int_option
 from handoff_runner.runner_helpers import _llama_log_settings as _llama_log_settings
 from handoff_runner.runner_helpers import _sandbox_enabled as _sandbox_enabled
-from handoff_runner.runner_helpers import _slug as _slug
-from handoff_runner.runner_helpers import _tool_name as _tool_name
-from handoff_runner.runner_helpers import _unique_path as _unique_path
-from handoff_runner.runner_helpers import _write_private_text as _write_private_text
 from handoff_runner.runner_helpers import pty as pty
 from handoff_runner.runner_logging import (
     RunLogger,
 )
-from handoff_runner.runner_process import DESCENDANT_SETTLE as DESCENDANT_SETTLE
-from handoff_runner.runner_process import MAX_LINE_QUEUE as MAX_LINE_QUEUE
 from handoff_runner.runner_process import ProcessMixin
 from handoff_runner.tasks import (
     TaskError,
