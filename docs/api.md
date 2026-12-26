@@ -88,7 +88,7 @@ Returns the complete initial screen state.
 
 ```json
 {
-  "version": "0.1.1-alpha",
+  "version": "0.1.2-alpha",
   "files": [
     {
       "filename": "01-survey-repository.md",
@@ -148,7 +148,7 @@ never becomes the row's latest status.
 
 ```json
 {
-  "version": "0.1.1-alpha",
+  "version": "0.1.2-alpha",
   "paths": {
     "base": "/path/to/app",
     "data": "/path/to/app/data",
@@ -176,7 +176,7 @@ guard still applies. Answers `200` when the queue database is readable, `503`
 otherwise. Optional components never fail it:
 
 ```json
-{ "ok": true, "version": "0.1.1-alpha", "db": "ok", "llama": "stopped" }
+{ "ok": true, "version": "0.1.2-alpha", "db": "ok", "llama": "stopped" }
 ```
 
 ## Performance

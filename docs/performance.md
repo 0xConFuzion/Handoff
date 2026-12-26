@@ -151,7 +151,7 @@ healthchecks. It answers `200` when the queue database is readable and `503`
 otherwise. A stopped llama-server or missing sensors do **not** fail it:
 
 ```json
-{ "ok": true, "version": "0.1.1-alpha", "db": "ok", "llama": "stopped" }
+{ "ok": true, "version": "0.1.2-alpha", "db": "ok", "llama": "stopped" }
 ```
 
 The Host guard still applies, so the probe must use `127.0.0.1`/`localhost` or
