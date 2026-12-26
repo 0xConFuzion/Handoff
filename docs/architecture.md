@@ -11,10 +11,11 @@ app.py          Flask routes, JSON API, SSE entry point, settings validation
 handoff_runner/
   config.py     Filesystem paths, defaults, CLI/llama detection
   store.py      SQLite access: settings, queue, runs, items, logs
-                (areas split into store_settings/queue/runners/runs.py mixins)
+                (areas split into store_settings/queue/runners/runs/tasks.py mixins)
   runner.py     Core queue execution, subprocess lifecycle, cancellation
                 (approvals.py broker, runner_logging.py log writer,
-                runner_execution.py execution mixin, runner_helpers.py)
+                runner_execution.py + runner_process.py execution mixins,
+                runner_helpers.py)
   auth policy   web/auth.py (ControlChannel), envpolicy.py, binary_policy.py
   plugin_api.py Provider/importer/workflow/service interfaces and result types
   plugin_registry.py  Built-in + external extension discovery/validation/config
