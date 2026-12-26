@@ -10,6 +10,10 @@ Handoff Runner is a small local web app that turns a folder of markdown handoff 
 
 No accounts, no hosted service, and the Lit frontend ships prebuilt. Flask, SQLite, and a browser.
 
+<p align="center">
+  <img src="docs/assets/screenshot-queue.png" alt="Handoff Runner queue with the bundled sample handoffs" width="920">
+</p>
+
 **Current version:** 0.1.2-alpha · **[Documentation](docs/README.md)**
 
 ---
@@ -97,7 +101,7 @@ More: [docs/settings.md](docs/settings.md).
 
 ## Plugins
 
-Open **Plugins** in the top bar to enable, configure, and inspect extensions.
+Open **Settings → Plugins** in the sidebar to enable, configure, and inspect extensions.
 
 - **Providers** run handoffs, **importers** turn documents into queue items, **workflows** run before or after each handoff, and **services** run in the background. The bundled **Watchdog** can notify Slack, Discord, Telegram, Pushover, Opsgenie, PagerDuty, Gotify, or a webhook, and optionally stop a stuck run or retry a failed one.
 - External extensions live in `plugins/<id>/` with a `plugin.json` manifest. Drop one in, press **Reload plugins**, and configure it.
@@ -125,7 +129,9 @@ Run the tests:
 
 ```bash
 .venv/bin/pytest                # unit + API tests
+.venv/bin/ruff check .          # Python lint (pyflakes, isort, bugbear, blind-except)
 .venv/bin/pytest -m e2e          # Playwright end-to-end (needs `playwright install chromium`)
+cd frontend && npm run typecheck && npm run build   # after frontend changes: commit dist/
 ```
 
 Every test builds its own database and files in a temp directory; no project data is touched.
@@ -142,6 +148,10 @@ Every test builds its own database and files in a temp directory; no project dat
 - [API reference](docs/api.md)
 - [Architecture](docs/architecture.md)
 - [Troubleshooting](docs/troubleshooting.md)
+
+## License
+
+MIT — see [LICENSE](LICENSE).
 
 ---
 
