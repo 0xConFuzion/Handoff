@@ -25,7 +25,7 @@ def _llama_report(run_id: int) -> tuple[list[dict], int]:
             run_id, "llama", limit=LLAMA_LOG_SCAN_LIMIT
         )
         return analyze_llama_logs(logs), len(logs)
-    except Exception:  # noqa: BLE001 - analysis must never fail the request
+    except Exception:  # analysis must never fail the request
         LOGGER.warning(
             "Could not analyze llama.cpp logs for run %s", run_id, exc_info=True
         )

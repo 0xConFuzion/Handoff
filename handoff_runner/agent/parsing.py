@@ -131,11 +131,11 @@ def _parse_tool_call_blocks(text: str) -> list[ToolCall]:
         return []
 
     blocks: list[str] = []
-    for start, end in zip(opens, closes):
+    for start, end in zip(opens, closes, strict=True):
         blocks.append(text[start + len(TOOL_CALL_OPEN) : end - len(TOOL_CALL_CLOSE)])
 
     remainder = text
-    for start, end in reversed(list(zip(opens, closes))):
+    for start, end in reversed(list(zip(opens, closes, strict=True))):
         remainder = remainder[:start] + remainder[end:]
     if not _is_blank(remainder):
         # Prose mixed with an example block: treat the whole message as text.

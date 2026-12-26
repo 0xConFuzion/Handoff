@@ -556,7 +556,7 @@ def _parse(
     try:
         importer.validate(options)
         result = importer.parse(source.text, filename=source.name, options=options)
-    except Exception as exc:  # noqa: BLE001 - a plugin error is shown to the user
+    except Exception as exc:  # a plugin error is shown to the user
         raise TaskImportError(f"Importer failed: {exc}") from exc
     if not isinstance(result, list):
         raise TaskImportError("The importer returned an invalid task list.")
@@ -850,7 +850,7 @@ def add(
             # may have committed rows before failing, and files are gone now.
             try:
                 store.sync_queue(directory)
-            except Exception:
+            except Exception:  # noqa: BLE001 - best-effort reconcile; original failure re-raised below
                 pass
             raise
     return added
@@ -923,7 +923,7 @@ def add_substeps(
             # may have committed rows before failing, and files are gone now.
             try:
                 store.sync_queue(directory)
-            except Exception:
+            except Exception:  # noqa: BLE001 - best-effort reconcile; original failure re-raised below
                 pass
             raise
     return {"filename": path.name, "tasks": len(selected)}

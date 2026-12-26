@@ -37,7 +37,7 @@ def _performance_summary() -> dict | None:
         return {"enabled": True, "running": False}
     try:
         summary = collector.summary()
-    except Exception:  # noqa: BLE001 - diagnostics must never fail the request
+    except Exception:  # diagnostics must never fail the request
         LOGGER.warning("Performance summary unavailable", exc_info=True)
         return {"enabled": True, "running": False, "error": "Performance summary unavailable."}
     return {

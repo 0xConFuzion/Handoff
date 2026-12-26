@@ -101,23 +101,23 @@ def terminate_tree(proc: Any, *, timeout: float = 5, grace: float = 3) -> None:
     if pgid is None or not kill_process_group(pgid):
         try:
             proc.terminate()
-        except Exception:
+        except Exception:  # noqa: BLE001 - terminate_tree never raises (best effort)
             pass
     try:
         proc.wait(timeout=timeout)
         return
-    except Exception:
+    except Exception:  # noqa: BLE001 - wait timed out or process gone; escalate
         pass
     pgid = process_group_id(pid) if pid else None
     if pgid is None or not kill_process_group(pgid, kill=True):
         try:
             proc.kill()
-        except Exception:
+        except Exception:  # noqa: BLE001 - terminate_tree never raises (best effort)
             pass
     try:
         proc.wait(timeout=grace)
         return
-    except Exception:
+    except Exception:  # noqa: BLE001 - still exiting after kill; nothing more to do
         pass
     if sys.platform == "win32" and pid:
         try:
@@ -127,7 +127,7 @@ def terminate_tree(proc: Any, *, timeout: float = 5, grace: float = 3) -> None:
                 timeout=10,
                 check=False,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - taskkill is a last resort; ignore all failures
             pass
 
 
@@ -386,7 +386,7 @@ class TaskSupervisor:
                 env=env,
                 **launch_options,
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise TaskError(f"Could not launch background task: {exc}") from exc
 
         output_dir = self._root / f"run-{run_id}"
@@ -566,7 +566,7 @@ class TaskSupervisor:
     def _prepare_launch_or_error(self, *args: Any, **kwargs: Any):
         try:
             return self._prepare_launch(*args, **kwargs)
-        except Exception as exc:  # noqa: BLE001 - normalize to TaskError
+        except Exception as exc:  # normalize to TaskError
             raise TaskError(str(exc) or exc.__class__.__name__) from exc
 
     def _pump(

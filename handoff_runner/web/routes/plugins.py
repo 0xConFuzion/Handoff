@@ -81,7 +81,7 @@ def _plugin_config_updates(
             try:
                 number = float(value)
             except (TypeError, ValueError):
-                raise ValueError(f"{field.get('label') or key} must be a number.")
+                raise ValueError(f"{field.get('label') or key} must be a number.") from None
             updates[setting_key] = str(int(number)) if number.is_integer() else str(number)
             continue
         updates[setting_key] = str(value or "").strip()

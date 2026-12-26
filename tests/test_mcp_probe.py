@@ -65,7 +65,7 @@ def test_probe_http_auth_failure():
         def log_message(self, *args):
             return
 
-        def do_POST(self):  # noqa: N802 - http.server API
+        def do_POST(self):  # http.server API
             length = int(self.headers.get("Content-Length") or 0)
             self.rfile.read(length)
             self.send_response(401)
@@ -95,7 +95,7 @@ def test_probe_http_success():
         def log_message(self, *args):
             return
 
-        def do_POST(self):  # noqa: N802 - http.server API
+        def do_POST(self):  # http.server API
             length = int(self.headers.get("Content-Length") or 0)
             message = json.loads(self.rfile.read(length) or b"{}")
             if "id" not in message:

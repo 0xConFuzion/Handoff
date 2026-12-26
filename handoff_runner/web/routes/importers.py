@@ -79,7 +79,7 @@ def api_importer_preview(plugin_id: str):
         )
     except task_import.TaskImportError as exc:
         return helpers.error(str(exc), exc.status)
-    except Exception:  # noqa: BLE001 - return JSON instead of Flask's HTML 500
+    except Exception:  # return JSON instead of Flask's HTML 500
         current_app.logger.exception("Importer preview failed")
         return helpers.error("The import preview failed. Check the server log.", 500)
     return jsonify(result)
@@ -128,12 +128,12 @@ def api_importer_add(plugin_id: str):
         )
     except task_import.TaskImportError as exc:
         return helpers.error(str(exc), exc.status)
-    except Exception:  # noqa: BLE001 - return JSON instead of Flask's HTML 500
+    except Exception:  # return JSON instead of Flask's HTML 500
         current_app.logger.exception("Importer add failed")
         return helpers.error("The import failed. Check the server log.", 500)
     try:
         files = helpers.queue_payload()
-    except Exception:  # noqa: BLE001 - files are committed; do not imply they are not
+    except Exception:  # files are committed; do not imply they are not
         current_app.logger.exception("Queue refresh after import failed")
         return jsonify(
             {
@@ -182,14 +182,14 @@ def api_importer_add_substeps(plugin_id: str):
         )
     except task_import.TaskImportError as exc:
         return helpers.error(str(exc), exc.status)
-    except Exception:  # noqa: BLE001 - return JSON instead of Flask's HTML 500
+    except Exception:  # return JSON instead of Flask's HTML 500
         current_app.logger.exception("Importer add-substeps failed")
         return helpers.error(
             "The combined import failed. Check the server log.", 500
         )
     try:
         files = helpers.queue_payload()
-    except Exception:  # noqa: BLE001 - files are committed; do not imply they are not
+    except Exception:  # files are committed; do not imply they are not
         current_app.logger.exception("Queue refresh after import failed")
         return jsonify(
             {
@@ -218,7 +218,7 @@ def api_importer_fetch(plugin_id: str):
         )
     except task_import.TaskImportError as exc:
         return helpers.error(str(exc), exc.status)
-    except Exception:  # noqa: BLE001 - return JSON instead of Flask's HTML 500
+    except Exception:  # return JSON instead of Flask's HTML 500
         current_app.logger.exception("Importer URL fetch failed")
         return helpers.error("The URL could not be loaded. Check the server log.", 500)
     return jsonify(

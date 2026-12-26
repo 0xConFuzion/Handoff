@@ -761,7 +761,7 @@ class LlamaServer:
         if self._line_sink is not None:
             try:
                 self._line_sink(text)
-            except Exception:  # noqa: BLE001 - logging must not stop the server
+            except Exception:  # logging must not stop the server
                 LOGGER.debug("llama-server line sink failed", exc_info=True)
 
     # -- lifecycle --------------------------------------------------------
@@ -989,20 +989,20 @@ class LlamaServer:
         if pgid is None or not kill_process_group(pgid):
             try:
                 proc.terminate()
-            except Exception:
+            except Exception:  # noqa: BLE001 - best-effort: process may already be gone
                 pass
         try:
             proc.wait(timeout=10)
-        except Exception:
+        except Exception:  # noqa: BLE001 - wait timed out or process gone; escalate to kill
             pgid = process_group_id(proc.pid)
             if pgid is None or not kill_process_group(pgid, kill=True):
                 try:
                     proc.kill()
-                except Exception:
+                except Exception:  # noqa: BLE001 - best-effort: process may already be gone
                     pass
             try:
                 proc.wait(timeout=5)
-            except Exception:
+            except Exception:  # noqa: BLE001 - still exiting after kill; nothing more to do
                 pass
 
         if self._reader is not None:
@@ -1219,7 +1219,7 @@ class LlamaServer:
                 return 200 <= response.status < 300
         except urllib.error.HTTPError as exc:
             return exc.code == 200
-        except Exception:
+        except Exception:  # noqa: BLE001 - any probe failure simply means not healthy
             return False
 
     def _read_output(self, proc: subprocess.Popen) -> None:
@@ -1228,12 +1228,12 @@ class LlamaServer:
             try:
                 for line in stream:
                     self._append_log(line)
-            except Exception:  # noqa: BLE001 - diagnostics must not stop the server
+            except Exception:  # diagnostics must not stop the server
                 LOGGER.warning("Could not read llama-server output", exc_info=True)
             finally:
                 try:
                     stream.close()
-                except Exception:  # noqa: BLE001
+                except Exception:  # noqa: BLE001 - best-effort close
                     pass
         if self._stopping:
             return
@@ -1242,7 +1242,7 @@ class LlamaServer:
                 return
         try:
             code = proc.wait(timeout=3)
-        except Exception:
+        except Exception:  # noqa: BLE001 - server still exiting; nothing to report
             return
         message = f"llama-server stopped unexpectedly (exit code {code})."
         self._append_log(message)

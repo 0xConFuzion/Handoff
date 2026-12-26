@@ -78,7 +78,7 @@ def public_settings(runner_id: str | None = None) -> dict[str, Any]:
             result[key + "__set"] = True
     for key in BOOLEAN_SETTINGS:
         result[key] = raw.get(key, "0") in {"1", "true", "True", "on"}
-    for key, (low, high) in NUMERIC_SETTINGS.items():
+    for key, (low, _high) in NUMERIC_SETTINGS.items():
         try:
             value = float(raw.get(key, "0"))
             result[key] = int(value) if value.is_integer() else value

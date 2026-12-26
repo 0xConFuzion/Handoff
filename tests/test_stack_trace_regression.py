@@ -156,7 +156,7 @@ class TestStackTraceRegression:
             ('/api/models', {}, "Models list"),
         ]
         
-        for endpoint, data, description in test_endpoints:
+        for endpoint, data, _description in test_endpoints:
             response = client.post(endpoint, json=data)
             
             # Response should be valid JSON

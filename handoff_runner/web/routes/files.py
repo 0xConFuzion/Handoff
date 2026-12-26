@@ -130,7 +130,7 @@ def api_file_steps(filename: str):
         result = task_import.preview(importer, config, source, mode=mode)
     except task_import.TaskImportError as exc:
         return helpers.error(str(exc), exc.status)
-    except Exception:  # noqa: BLE001 - return JSON instead of Flask's HTML 500
+    except Exception:  # return JSON instead of Flask's HTML 500
         current_app.logger.exception("Step preview failed")
         return helpers.error("The step preview failed. Check the server log.", 500)
     result["filename"] = path.name

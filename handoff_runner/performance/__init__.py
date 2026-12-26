@@ -30,7 +30,7 @@ def emit_timing(payload: dict[str, Any]) -> None:
         return
     try:
         sink(payload)
-    except Exception:  # noqa: BLE001 - telemetry must stay invisible to runs
+    except Exception:  # telemetry must stay invisible to runs
         LOGGER.warning("Performance timing sink failed", exc_info=True)
 
 

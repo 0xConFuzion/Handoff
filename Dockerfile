@@ -53,15 +53,14 @@ RUN npm install -g @playwright/mcp@0.0.87 mcp-shrimp-task-manager@1.0.21 @upstas
 
 WORKDIR /app
 
-# Runtime dependencies plus pip and the test tooling. The image doubles as an
-# agent workspace, so a container must be able to install any project's
+# Runtime dependencies plus pip and the test tooling, single-sourced from
+# requirements.txt (Dependabot bumps it in one place). The image doubles as
+# an agent workspace, so a container must be able to install any project's
 # requirements.txt and run its pytest/Playwright suite without host tooling.
 COPY requirements.txt .
 RUN python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
-    && /opt/venv/bin/pip install --no-cache-dir \
-        "Flask>=3.1.3,<4.0" "flask-compress>=1.15.0" \
-        "pytest>=9.2.0" "playwright==1.66.0"
+    && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt
 
 # One Chromium for both Python tests and the MCP browser. --with-deps installs
 # its system libraries; the cache is world-readable so it still works when

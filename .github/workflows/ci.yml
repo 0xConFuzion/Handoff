@@ -57,6 +57,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - run: pip install -r requirements.txt
+      - name: Check version strings agree
+        run: python3 -c 'import json; from handoff_runner.config import VERSION; pkg=json.load(open("frontend/package.json"))["version"]; assert pkg==VERSION, (pkg, VERSION); assert open("README.md").read().count(VERSION)>=2, "README version mentions drifted"; print("version in sync:", VERSION)'
       # Lint gate (rules configured in ruff.toml at the repo root).
       - run: ruff check .
       # loadscope keeps each test module on one worker, so module-level

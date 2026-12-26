@@ -213,8 +213,8 @@ def test_check_port_bindable_denied_maps_to_actionable_error(monkeypatch):
 
     for denied in (errno.EACCES, 10013):  # POSIX + Windows (WSAEACCES)
         class _DeniedSocket:
-            def bind(self, _address):
-                raise OSError(denied, "permission denied")
+            def bind(self, _address, _denied=denied):
+                raise OSError(_denied, "permission denied")
 
             def close(self):
                 pass

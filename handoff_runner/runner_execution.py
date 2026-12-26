@@ -10,61 +10,438 @@ imports the manager module (which would be circular).
 from __future__ import annotations
 
 import copy
-import errno
 import logging
-import os
-import queue
 import shutil
-import subprocess
 import threading
 import time
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from handoff_runner import config, sandbox, step_actions, task_import
 from handoff_runner.backup import (
-    create_backup,
     prune_backups_from_settings,
     timestamp_slug,
 )
-from handoff_runner.envpolicy import allowlisted_environ
 from handoff_runner.plugin_api import ProviderContext, ProviderResult, WorkflowContext
 from handoff_runner.runner_helpers import (
     ENGINE_LABELS,
     MAX_MODEL_LENGTH,
+    RunnerConflict,
     RunnerError,
-    _clean_line,
-    _clean_pty_line,
-    _int_option,
-    _sandbox_enabled,
-    _slug,
-    _tool_name,
-    _unique_path,
-    pty,
+    _collect_secrets,
+    _llama_log_settings,
+    _redact,
+    _substep_prompt_path,
+    _write_private_text,
 )
 from handoff_runner.store import now_iso
-from handoff_runner.tasks import (
-    find_descendants,
-    kill_process_group,
-    new_task_token,
-    process_group_id,
-    process_start_ticks,
-    terminate_pids,
-    windows_creation_flags,
-)
-from handoff_runner.values import format_bytes as _format_bytes
 from handoff_runner.values import truthy as _truthy_option
 
 LOGGER = logging.getLogger(__name__)
 
-# Pump/control constants shared with the manager module (re-exported there).
-MAX_LINE_QUEUE = 2000
-DESCENDANT_SETTLE = 0.4
-
 
 class ExecutionMixin:
-    """Leaf execution and process lifecycle for ``RunManager``."""
+    """Run start and leaf execution for ``RunManager``."""
+
+    def _start(
+        self,
+        filenames: list[str],
+        options: dict[str, Any],
+        *,
+        only_steps: dict[str, dict[str, str]] | None = None,
+    ) -> dict:
+        workdir = Path(options["workdir"]).expanduser()
+        if not workdir.is_dir():
+            raise RunnerError(f"Working directory does not exist: {workdir}")
+
+        engine = str(options.get("engine") or "cli")
+        if self.registry is None:
+            raise RunnerError("Provider registry is not available.")
+        known = getattr(self.registry, "provider_known", None)
+        enabled_check = getattr(self.registry, "provider_enabled", None)
+        if callable(known) and not known(engine):
+            raise RunnerError(f"Unknown provider: {engine}")
+        # SEC-24: check the toggle before lookup so a disabled provider's
+        # module is never imported merely to reject a start request.
+        if callable(enabled_check) and not enabled_check(engine, options):
+            raise RunnerError(f"The “{engine}” provider is disabled. Enable it in Plugins.")
+        provider = self.registry.provider(engine)
+        if provider is None:
+            raise RunnerError(f"Unknown provider: {engine}")
+        if callable(enabled_check) and not enabled_check(engine, options):
+            raise RunnerError(f"The “{engine}” provider is disabled. Enable it in Plugins.")
+        try:
+            provider.validate(options)
+        except ValueError as exc:
+            raise RunnerError(str(exc)) from exc
+        label = provider.label(options)
+
+        # Resolve step-mode documents before creating the run. A file that
+        # cannot be split is reported as a failed item instead of aborting the
+        # whole start; only a selection with nothing runnable is rejected.
+        handoff_dir = Path(options["handoff_dir"]).expanduser()
+        queue_entries = options.get("queue_entries")
+        if isinstance(queue_entries, dict):
+            queue = dict(queue_entries)
+        else:
+            queue = {row["filename"]: row for row in self._store.get_queue()}
+        tasks_by_filename: dict[str, tuple[list[Any], dict[str, Any]]] = {}
+        step_notes: dict[str, str] = {}
+        step_warnings: list[str] = []
+        expansion_errors: dict[str, str] = {}
+        resolved_forced: dict[str, dict[str, str]] = {}
+        run_tasks_by_filename: dict[str, list[Any]] = {}
+        run_actions: dict[int, dict[str, Any]] = {}
+
+        for filename in filenames:
+            entry = queue.get(filename) or {}
+            if str(entry.get("mode") or "single") != "steps":
+                continue
+            importer_id = str(entry.get("steps_importer") or "markdown-tasks")
+            importer = None
+            if self.registry is not None:
+                known = getattr(self.registry, "importer_known", None)
+                if callable(known) and not known(importer_id):
+                    expansion_errors[filename] = (
+                        f"Step importer “{importer_id}” is not available."
+                    )
+                    continue
+                # SEC-24: never dispatch a disabled importer's code, even when
+                # a queue row still names it. Gate before lookup/import.
+                enabled_check = getattr(self.registry, "is_enabled", None)
+                if callable(enabled_check) and not enabled_check(importer_id, options):
+                    expansion_errors[filename] = (
+                        f"Step importer “{importer_id}” is disabled. Enable it in Plugins."
+                    )
+                    continue
+                importer = self.registry.importer(importer_id)
+            if importer is None:
+                expansion_errors[filename] = (
+                    f"Step importer “{importer_id}” is not available."
+                )
+                continue
+            path = handoff_dir / filename
+            try:
+                source = task_import.source_from_text(
+                    path.read_text(encoding="utf-8", errors="replace"), filename
+                )
+                importer_config = (options.get("plugin_config") or {}).get(
+                    importer_id, {}
+                )
+                mode = task_import.validate_mode(entry.get("steps_mode") or "auto")
+                tasks, _warnings = task_import.parse_tasks(
+                    importer, importer_config, source, mode
+                )
+            except (OSError, task_import.TaskImportError) as exc:
+                expansion_errors[filename] = f"Could not split into steps: {exc}"
+                continue
+            if not task_import.truthy(importer_config.get("include_completed")):
+                tasks = [task for task in tasks if not task.completed]
+            action_error = ""
+            for task in tasks:
+                if getattr(task, "action", None):
+                    try:
+                        self._validate_step_action(task.action, options)
+                    except RunnerError as exc:
+                        action_error = str(exc)
+                        break
+            if action_error:
+                expansion_errors[filename] = action_error
+                continue
+            # Keep the pre-selection order so a single-step retry can replay
+            # preceding change-agent actions to recover the active engine/model.
+            run_tasks_by_filename[filename] = list(tasks)
+            forced = (only_steps or {}).get(filename)
+            if forced is not None:
+                selected = []
+                matched: set[str] = set()
+                models: dict[str, str] = {}
+                for index, task in enumerate(tasks, start=1):
+                    key = task_import.step_key(task)
+                    by_index = f"#{index}"
+                    requested = [name for name in (key, by_index) if name in forced]
+                    if not requested:
+                        continue
+                    selected.append(task)
+                    matched.update(requested)
+                    models[key] = str(forced.get(key) or forced.get(by_index) or "")
+                missing = [name for name in forced if name not in matched]
+                tasks = selected
+                resolved_forced[filename] = models
+                if missing:
+                    step_warnings.append(
+                        f"{filename}: {len(missing)} selected step(s) no longer "
+                        "exist in the file."
+                    )
+                if not tasks:
+                    expansion_errors[filename] = (
+                        "None of the selected steps exist in the file anymore."
+                    )
+                    continue
+            if (
+                len(tasks) >= 2
+                or forced is not None
+                or any(getattr(task, "action", None) for task in tasks)
+            ):
+                tasks_by_filename[filename] = (tasks, importer_config)
+            else:
+                step_notes[filename] = (
+                    f"{filename}: no tasks detected; running as a single step."
+                    if not tasks
+                    else f"{filename}: only one task detected; running as a "
+                    "single step."
+                )
+
+        if expansion_errors and len(expansion_errors) == len(filenames):
+            details = " ".join(
+                f"{name}: {message}" for name, message in expansion_errors.items()
+            )
+            raise RunnerError(
+                f"{details} The run was not started; fix the file(s) or switch "
+                "them to single mode."
+            )
+
+        # Resolve per-file and per-step model overrides. The queue stores only
+        # overrides; an empty override means "use the model from Settings".
+        # An override saved for a different engine is never handed to this
+        # engine: it is ignored and reported in the run log instead.
+        model_key = str(getattr(provider, "model_key", "") or "")
+        use_models = bool(options.get("enable_step_models")) and bool(model_key)
+        global_model = str(options.get(model_key) or "") if model_key else ""
+        if len(global_model) > MAX_MODEL_LENGTH:
+            raise RunnerError(
+                f"The configured model name is longer than {MAX_MODEL_LENGTH} characters."
+            )
+        model_notes: list[str] = []
+
+        def usable_override(filename: str, value: str, owner: str) -> str:
+            if not value:
+                return ""
+            if owner and owner != engine:
+                model_notes.append(
+                    f"{filename}: ignoring model “{value}” "
+                    f"(saved for {owner}, running {engine})."
+                )
+                return ""
+            return value
+
+        parent_models: dict[str, str] = {}
+        step_models: dict[str, dict[str, str]] = {}
+        for filename in filenames:
+            entry = queue.get(filename) or {}
+            override = ""
+            if use_models:
+                raw_override = str(entry.get("model") or "")
+                if len(raw_override) > MAX_MODEL_LENGTH:
+                    raise RunnerError(
+                        f"The model override for {filename} is longer than "
+                        f"{MAX_MODEL_LENGTH} characters."
+                    )
+                override = usable_override(
+                    filename,
+                    raw_override,
+                    str(entry.get("model_engine") or ""),
+                )
+            parent_models[filename] = override or global_model
+            if filename in tasks_by_filename:
+                stored = (entry.get("step_models") or {}) if use_models else {}
+                forced_models = resolved_forced.get(filename, {})
+                resolvable: dict[str, str] = {}
+                for task in tasks_by_filename[filename][0]:
+                    key = task_import.step_key(task)
+                    saved = stored.get(key) or {}
+                    if isinstance(saved, dict):
+                        value = str(saved.get("model") or "")
+                        owner = str(saved.get("engine") or "")
+                    else:  # legacy row that bypassed the store decoder
+                        value, owner = str(saved), ""
+                    forced_model = str(forced_models.get(key) or "")
+                    if forced_model:
+                        if len(forced_model) > MAX_MODEL_LENGTH:
+                            raise RunnerError(
+                                f"A retried model override in {filename} is longer "
+                                f"than {MAX_MODEL_LENGTH} characters."
+                            )
+                        value, owner = forced_model, ""
+                    if len(value) > MAX_MODEL_LENGTH:
+                        raise RunnerError(
+                            f"A model override in {filename} is longer than "
+                            f"{MAX_MODEL_LENGTH} characters."
+                        )
+                    resolvable[key] = usable_override(filename, value, owner)
+                step_models[filename] = resolvable
+
+        llama_log_enabled, llama_log_cap = _llama_log_settings(
+            self._store.get_settings()
+        )
+
+        with self._lock:
+            if self._state != "idle":
+                # A conflict, not a configuration error: a caller that
+                # checked is_running a moment ago must still get a 409.
+                raise RunnerConflict("A run is already in progress.")
+
+            started_at = now_iso()
+            self._secrets = _collect_secrets(options, self.registry)
+            label = _redact(label, self._secrets)
+            run_id, items = self._store.create_run(
+                template=label,
+                workdir=str(workdir),
+                filenames=filenames,
+                started_at=started_at,
+                engine=engine,
+                models=parent_models,
+                runner_id=str(options.get("runner_id") or "default"),
+                runner_name=str(options.get("runner_name") or "Default"),
+            )
+            for filename, (tasks, importer_config) in tasks_by_filename.items():
+                parent = next(
+                    item
+                    for item in items
+                    if item["filename"] == filename and item["parent_id"] is None
+                )
+                step_rows = []
+                for task in tasks:
+                    key = task_import.step_key(task)
+                    action = getattr(task, "action", None)
+                    step_model = step_models.get(filename, {}).get(key, "")
+                    step_rows.append(
+                        {
+                            "title": task.title,
+                            "model": "" if action else (step_model or parent_models[filename]),
+                            "step_key": key,
+                            "source_start": task.start_line,
+                            "source_end": task.end_line,
+                            "kind": "action" if action else "task",
+                        }
+                    )
+                children = self._store.add_run_steps(
+                    run_id,
+                    parent["id"],
+                    step_rows,
+                )
+                for task, child in zip(tasks, children, strict=True):
+                    action = getattr(task, "action", None)
+                    if action:
+                        run_actions[child["id"]] = action
+                        continue
+                    content = task_import.render_task(
+                        task,
+                        filename,
+                        task.index + 1,
+                        len(tasks),
+                        importer_config,
+                    )
+                    prompt_path = _substep_prompt_path(run_id, child["id"])
+                    prompt_path.parent.mkdir(parents=True, exist_ok=True)
+                    _write_private_text(prompt_path, content)
+                items.extend(children)
+                step_notes[filename] = f"Split {filename} into {len(tasks)} steps."
+            for filename, message in expansion_errors.items():
+                parent = next(
+                    item
+                    for item in items
+                    if item["filename"] == filename and item["parent_id"] is None
+                )
+                finished = now_iso()
+                self._store.update_run_item(
+                    parent["id"],
+                    status="failed",
+                    note=message,
+                    finished_at=finished,
+                )
+                parent.update(
+                    status="failed",
+                    note=message,
+                    finished_at=finished,
+                )
+            items.sort(
+                key=lambda item: (
+                    item["position"],
+                    item["step_index"],
+                    item["id"],
+                )
+            )
+            self._state = "running"
+            self._stop_event.clear()
+            self._effective_approval_mode = str(
+                options.get("tool_approval_mode") or "auto_safe"
+            )
+            self._pending_approval = None
+            self._approval_event = None
+            self._approval_decision = None
+            self._run_tasks_by_filename = run_tasks_by_filename
+            self._run_actions = run_actions
+            self._run_forced_models = resolved_forced
+            self._log_writer.reset_for_run()
+            self._current_item_id = None
+            self._last_leaf_model = None
+            self._run_context = None
+            self._llama_log_enabled = llama_log_enabled
+            self._llama_log_cap = llama_log_cap
+            self._llama_log_lines = 0
+            self._llama_log_truncated = False
+            self._run = {
+                "id": run_id,
+                "status": "running",
+                "started_at": started_at,
+                "finished_at": None,
+                "total_items": len(items),
+                "completed_items": 0,
+                "command_template": label,
+                "workdir": str(workdir),
+                "items": items,
+                "interrupted": False,
+                "engine": engine,
+                "runner_id": str(options.get("runner_id") or "default"),
+                "runner_name": str(options.get("runner_name") or "Default"),
+                "backups": [],
+            }
+            totals = self._store.recompute_run_totals(run_id)
+            self._run.update(
+                {
+                    "total_items": totals["total_items"],
+                    "total_steps": totals["total_steps"],
+                    "completed_items": totals["completed_items"],
+                    "completed_steps": totals["completed_steps"],
+                    "items": items,
+                }
+            )
+            self._thread = threading.Thread(
+                target=self._run_queue,
+                args=(
+                    run_id,
+                    items,
+                    Path(options["handoff_dir"]).expanduser(),
+                    workdir,
+                    options,
+                ),
+                name=f"handoff-run-{run_id}",
+                daemon=True,
+            )
+
+        # Publish the running state before the worker can emit log/item events.
+        # Otherwise a fast worker can log first and the client's status handler
+        # clears the terminal it just populated.
+        self._broadcast("status", self._status_payload())
+        for filename in filenames:
+            note = step_notes.get(filename)
+            if note:
+                self._log(None, note, "system")
+            error = expansion_errors.get(filename)
+            if error:
+                self._log(None, f"{filename}: {error}", "error")
+        for note in model_notes:
+            self._log(None, note, "system")
+        for warning in step_warnings:
+            self._log(None, warning, "error")
+        # Capture the response before the worker starts: live SSE log events are
+        # newer than this snapshot, so it must never contain lines the client
+        # could mistake for the complete terminal history.
+        initial_snapshot = self.snapshot()
+        self._thread.start()
+        return initial_snapshot
+
 
     def _validate_step_action(self, action: dict[str, Any], options: dict[str, Any]) -> None:
         action_type = str(action.get("type") or "")
@@ -898,7 +1275,7 @@ class ExecutionMixin:
                                 self._store.get_settings(),
                                 protect=prune_protect,
                             )
-                        except Exception:  # noqa: BLE001 - retention is best-effort
+                        except Exception:  # retention is best-effort
                             LOGGER.warning(
                                 "Could not prune backups after run %s",
                                 run_id,
@@ -1009,611 +1386,3 @@ class ExecutionMixin:
         )
         return self._reconcile_supervised_tasks(item, result, deadline)
 
-    def _reconcile_supervised_tasks(
-        self,
-        item: dict,
-        result: ProviderResult,
-        deadline: float | None,
-    ) -> ProviderResult:
-        """Keep the item active until cooperative background tasks finish."""
-        run_id = self._run["id"] if self._run else None
-        if run_id is None or not self.tasks.has_required(run_id, item["id"]):
-            return result
-        active = self.tasks.active_for_item(run_id, item["id"])
-        self._mark_waiting(item, len(active))
-        outcome = "done"
-        while True:
-            active = self.tasks.active_for_item(run_id, item["id"])
-            if not active:
-                break
-            if self._stop_event.is_set():
-                self.tasks.cancel_all(run_id)
-                outcome = "stopped"
-                break
-            if deadline is not None and time.monotonic() > deadline:
-                self.tasks.cancel_all(run_id)
-                outcome = "timeout"
-                break
-            time.sleep(0.2)
-        if item.get("status") == "waiting_on_tasks":
-            self._update_item(item, status="running", note=None)
-        tasks = [
-            task
-            for task in self._store.list_tasks(run_id)
-            if task.get("item_id") == item["id"] and not task.get("detached")
-        ]
-        failed = [task for task in tasks if task.get("status") == "failed"]
-        cancelled = [task for task in tasks if task.get("status") == "cancelled"]
-        if outcome == "stopped":
-            return ProviderResult("cancelled", result.exit_code, "Stopped by user")
-        if outcome == "timeout":
-            return ProviderResult(
-                "failed",
-                result.exit_code,
-                "Timed out waiting for background tasks",
-            )
-        if result.status != "success":
-            return result
-        if failed:
-            return ProviderResult(
-                "failed",
-                result.exit_code,
-                f"Background task failed: {failed[0].get('title') or failed[0]['id']}",
-            )
-        if cancelled and not result.status == "cancelled":
-            return ProviderResult("cancelled", result.exit_code, "Background task stopped")
-        return result
-
-    # -- engines ----------------------------------------------------------
-    def _backup_before_item(
-        self,
-        item: dict,
-        run_id: int,
-        workdir: Path,
-        backups_root: Path,
-        stamp: str,
-    ) -> bool:
-        position = int(item.get("position", 0)) + 1
-        step = int(item.get("step_index") or 0)
-        step_part = f"{step:02d}-" if step else ""
-        label = (
-            f"run-{run_id:06d}-{stamp}/"
-            f"{position:02d}-{step_part}{_slug(item['filename'])}"
-        )
-        self._log(
-            item["id"],
-            f"Backing up before {item['filename']}…",
-            "system",
-        )
-        try:
-            info = create_backup(
-                workdir,
-                backups_root,
-                run_id=run_id,
-                timestamp=stamp,
-                label=label,
-                exclude_paths=(config.DATA_DIR, config.MODELS_DIR),
-            )
-        except Exception as exc:  # noqa: BLE001 - a backup must not abort the run
-            self._log(item["id"], f"Backup failed: {exc}", "error")
-            return False
-
-        with self._lock:
-            if self._run is not None:
-                self._run.setdefault("backups", []).append(info)
-                self._run["backup"] = info
-        summary = f"{info['file_count']} file{'s' if info['file_count'] != 1 else ''}"
-        self._log(
-            item["id"],
-            f"Backup saved: {info['path']} ({summary}, {_format_bytes(info['bytes'])})",
-            "system",
-        )
-        for message in info.get("errors", [])[:5]:
-            self._log(item["id"], f"Backup warning: {message}", "error")
-        self._broadcast("status", self._status_payload())
-        return True
-
-    def _write_plan_handoff(
-        self,
-        handoff_dir: Path,
-        item: dict,
-        plan_text: str,
-        *,
-        queue_plan: bool = True,
-    ) -> Path:
-        handoff_dir.mkdir(parents=True, exist_ok=True)
-        timestamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
-        filename = f"plan-{timestamp}-{_slug(item['filename'])}.md"
-        path = _unique_path(handoff_dir, filename)
-        sandbox.ensure_inside(path, handoff_dir, label="Generated handoff")
-        header = (
-            f"# Code handoff · {Path(item['filename']).stem}\n\n"
-            f"> Generated by a read-only planning session on {now_iso()}.\n"
-            f"> Source handoff: `{item['filename']}`\n\n"
-        )
-        path.write_text(header + plan_text.rstrip() + "\n", encoding="utf-8")
-        # Make it available for review/reruns without letting the next queue
-        # run pick it up automatically and do the work twice. Child plans are
-        # scratch files under data/substeps and never enter the queue.
-        if queue_plan:
-            try:
-                self._store.sync_queue(handoff_dir)
-                self._store.set_enabled(path.name, False)
-            except Exception:  # noqa: BLE001 - the file is still usable on disk
-                pass
-        return path
-
-    def _prepare_launch(
-        self,
-        item: dict,
-        command: str,
-        workdir: Path,
-        file_path: Path,
-        engine: str,
-        options: dict[str, Any],
-        read_only: bool,
-        extra_env: dict[str, str] | None = None,
-    ) -> tuple[dict[str, str], Any, dict[str, Any]]:
-        """Build the environment and launch vector for one command.
-
-        Shared by the synchronous runner and the background-task supervisor so
-        both paths get the same allowlisted environment and sandbox wrapping.
-        Raises :class:`RunnerError` when confinement was requested but could
-        not be built.
-        """
-        env = {
-            **allowlisted_environ(),
-            "HANDOFF_FILE": str(file_path),
-            "HANDOFF_FILENAME": str(item.get("filename", "")),
-            "HANDOFF_DIR": str(file_path.parent),
-            "HANDOFF_RUN_ID": str(self._run["id"] if self._run else ""),
-            "HANDOFF_ITEM_ID": str(item["id"]),
-            "HANDOFF_MODEL": str(
-                options.get("_effective_model") or item.get("model") or ""
-            ),
-            "HANDOFF_STEP_KEY": str(item.get("step_key") or ""),
-            "PYTHONUNBUFFERED": "1",
-        }
-        if item.get("parent_id") is not None:
-            env["HANDOFF_PARENT_FILE"] = str(
-                Path(str(options.get("handoff_dir") or "")) / item["filename"]
-            )
-            env["HANDOFF_STEP_INDEX"] = str(item.get("step_index") or 0)
-            env["HANDOFF_STEP_TITLE"] = str(item.get("title") or "")
-        if extra_env:
-            env.update({str(key): str(value) for key, value in extra_env.items()})
-
-        use_pty = (
-            engine == "opencode"
-            and bool(options.get("opencode_live_output"))
-            and hasattr(pty, "openpty")
-        )
-        if use_pty:
-            env["TERM"] = "dumb"
-            env["NO_COLOR"] = "1"
-
-        shell = "/bin/bash" if Path("/bin/bash").exists() else (
-            shutil.which("sh") or "/bin/sh"
-        )
-        wrapped: list[str] | None = None
-        sandbox_error = ""
-        limits = sandbox.limits_from_options(options)
-        if _sandbox_enabled(options.get("sandbox_runs", True)):
-            protected = [file_path.parent]
-            for key in ("data_dir", "backups_dir", "models_dir"):
-                value = str(options.get(key) or "")
-                if value:
-                    protected.append(Path(value))
-            try:
-                wrapped = sandbox.wrap_command(
-                    [shell, "-c", command],
-                    workdir=workdir,
-                    engine=engine,
-                    tool=_tool_name(command),
-                    read_only=read_only,
-                    protected_paths=protected,
-                    unshare_net=sandbox.resolve_unshare_net(
-                        options, read_only=read_only, engine=engine
-                    ),
-                    unshare_pid=_truthy_option(options.get("sandbox_unshare_pid")),
-                    tmpfs_size_mb=_int_option(options.get("sandbox_tmpfs_size_mb")),
-                )
-            except Exception as exc:  # noqa: BLE001 - keep the reason for the log
-                wrapped = None
-                sandbox_error = str(exc) or exc.__class__.__name__
-            if wrapped is None:
-                message = (
-                    "Sandbox was requested but could not be built; refusing to run "
-                    "unsandboxed. Disable \"Confine agents\" to run anyway."
-                )
-                if sandbox_error:
-                    message += f" ({sandbox_error})"
-                raise RunnerError(message)
-            # Resource limits apply inside (and to) the sandbox's command.
-            try:
-                wrapped = sandbox.limit_argv(wrapped, options)
-            except sandbox.SandboxUnavailable as exc:
-                raise RunnerError(str(exc)) from exc
-            return env, wrapped, {"shell": False}
-
-        # Limits are independent of the filesystem boundary: they still apply
-        # when confinement is off, so the settings never promise enforcement
-        # the run does not get.
-        if limits:
-            try:
-                launch = sandbox.limit_argv([shell, "-c", command], options)
-            except sandbox.SandboxUnavailable as exc:
-                raise RunnerError(str(exc)) from exc
-            return env, launch, {"shell": False}
-        return env, command, {
-            "shell": True,
-            "executable": shell if Path(shell).exists() else None,
-        }
-
-    def _execute_process(
-        self,
-        item: dict,
-        command: str,
-        workdir: Path,
-        timeout: int,
-        file_path: Path,
-        engine: str = "cli",
-        options: dict[str, Any] | None = None,
-        *,
-        capture: list[str] | None = None,
-        read_only: bool = False,
-    ) -> tuple[str, int | None, str | None]:
-        options = options or {}
-        token = new_task_token()
-        try:
-            env, launch, launch_options = self._prepare_launch(
-                item,
-                command,
-                workdir,
-                file_path,
-                engine,
-                options,
-                read_only,
-                {"HANDOFF_TASK_TOKEN": token},
-            )
-        except RunnerError as exc:
-            self._log(item["id"], str(exc), "error")
-            return ("failed", None, "Sandbox unavailable; run refused")
-
-        use_pty = (
-            engine == "opencode"
-            and bool(options.get("opencode_live_output"))
-            and pty is not None
-            and hasattr(pty, "openpty")
-        )
-        master_fd: int | None = None
-        try:
-            if use_pty and pty is not None:
-                master_fd, slave_fd = pty.openpty()
-                try:
-                    proc = subprocess.Popen(
-                        launch,
-                        cwd=str(workdir),
-                        stdout=slave_fd,
-                        stderr=slave_fd,
-                        stdin=subprocess.DEVNULL,
-                        start_new_session=True,
-                        creationflags=windows_creation_flags(),
-                        env=env,
-                        **launch_options,
-                    )
-                finally:
-                    os.close(slave_fd)
-            else:
-                proc = subprocess.Popen(
-                    launch,
-                    cwd=str(workdir),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    stdin=subprocess.DEVNULL,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    bufsize=1,
-                    start_new_session=True,
-                    creationflags=windows_creation_flags(),
-                    env=env,
-                    **launch_options,
-                )
-        except Exception as exc:  # noqa: BLE001
-            if master_fd is not None:
-                os.close(master_fd)
-            self._log(item["id"], f"Could not launch command: {exc}", "error")
-            return "failed", None, f"Could not launch command: {exc}"
-
-        with self._lock:
-            self._proc = proc
-
-        group_start = process_start_ticks(proc.pid) or 0
-        # SEC-22: bounded line queue so a chatty process cannot grow memory
-        # without bound; the pump blocks when full (backpressure) instead of
-        # queuing forever.
-        line_queue: queue.Queue = queue.Queue(maxsize=MAX_LINE_QUEUE)
-        if use_pty:
-            reader = threading.Thread(
-                target=self._pump_pty, args=(master_fd, line_queue), daemon=True
-            )
-        else:
-            reader = threading.Thread(
-                target=self._pump_output, args=(proc.stdout, line_queue), daemon=True
-            )
-        reader.start()
-
-        deadline = time.monotonic() + timeout if timeout > 0 else None
-        timed_out = False
-        stopped = False
-        waiting_marked = False
-        while True:
-            if self._stop_event.is_set():
-                stopped = True
-                self._terminate(proc)
-                break
-            if deadline is not None and time.monotonic() > deadline:
-                timed_out = True
-                self._log(
-                    item["id"],
-                    f"Timed out after {timeout}s — terminating process.",
-                    "error",
-                )
-                self._terminate(proc)
-                break
-            try:
-                line = line_queue.get(timeout=0.2)
-            except queue.Empty:
-                if proc.poll() is not None:
-                    if not reader.is_alive():
-                        break
-                    # The main process is gone but something still holds the
-                    # output pipe: the agent finished while a child runs.
-                    if not waiting_marked:
-                        self._mark_waiting_for_descendants(
-                            item, proc.pid, token, group_start
-                        )
-                        waiting_marked = True
-                continue
-            if line is None:
-                break
-            if capture is not None:
-                capture.append(_clean_line(line))
-            self._log(item["id"], line)
-
-        # Drain anything buffered after the process exited.
-        while True:
-            try:
-                line = line_queue.get_nowait()
-            except queue.Empty:
-                break
-            if line is not None:
-                if capture is not None:
-                    capture.append(_clean_line(line))
-                self._log(item["id"], line)
-        try:
-            reader.join(timeout=2)
-        except RuntimeError:
-            pass
-
-        # The reader can reach EOF while descendants that redirected their
-        # output keep running. Detect them by process group and by the unique
-        # environment token before deciding the step is finished.
-        if not stopped and not timed_out:
-            outcome = self._wait_for_descendants(
-                item,
-                proc.pid,
-                token,
-                group_start,
-                deadline,
-                timeout,
-            )
-            if outcome == "stopped":
-                stopped = True
-            elif outcome == "timeout":
-                timed_out = True
-        else:
-            self._terminate_descendants(proc.pid, token, group_start)
-
-        try:
-            exit_code = proc.wait(timeout=5)
-        except Exception:  # noqa: BLE001
-            self._terminate(proc)
-            exit_code = proc.poll()
-
-        with self._lock:
-            self._proc = None
-
-        if stopped:
-            return "cancelled", exit_code, "Stopped by user"
-        if timed_out:
-            return "failed", exit_code, f"Timed out after {timeout}s"
-        if exit_code == 0:
-            return "success", 0, None
-        return "failed", exit_code, f"Exited with code {exit_code}"
-
-    def _mark_waiting_for_descendants(
-        self,
-        item: dict,
-        pgid: int,
-        token: str,
-        group_start: int,
-    ) -> bool:
-        survivors = find_descendants(pgid, token, min_start_ticks=group_start)
-        if not survivors:
-            return False
-        self._mark_waiting(item, len(survivors))
-        return True
-
-    def _mark_waiting(self, item: dict, count: int) -> None:
-        if item.get("status") in {"success", "failed", "cancelled", "skipped"}:
-            return
-        noun = "background task" if count == 1 else "background tasks"
-        note = f"Waiting for {count} {noun}"
-        self._update_item(item, status="waiting_on_tasks", note=note)
-        self._log(item["id"], f"Agent finished · {note.lower()}", "system")
-
-    def _terminate_descendants(
-        self, pgid: int, token: str, group_start: int
-    ) -> None:
-        survivors = find_descendants(pgid, token, min_start_ticks=group_start)
-        if not survivors:
-            return
-        terminate_pids(
-            [info.pid for info in survivors],
-            pgids=[pgid],
-        )
-
-    def _wait_for_descendants(
-        self,
-        item: dict,
-        pgid: int,
-        token: str,
-        group_start: int,
-        deadline: float | None,
-        timeout: int,
-    ) -> str:
-        """Wait for surviving children. Returns done | stopped | timeout."""
-        survivors = find_descendants(pgid, token, min_start_ticks=group_start)
-        if not survivors:
-            # ``cmd &`` returns control to the shell before the child has
-            # finished exec'ing; give a just-forked descendant a brief moment
-            # to appear instead of orphaning it silently.
-            settle = time.monotonic() + DESCENDANT_SETTLE
-            while time.monotonic() < settle:
-                time.sleep(0.05)
-                survivors = find_descendants(
-                    pgid, token, min_start_ticks=group_start
-                )
-                if survivors:
-                    break
-            if not survivors:
-                return "done"
-        self._mark_waiting(item, len(survivors))
-        while survivors:
-            if self._stop_event.is_set():
-                terminate_pids(
-                    [info.pid for info in survivors],
-                    pgids=[pgid],
-                )
-                return "stopped"
-            if deadline is not None and time.monotonic() > deadline:
-                self._log(
-                    item["id"],
-                    f"Timed out after {timeout}s waiting for background tasks — "
-                    "terminating them.",
-                    "error",
-                )
-                terminate_pids(
-                    [info.pid for info in survivors],
-                    pgids=[pgid],
-                )
-                return "timeout"
-            time.sleep(0.2)
-            survivors = find_descendants(pgid, token, min_start_ticks=group_start)
-        if item.get("status") == "waiting_on_tasks":
-            self._update_item(item, status="running", note=None)
-        return "done"
-
-    def _mark_failed(self, item: dict, note: str) -> None:
-        self._update_item(
-            item,
-            status="failed",
-            note=note,
-            started_at=item.get("started_at") or now_iso(),
-            finished_at=now_iso(),
-        )
-        self._set_completed()
-
-    def _skip_leaves(self, leaves: list[dict], note: str) -> None:
-        for leaf in leaves:
-            if leaf["status"] == "queued":
-                self._update_item(
-                    leaf,
-                    status="skipped",
-                    note=note,
-                    finished_at=now_iso(),
-                )
-        self._set_completed()
-
-    def _skip_groups(self, groups: list[tuple[dict, list[dict]]], note: str) -> None:
-        for parent, leaves in groups:
-            is_container = leaves[0] is not parent
-            self._skip_leaves(leaves, note)
-            if is_container and parent["status"] == "queued":
-                self._update_item(
-                    parent,
-                    status="skipped",
-                    note=note,
-                    finished_at=now_iso(),
-                )
-        self._set_completed()
-
-    @staticmethod
-    def _pump_output(stream: Any, out: queue.Queue) -> None:
-        try:
-            while True:
-                line = stream.readline()
-                if line == "":
-                    break
-                out.put(line.rstrip("\r\n"))
-        except Exception as exc:  # noqa: BLE001
-            out.put(f"[stream error: {exc}]")
-        finally:
-            try:
-                stream.close()
-            except Exception:
-                pass
-            out.put(None)
-
-    @staticmethod
-    def _pump_pty(fd: int, out: queue.Queue) -> None:
-        """Read a PTY until the child closes it, emitting cleaned lines."""
-        buffer = ""
-        try:
-            while True:
-                try:
-                    chunk = os.read(fd, 4096)
-                except OSError as exc:
-                    if exc.errno == errno.EIO:  # normal EOF on Linux PTYs
-                        break
-                    raise
-                if not chunk:
-                    break
-                buffer += chunk.decode("utf-8", "replace")
-                while "\n" in buffer:
-                    line, buffer = buffer.split("\n", 1)
-                    out.put(_clean_pty_line(line))
-            if buffer:
-                out.put(_clean_pty_line(buffer))
-        except Exception as exc:  # noqa: BLE001
-            out.put(f"[stream error: {exc}]")
-        finally:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-            out.put(None)
-
-    @staticmethod
-    def _terminate(proc: Any) -> None:
-        if proc is None:
-            return
-        pgid = process_group_id(proc.pid) if proc.pid else None
-        if pgid is None or not kill_process_group(pgid):
-            try:
-                proc.terminate()
-            except Exception:
-                pass
-        try:
-            proc.wait(timeout=5)
-            return
-        except Exception:
-            pass
-        pgid = process_group_id(proc.pid) if proc.pid else None
-        if pgid is None or not kill_process_group(pgid, kill=True):
-            try:
-                proc.kill()
-            except Exception:
-                pass

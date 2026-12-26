@@ -272,7 +272,7 @@ def test_lit_edit_handoff_adds_steps_for_numbered_and_section_parsers(e2e_page):
             "## Custom",
         ),
     ]
-    for filename, content, expected_line in cases:
+    for filename, content, _expected_line in cases:
         (e2e_page.handoffs / filename).write_text(content, encoding="utf-8")
     app.store.sync_queue(e2e_page.handoffs)
 

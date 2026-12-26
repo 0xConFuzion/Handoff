@@ -133,7 +133,7 @@ class Alert:
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Refuse redirects so a webhook can never downgrade to plain HTTP."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
 

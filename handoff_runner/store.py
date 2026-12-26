@@ -14,6 +14,7 @@ from handoff_runner.store_runs import RunsMixin
 from handoff_runner.store_runs import public_task as public_task
 from handoff_runner.store_settings import SETTINGS_CACHE_TTL as SETTINGS_CACHE_TTL
 from handoff_runner.store_settings import SettingsMixin
+from handoff_runner.store_tasks import TasksMixin
 from handoff_runner.values import now_iso_local as now_iso  # noqa: F401  (re-exported)
 
 SCHEMA = """
@@ -155,7 +156,7 @@ def _restrict_permissions(path: Path, mode: int) -> None:
         pass
 
 
-class Store(SettingsMixin, QueueMixin, RunnersMixin, RunsMixin):
+class Store(SettingsMixin, QueueMixin, RunnersMixin, RunsMixin, TasksMixin):
     """SQLite persistence, split by area into mixins (settings, queue,
     runners, runs/logs/tasks) sharing this class's connection plumbing."""
 

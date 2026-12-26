@@ -79,7 +79,7 @@ def _run_install(variant: str, generation: int) -> None:
         )
     except llama_installer.InstallerError as exc:
         progress({"state": "error", "message": str(exc)})
-    except Exception:  # noqa: BLE001 - the worker must report, not crash
+    except Exception:  # the worker must report, not crash
         logger.exception("llama.cpp install failed")
         progress({"state": "error", "message": "Install failed. Check the server log."})
 

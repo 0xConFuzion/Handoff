@@ -185,11 +185,11 @@ class TestOpenAIRedirectRefused:
                 self.send_header("Location", target)
                 self.end_headers()
 
-            def do_GET(self):  # noqa: N802 - http.server API
+            def do_GET(self):  # http.server API
                 hits.append(self.path)
                 self._redirect()
 
-            def do_POST(self):  # noqa: N802 - http.server API
+            def do_POST(self):  # http.server API
                 length = int(self.headers.get("Content-Length") or 0)
                 self.rfile.read(length)
                 hits.append(self.path)
@@ -212,7 +212,7 @@ class TestOpenAIRedirectRefused:
             def log_message(self, *args):
                 return
 
-            def do_GET(self):  # noqa: N802 - http.server API
+            def do_GET(self):  # http.server API
                 canary_hits.append(self.path)
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -396,7 +396,7 @@ class TestDnsPinning:
             def log_message(self, *args):
                 return
 
-            def do_GET(self):  # noqa: N802 - http.server API
+            def do_GET(self):  # http.server API
                 seen["host"] = self.headers.get("Host")
                 body = b'{"data": []}'
                 self.send_response(200)
@@ -428,7 +428,7 @@ class TestDnsPinning:
             def log_message(self, *args):
                 return
 
-            def do_GET(self):  # noqa: N802 - http.server API
+            def do_GET(self):  # http.server API
                 seen["host"] = self.headers.get("Host")
                 body = b'{"data": []}'
                 self.send_response(200)
@@ -456,7 +456,7 @@ class TestDnsPinning:
             def log_message(self, *args):
                 return
 
-            def do_GET(self):  # noqa: N802 - http.server API
+            def do_GET(self):  # http.server API
                 hits.append(self.path)
                 body = b'{"data": []}'
                 self.send_response(200)

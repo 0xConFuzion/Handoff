@@ -69,7 +69,7 @@ class OpenCodeProvider(BaseProvider):
         try:
             data = opencode.list_models(binary, provider="opencode-go")
             return [{"value": model.get("id"), "label": model.get("name") or model.get("id")} for model in data.get("models", [])]
-        except Exception:
+        except Exception:  # noqa: BLE001 - best-effort listing; empty options on any failure
             return []
 
     def run(self, ctx: ProviderContext, *, system_prompt: str = "", capture=None, read_only: bool = False) -> ProviderResult:

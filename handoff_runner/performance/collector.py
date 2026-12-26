@@ -186,7 +186,7 @@ class PerfCollector:
                     LOGGER.debug("Perf collector settings query failed", exc_info=True)
         try:
             return self._get_settings() or {}
-        except Exception:  # noqa: BLE001 - settings must never stop sampling
+        except Exception:  # settings must never stop sampling
             LOGGER.warning("Performance settings getter failed", exc_info=True)
             return {}
 
@@ -625,7 +625,7 @@ class PerfCollector:
         run_id = int(active["run_id"])
         try:
             run = self._app_store.get_run(run_id, include_logs=False)
-        except Exception:  # noqa: BLE001
+        except Exception:
             LOGGER.warning(
                 "Could not load run %s while finalizing performance stats",
                 run_id,
@@ -738,14 +738,14 @@ class PerfCollector:
         if callable(getter):
             try:
                 return getter() or {"run": None}
-            except Exception:  # noqa: BLE001 - never break sampling
+            except Exception:  # never break sampling
                 LOGGER.warning(
                     "Run snapshot getter failed; falling back to full snapshot",
                     exc_info=True,
                 )
         try:
             return self._manager.snapshot()
-        except Exception:  # noqa: BLE001
+        except Exception:
             LOGGER.warning("Could not read run snapshot for performance", exc_info=True)
             return {"run": None}
 
@@ -761,7 +761,7 @@ class PerfCollector:
             return self._temps_cache
         try:
             temps = probes.read_hwmon_temps()
-        except Exception:  # noqa: BLE001
+        except Exception:
             LOGGER.warning("Could not read hardware temperatures", exc_info=True)
             return self._temps_cache or {}
         self._temps_cache = temps
@@ -826,7 +826,7 @@ class PerfCollector:
         }
         try:
             self._manager.publish("perf", payload)
-        except Exception:  # noqa: BLE001
+        except Exception:
             LOGGER.warning("Could not publish live performance sample", exc_info=True)
 
     def _prune(self, settings: dict[str, Any]) -> None:
@@ -843,5 +843,5 @@ class PerfCollector:
             self._status["last_error"] = clean
         try:
             self._log(f"performance: {clean}")
-        except Exception:  # noqa: BLE001
+        except Exception:
             LOGGER.warning("Could not write performance log line", exc_info=True)

@@ -121,7 +121,7 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
 class _PinnedHTTPHandler(urllib.request.HTTPHandler):
     """Direct connections dial the IPs pinned on the request, if any."""
 
-    def http_open(self, req):  # noqa: N802 - urllib handler API
+    def http_open(self, req):  # urllib handler API
         pinned = list(getattr(req, "pinned_ips", []) or [])
         return self.do_open(
             lambda host, port=None, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, **kwargs: (
@@ -136,7 +136,7 @@ class _PinnedHTTPHandler(urllib.request.HTTPHandler):
 class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
     """Direct connections dial the IPs pinned on the request, if any."""
 
-    def https_open(self, req):  # noqa: N802 - urllib handler API
+    def https_open(self, req):  # urllib handler API
         pinned = list(getattr(req, "pinned_ips", []) or [])
         return self.do_open(
             lambda host, port=None, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, **kwargs: (

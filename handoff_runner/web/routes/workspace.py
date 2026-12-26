@@ -108,7 +108,7 @@ def _run_import(parsed: dict, target, branch: str, generation: int, root) -> Non
             )
     except repo_import.RepoImportError as exc:
         _error(generation, str(exc))
-    except Exception:  # noqa: BLE001 - the worker must report, not crash
+    except Exception:  # the worker must report, not crash
         logger.exception("Workspace import failed")
         _error(generation, "Import failed. Check the server log for details.")
     finally:
@@ -136,7 +136,7 @@ def _run_restore(path: str, root: str, generation: int) -> None:
             )
     except repo_import.RepoImportError as exc:
         _error(generation, str(exc))
-    except Exception:  # noqa: BLE001 - the worker must report, not crash
+    except Exception:  # the worker must report, not crash
         logger.exception("Workspace restore failed")
         _error(generation, "Restore failed. Check the server log for details.")
     finally:

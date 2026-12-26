@@ -35,8 +35,7 @@ def _publish(callback: Callable[[dict[str, Any]], None] | None, **payload: Any) 
     if callback:
         try:
             callback(payload)
-        except Exception:
-            # Progress reporting must never break the transfer.
+        except Exception:  # noqa: BLE001 - progress reporting must never break the transfer
             pass
 
 

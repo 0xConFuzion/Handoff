@@ -45,7 +45,7 @@ class TaskOpsMixin:
             )
         except ToolCallError:
             raise
-        except Exception as exc:  # noqa: BLE001 - surface a tool error, not a crash
+        except Exception as exc:  # surface a tool error, not a crash
             raise ToolCallError(str(exc) or exc.__class__.__name__) from exc
         label = str(task.get("title") or task.get("id"))
         text = (

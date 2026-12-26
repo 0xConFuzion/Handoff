@@ -34,7 +34,7 @@ def _patch_app_paths(tmp_path, monkeypatch):
 def _import_app(tmp_path, monkeypatch):
     _patch_app_paths(tmp_path, monkeypatch)
     sys.modules.pop("app", None)
-    import app as app_module  # noqa: E402
+    import app as app_module
 
     handoffs = tmp_path / "handoffs"
     handoffs.mkdir(parents=True, exist_ok=True)

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import threading
 import time
 import traceback
@@ -173,7 +174,7 @@ class WatchdogService(BaseService):
         while True:
             try:
                 message = self._subscription.get_nowait()
-            except Exception:
+            except queue.Empty:
                 return
             if message.get("event") in ACTIVITY_EVENTS:
                 self._last_activity = time.monotonic()

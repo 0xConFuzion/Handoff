@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 
-from handoff_runner.web import auth  # noqa: F401  (re-exported for callers)
+from handoff_runner.web import auth  # (re-exported for callers)
 
 TEST_PASSWORD = "test-operator-password"
 

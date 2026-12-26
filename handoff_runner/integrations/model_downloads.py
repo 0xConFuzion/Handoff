@@ -342,22 +342,24 @@ class ModelDownloadManager:
                 def progress(
                     payload: dict[str, Any],
                     offset: int = completed,
+                    _entry: dict[str, Any] = entry,
+                    _total: int = total,
                 ) -> None:
                     received = int(payload.get("bytes") or 0)
                     overall = offset + received
-                    percent = round(overall / total * 100, 1) if total else None
+                    percent = round(overall / _total * 100, 1) if _total else None
                     speed = payload.get("speed") or 0
                     self._update(
                         generation,
                         state="downloading",
                         repo=repo,
-                        file=entry["filename"],
+                        file=_entry["filename"],
                         bytes=overall,
-                        total=total,
+                        total=_total,
                         percent=percent,
                         speed=speed,
-                        eta=round((total - overall) / speed) if speed else None,
-                        message="Downloading " + entry["filename"],
+                        eta=round((_total - overall) / speed) if speed else None,
+                        message="Downloading " + _entry["filename"],
                     )
 
                 self._update(

@@ -134,7 +134,7 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):  # silence the test output
         return
 
-    def do_POST(self):  # noqa: N802 - http.server API
+    def do_POST(self):  # http.server API
         length = int(self.headers.get("Content-Length") or 0)
         message = json.loads(self.rfile.read(length) or b"{}")
         _Handler.seen_headers.append(dict(self.headers))
@@ -254,7 +254,7 @@ class _ExpiringHandler(BaseHTTPRequestHandler):
         if body:
             self.wfile.write(body)
 
-    def do_POST(self):  # noqa: N802 - http.server API
+    def do_POST(self):  # http.server API
         length = int(self.headers.get("Content-Length") or 0)
         message = json.loads(self.rfile.read(length) or b"{}")
         method = message.get("method")

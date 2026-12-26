@@ -589,7 +589,7 @@ class PerfStore:
             "context_tokens",
             "context_window",
         )
-        return {key: _round(value) for key, value in zip(keys, row)}
+        return {key: _round(value) for key, value in zip(keys, row, strict=True)}
 
     def run_history(
         self,
@@ -712,7 +712,7 @@ class PerfStore:
             "energy_wh",
             "requests",
         )
-        return {key: _round(value) for key, value in zip(keys, row)}
+        return {key: _round(value) for key, value in zip(keys, row, strict=True)}
 
     def timing_totals(self, run_id: int) -> dict[str, Any]:
         """Token and throughput totals reported by providers during one run."""
@@ -797,7 +797,7 @@ class PerfStore:
         )
         if row is None:
             return {key: None for key in keys} | {"sample_count": 0}
-        return {key: _round(value) for key, value in zip(keys, row)}
+        return {key: _round(value) for key, value in zip(keys, row, strict=True)}
 
     def recent_timings(self, limit: int = 500) -> list[dict[str, Any]]:
         """Return the most recent per-step timing rows, newest first."""

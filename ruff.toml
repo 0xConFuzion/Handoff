@@ -1,13 +1,17 @@
-# Ruff lint configuration. Deliberately narrow: pyflakes (F) catches unused
-# imports/variables and undefined names (which caught a real NameError in
-# web/routes/installer.py), and isort (I) keeps import blocks sorted. Broader
-# rule families (try-except-pass, blind-except, ...) are not enabled yet so
-# the gate stays green while the codebase is cleaned up incrementally.
+# Ruff lint configuration. Pyflakes (F) catches unused imports/variables and
+# undefined names (which caught a real NameError in web/routes/installer.py),
+# isort (I) keeps import blocks sorted, bugbear (B) catches loop-closure and
+# zip-length pitfalls, BLE001 forces every blind `except Exception` to be
+# narrowed or justified inline (the remaining ones are documented best-effort
+# boundaries in process termination / streaming / health probes), and RUF100
+# keeps suppression comments honest. SIM/PERF/S110 are intentionally not
+# enabled: try-except-pass cleanup and collapsible-if suggestions are mostly
+# noise in this codebase's best-effort worker paths.
 target-version = "py310"
 line-length = 120
 
 [lint]
-select = ["F", "I"]
+select = ["F", "I", "B", "BLE001", "RUF100"]
 
 [lint.per-file-ignores]
 # Backwards-compatibility shim: intentionally re-exports the real API by star.

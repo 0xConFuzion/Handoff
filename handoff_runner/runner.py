@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from handoff_runner import config, task_import
+from handoff_runner import config
 from handoff_runner.approvals import ApprovalBroker, approval_summary, call_attribute
 from handoff_runner.envpolicy import ENV_ALLOWLIST, allowlisted_environ  # noqa: F401
 from handoff_runner.llama_log_analysis import analyze_llama_logs
@@ -27,32 +27,33 @@ from handoff_runner.llama_log_analysis import analyze_llama_logs
 # these names historically lived in this module and existing imports/tests
 # still reference them here, though implementations now live in
 # runner_helpers / runner_execution.
-from handoff_runner.runner_execution import DESCENDANT_SETTLE as DESCENDANT_SETTLE
-from handoff_runner.runner_execution import MAX_LINE_QUEUE as MAX_LINE_QUEUE
 from handoff_runner.runner_execution import ExecutionMixin
 from handoff_runner.runner_helpers import ENGINE_LABELS as ENGINE_LABELS
+from handoff_runner.runner_helpers import MAX_MODEL_LENGTH as MAX_MODEL_LENGTH
+from handoff_runner.runner_helpers import REDACTED as REDACTED
 from handoff_runner.runner_helpers import (
-    MAX_MODEL_LENGTH,
     RunnerConflict,
     RunnerError,
     _clean_line,
-    _collect_secrets,
-    _llama_log_settings,
     _redact,
     _substep_prompt_path,
-    _write_private_text,
 )
-from handoff_runner.runner_helpers import REDACTED as REDACTED
 from handoff_runner.runner_helpers import _clean_pty_line as _clean_pty_line
+from handoff_runner.runner_helpers import _collect_secrets as _collect_secrets
 from handoff_runner.runner_helpers import _int_option as _int_option
+from handoff_runner.runner_helpers import _llama_log_settings as _llama_log_settings
 from handoff_runner.runner_helpers import _sandbox_enabled as _sandbox_enabled
 from handoff_runner.runner_helpers import _slug as _slug
 from handoff_runner.runner_helpers import _tool_name as _tool_name
 from handoff_runner.runner_helpers import _unique_path as _unique_path
+from handoff_runner.runner_helpers import _write_private_text as _write_private_text
 from handoff_runner.runner_helpers import pty as pty
 from handoff_runner.runner_logging import (
     RunLogger,
 )
+from handoff_runner.runner_process import DESCENDANT_SETTLE as DESCENDANT_SETTLE
+from handoff_runner.runner_process import MAX_LINE_QUEUE as MAX_LINE_QUEUE
+from handoff_runner.runner_process import ProcessMixin
 from handoff_runner.tasks import (
     TaskError,
     TaskSupervisor,
@@ -61,7 +62,7 @@ from handoff_runner.tasks import (
 LOGGER = logging.getLogger(__name__)
 
 from handoff_runner.engines.llamacpp import LlamaServer
-from handoff_runner.store import Store, now_iso
+from handoff_runner.store import Store
 
 MAX_SSE_SUBSCRIBERS = 64
 MAX_SSE_QUEUE = 500
@@ -122,7 +123,7 @@ def select_retry_items(
 
 
 
-class RunManager(ExecutionMixin):
+class RunManager(ExecutionMixin, ProcessMixin):
     """Owns the background runner thread and fans events out to SSE clients.
 
     Leaf execution lives in ``handoff_runner.runner_execution.ExecutionMixin``;
@@ -381,7 +382,7 @@ class RunManager(ExecutionMixin):
                 self.tasks.public(task)
                 for task in self._store.list_tasks(run_id)
             ]
-        except Exception:  # noqa: BLE001 - a task list must not break status
+        except Exception:  # a task list must not break status
             LOGGER.warning(
                 "Could not list tasks for run %s", run_id, exc_info=True
             )
@@ -493,405 +494,6 @@ class RunManager(ExecutionMixin):
             return self._start(filenames, options, only_steps=only_steps)
         finally:
             self._release_operation()
-
-    def _start(
-        self,
-        filenames: list[str],
-        options: dict[str, Any],
-        *,
-        only_steps: dict[str, dict[str, str]] | None = None,
-    ) -> dict:
-        workdir = Path(options["workdir"]).expanduser()
-        if not workdir.is_dir():
-            raise RunnerError(f"Working directory does not exist: {workdir}")
-
-        engine = str(options.get("engine") or "cli")
-        if self.registry is None:
-            raise RunnerError("Provider registry is not available.")
-        known = getattr(self.registry, "provider_known", None)
-        enabled_check = getattr(self.registry, "provider_enabled", None)
-        if callable(known) and not known(engine):
-            raise RunnerError(f"Unknown provider: {engine}")
-        # SEC-24: check the toggle before lookup so a disabled provider's
-        # module is never imported merely to reject a start request.
-        if callable(enabled_check) and not enabled_check(engine, options):
-            raise RunnerError(f"The “{engine}” provider is disabled. Enable it in Plugins.")
-        provider = self.registry.provider(engine)
-        if provider is None:
-            raise RunnerError(f"Unknown provider: {engine}")
-        if callable(enabled_check) and not enabled_check(engine, options):
-            raise RunnerError(f"The “{engine}” provider is disabled. Enable it in Plugins.")
-        try:
-            provider.validate(options)
-        except ValueError as exc:
-            raise RunnerError(str(exc)) from exc
-        label = provider.label(options)
-
-        # Resolve step-mode documents before creating the run. A file that
-        # cannot be split is reported as a failed item instead of aborting the
-        # whole start; only a selection with nothing runnable is rejected.
-        handoff_dir = Path(options["handoff_dir"]).expanduser()
-        queue_entries = options.get("queue_entries")
-        if isinstance(queue_entries, dict):
-            queue = dict(queue_entries)
-        else:
-            queue = {row["filename"]: row for row in self._store.get_queue()}
-        tasks_by_filename: dict[str, tuple[list[Any], dict[str, Any]]] = {}
-        step_notes: dict[str, str] = {}
-        step_warnings: list[str] = []
-        expansion_errors: dict[str, str] = {}
-        resolved_forced: dict[str, dict[str, str]] = {}
-        run_tasks_by_filename: dict[str, list[Any]] = {}
-        run_actions: dict[int, dict[str, Any]] = {}
-
-        for filename in filenames:
-            entry = queue.get(filename) or {}
-            if str(entry.get("mode") or "single") != "steps":
-                continue
-            importer_id = str(entry.get("steps_importer") or "markdown-tasks")
-            importer = None
-            if self.registry is not None:
-                known = getattr(self.registry, "importer_known", None)
-                if callable(known) and not known(importer_id):
-                    expansion_errors[filename] = (
-                        f"Step importer “{importer_id}” is not available."
-                    )
-                    continue
-                # SEC-24: never dispatch a disabled importer's code, even when
-                # a queue row still names it. Gate before lookup/import.
-                enabled_check = getattr(self.registry, "is_enabled", None)
-                if callable(enabled_check) and not enabled_check(importer_id, options):
-                    expansion_errors[filename] = (
-                        f"Step importer “{importer_id}” is disabled. Enable it in Plugins."
-                    )
-                    continue
-                importer = self.registry.importer(importer_id)
-            if importer is None:
-                expansion_errors[filename] = (
-                    f"Step importer “{importer_id}” is not available."
-                )
-                continue
-            path = handoff_dir / filename
-            try:
-                source = task_import.source_from_text(
-                    path.read_text(encoding="utf-8", errors="replace"), filename
-                )
-                importer_config = (options.get("plugin_config") or {}).get(
-                    importer_id, {}
-                )
-                mode = task_import.validate_mode(entry.get("steps_mode") or "auto")
-                tasks, _warnings = task_import.parse_tasks(
-                    importer, importer_config, source, mode
-                )
-            except (OSError, task_import.TaskImportError) as exc:
-                expansion_errors[filename] = f"Could not split into steps: {exc}"
-                continue
-            if not task_import.truthy(importer_config.get("include_completed")):
-                tasks = [task for task in tasks if not task.completed]
-            action_error = ""
-            for task in tasks:
-                if getattr(task, "action", None):
-                    try:
-                        self._validate_step_action(task.action, options)
-                    except RunnerError as exc:
-                        action_error = str(exc)
-                        break
-            if action_error:
-                expansion_errors[filename] = action_error
-                continue
-            # Keep the pre-selection order so a single-step retry can replay
-            # preceding change-agent actions to recover the active engine/model.
-            run_tasks_by_filename[filename] = list(tasks)
-            forced = (only_steps or {}).get(filename)
-            if forced is not None:
-                selected = []
-                matched: set[str] = set()
-                models: dict[str, str] = {}
-                for index, task in enumerate(tasks, start=1):
-                    key = task_import.step_key(task)
-                    by_index = f"#{index}"
-                    requested = [name for name in (key, by_index) if name in forced]
-                    if not requested:
-                        continue
-                    selected.append(task)
-                    matched.update(requested)
-                    models[key] = str(forced.get(key) or forced.get(by_index) or "")
-                missing = [name for name in forced if name not in matched]
-                tasks = selected
-                resolved_forced[filename] = models
-                if missing:
-                    step_warnings.append(
-                        f"{filename}: {len(missing)} selected step(s) no longer "
-                        "exist in the file."
-                    )
-                if not tasks:
-                    expansion_errors[filename] = (
-                        "None of the selected steps exist in the file anymore."
-                    )
-                    continue
-            if (
-                len(tasks) >= 2
-                or forced is not None
-                or any(getattr(task, "action", None) for task in tasks)
-            ):
-                tasks_by_filename[filename] = (tasks, importer_config)
-            else:
-                step_notes[filename] = (
-                    f"{filename}: no tasks detected; running as a single step."
-                    if not tasks
-                    else f"{filename}: only one task detected; running as a "
-                    "single step."
-                )
-
-        if expansion_errors and len(expansion_errors) == len(filenames):
-            details = " ".join(
-                f"{name}: {message}" for name, message in expansion_errors.items()
-            )
-            raise RunnerError(
-                f"{details} The run was not started; fix the file(s) or switch "
-                "them to single mode."
-            )
-
-        # Resolve per-file and per-step model overrides. The queue stores only
-        # overrides; an empty override means "use the model from Settings".
-        # An override saved for a different engine is never handed to this
-        # engine: it is ignored and reported in the run log instead.
-        model_key = str(getattr(provider, "model_key", "") or "")
-        use_models = bool(options.get("enable_step_models")) and bool(model_key)
-        global_model = str(options.get(model_key) or "") if model_key else ""
-        if len(global_model) > MAX_MODEL_LENGTH:
-            raise RunnerError(
-                f"The configured model name is longer than {MAX_MODEL_LENGTH} characters."
-            )
-        model_notes: list[str] = []
-
-        def usable_override(filename: str, value: str, owner: str) -> str:
-            if not value:
-                return ""
-            if owner and owner != engine:
-                model_notes.append(
-                    f"{filename}: ignoring model “{value}” "
-                    f"(saved for {owner}, running {engine})."
-                )
-                return ""
-            return value
-
-        parent_models: dict[str, str] = {}
-        step_models: dict[str, dict[str, str]] = {}
-        for filename in filenames:
-            entry = queue.get(filename) or {}
-            override = ""
-            if use_models:
-                raw_override = str(entry.get("model") or "")
-                if len(raw_override) > MAX_MODEL_LENGTH:
-                    raise RunnerError(
-                        f"The model override for {filename} is longer than "
-                        f"{MAX_MODEL_LENGTH} characters."
-                    )
-                override = usable_override(
-                    filename,
-                    raw_override,
-                    str(entry.get("model_engine") or ""),
-                )
-            parent_models[filename] = override or global_model
-            if filename in tasks_by_filename:
-                stored = (entry.get("step_models") or {}) if use_models else {}
-                forced_models = resolved_forced.get(filename, {})
-                resolvable: dict[str, str] = {}
-                for task in tasks_by_filename[filename][0]:
-                    key = task_import.step_key(task)
-                    saved = stored.get(key) or {}
-                    if isinstance(saved, dict):
-                        value = str(saved.get("model") or "")
-                        owner = str(saved.get("engine") or "")
-                    else:  # legacy row that bypassed the store decoder
-                        value, owner = str(saved), ""
-                    forced_model = str(forced_models.get(key) or "")
-                    if forced_model:
-                        if len(forced_model) > MAX_MODEL_LENGTH:
-                            raise RunnerError(
-                                f"A retried model override in {filename} is longer "
-                                f"than {MAX_MODEL_LENGTH} characters."
-                            )
-                        value, owner = forced_model, ""
-                    if len(value) > MAX_MODEL_LENGTH:
-                        raise RunnerError(
-                            f"A model override in {filename} is longer than "
-                            f"{MAX_MODEL_LENGTH} characters."
-                        )
-                    resolvable[key] = usable_override(filename, value, owner)
-                step_models[filename] = resolvable
-
-        llama_log_enabled, llama_log_cap = _llama_log_settings(
-            self._store.get_settings()
-        )
-
-        with self._lock:
-            if self._state != "idle":
-                # A conflict, not a configuration error: a caller that
-                # checked is_running a moment ago must still get a 409.
-                raise RunnerConflict("A run is already in progress.")
-
-            started_at = now_iso()
-            self._secrets = _collect_secrets(options, self.registry)
-            label = _redact(label, self._secrets)
-            run_id, items = self._store.create_run(
-                template=label,
-                workdir=str(workdir),
-                filenames=filenames,
-                started_at=started_at,
-                engine=engine,
-                models=parent_models,
-                runner_id=str(options.get("runner_id") or "default"),
-                runner_name=str(options.get("runner_name") or "Default"),
-            )
-            for filename, (tasks, importer_config) in tasks_by_filename.items():
-                parent = next(
-                    item
-                    for item in items
-                    if item["filename"] == filename and item["parent_id"] is None
-                )
-                step_rows = []
-                for task in tasks:
-                    key = task_import.step_key(task)
-                    action = getattr(task, "action", None)
-                    step_model = step_models.get(filename, {}).get(key, "")
-                    step_rows.append(
-                        {
-                            "title": task.title,
-                            "model": "" if action else (step_model or parent_models[filename]),
-                            "step_key": key,
-                            "source_start": task.start_line,
-                            "source_end": task.end_line,
-                            "kind": "action" if action else "task",
-                        }
-                    )
-                children = self._store.add_run_steps(
-                    run_id,
-                    parent["id"],
-                    step_rows,
-                )
-                for task, child in zip(tasks, children):
-                    action = getattr(task, "action", None)
-                    if action:
-                        run_actions[child["id"]] = action
-                        continue
-                    content = task_import.render_task(
-                        task,
-                        filename,
-                        task.index + 1,
-                        len(tasks),
-                        importer_config,
-                    )
-                    prompt_path = _substep_prompt_path(run_id, child["id"])
-                    prompt_path.parent.mkdir(parents=True, exist_ok=True)
-                    _write_private_text(prompt_path, content)
-                items.extend(children)
-                step_notes[filename] = f"Split {filename} into {len(tasks)} steps."
-            for filename, message in expansion_errors.items():
-                parent = next(
-                    item
-                    for item in items
-                    if item["filename"] == filename and item["parent_id"] is None
-                )
-                finished = now_iso()
-                self._store.update_run_item(
-                    parent["id"],
-                    status="failed",
-                    note=message,
-                    finished_at=finished,
-                )
-                parent.update(
-                    status="failed",
-                    note=message,
-                    finished_at=finished,
-                )
-            items.sort(
-                key=lambda item: (
-                    item["position"],
-                    item["step_index"],
-                    item["id"],
-                )
-            )
-            self._state = "running"
-            self._stop_event.clear()
-            self._effective_approval_mode = str(
-                options.get("tool_approval_mode") or "auto_safe"
-            )
-            self._pending_approval = None
-            self._approval_event = None
-            self._approval_decision = None
-            self._run_tasks_by_filename = run_tasks_by_filename
-            self._run_actions = run_actions
-            self._run_forced_models = resolved_forced
-            self._log_writer.reset_for_run()
-            self._current_item_id = None
-            self._last_leaf_model = None
-            self._run_context = None
-            self._llama_log_enabled = llama_log_enabled
-            self._llama_log_cap = llama_log_cap
-            self._llama_log_lines = 0
-            self._llama_log_truncated = False
-            self._run = {
-                "id": run_id,
-                "status": "running",
-                "started_at": started_at,
-                "finished_at": None,
-                "total_items": len(items),
-                "completed_items": 0,
-                "command_template": label,
-                "workdir": str(workdir),
-                "items": items,
-                "interrupted": False,
-                "engine": engine,
-                "runner_id": str(options.get("runner_id") or "default"),
-                "runner_name": str(options.get("runner_name") or "Default"),
-                "backups": [],
-            }
-            totals = self._store.recompute_run_totals(run_id)
-            self._run.update(
-                {
-                    "total_items": totals["total_items"],
-                    "total_steps": totals["total_steps"],
-                    "completed_items": totals["completed_items"],
-                    "completed_steps": totals["completed_steps"],
-                    "items": items,
-                }
-            )
-            self._thread = threading.Thread(
-                target=self._run_queue,
-                args=(
-                    run_id,
-                    items,
-                    Path(options["handoff_dir"]).expanduser(),
-                    workdir,
-                    options,
-                ),
-                name=f"handoff-run-{run_id}",
-                daemon=True,
-            )
-
-        # Publish the running state before the worker can emit log/item events.
-        # Otherwise a fast worker can log first and the client's status handler
-        # clears the terminal it just populated.
-        self._broadcast("status", self._status_payload())
-        for filename in filenames:
-            note = step_notes.get(filename)
-            if note:
-                self._log(None, note, "system")
-            error = expansion_errors.get(filename)
-            if error:
-                self._log(None, f"{filename}: {error}", "error")
-        for note in model_notes:
-            self._log(None, note, "system")
-        for warning in step_warnings:
-            self._log(None, warning, "error")
-        # Capture the response before the worker starts: live SSE log events are
-        # newer than this snapshot, so it must never contain lines the client
-        # could mistake for the complete terminal history.
-        initial_snapshot = self.snapshot()
-        self._thread.start()
-        return initial_snapshot
 
     def stop(self) -> bool:
         with self._lock:
@@ -1131,7 +733,7 @@ class RunManager(ExecutionMixin):
             self._store.update_run(
                 run_id, llama_errors=errors, llama_warnings=warnings
             )
-        except Exception:  # noqa: BLE001 - the badge must never fail a run
+        except Exception:  # the badge must never fail a run
             LOGGER.warning(
                 "Could not record llama.cpp issue counts for run %s",
                 run_id,
