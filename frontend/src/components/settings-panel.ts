@@ -1080,6 +1080,13 @@ export class SettingsPanel extends LitElement {
       .page-head { align-items: flex-start; flex-direction: column; gap: 14px; padding: 22px 0 18px; }
       .page-head h1 { font-size: 24px; }
       .field-grid.two, .field-grid.three, .perf-track-grid, .system-grid, .diag-grid { grid-template-columns: minmax(0, 1fr); }
+      .card-head { flex-wrap: wrap; gap: 10px; }
+      .card-head > * { min-width: 0; }
+      .card-foot { flex-wrap: wrap; }
+      .field-row { flex-wrap: wrap; }
+      .field-row .field { min-width: 0; }
+      .model-profile-row .field { flex: 1 1 100%; }
+      .model-profile-row .field-button { flex: 1 1 auto; }
       .plugin-head { align-items: flex-start; flex-wrap: wrap; }
       .plugin-main { flex: 1 1 calc(100% - 50px); }
       .plugin-actions { width: 100%; justify-content: flex-end; padding-top: 6px; border-top: 1px solid var(--border); }
@@ -1092,6 +1099,7 @@ export class SettingsPanel extends LitElement {
         top: 12px;
         left: 12px;
         right: 12px;
+        width: auto;
         transform: none;
         max-width: none;
       }

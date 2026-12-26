@@ -84,6 +84,9 @@ partial path. Planned follow-ups:
      - `tests/test_e2e_lit_runner_history.py` — real CLI streaming/cancel,
        tool approval allow flow, and History detail lazy logs.
      - `tests/test_e2e_lit_models_layout.py` — local model selection, mocked
-       source browse/detail, narrow viewport rendering, and theme persistence.
+       source browse/detail, 390px overflow checks across every tab and
+       Settings section (including open plugin config/backups and the
+       New-handoff dialog), and theme persistence.
      - `tests/test_e2e_lit_settings_panels.py` — backups browser selection and
-       deletion, and plugin workflow toggle persistence.
+       deletion, plugin workflow toggle persistence, inline Hugging Face
+       token configuration, and model profile save/update/reload/delete.

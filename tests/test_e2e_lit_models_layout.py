@@ -5,6 +5,8 @@ import time
 
 import pytest
 
+from handoff_runner import backup
+
 pytestmark = pytest.mark.e2e
 
 
@@ -107,9 +109,49 @@ def test_lit_models_local_use_and_browse_detail(e2e_page, monkeypatch):
     assert "lit-model-q4_k_m.gguf" in recommended.inner_text()
 
 
-def test_lit_mobile_viewport_renders_and_collapses_sidebar(e2e_page):
-    page = e2e_page.page
+def _assert_no_horizontal_overflow(page, label: str, selector: str):
+    metrics = page.evaluate(
+        """() => {
+            const root = document.querySelector('app-shell').shadowRoot;
+            const content = root.querySelector('main.content');
+            return {
+                doc: document.documentElement.scrollWidth,
+                body: document.body.scrollWidth,
+                contentScroll: content.scrollWidth,
+                contentClient: content.clientWidth,
+            };
+        }"""
+    )
+    assert metrics["doc"] <= 391, f"{label}: document scrollWidth {metrics['doc']} > 391"
+    assert metrics["body"] <= 391, f"{label}: body scrollWidth {metrics['body']} > 391"
+    assert metrics["contentScroll"] <= metrics["contentClient"] + 1, (
+        f"{label}: shell content scrollWidth {metrics['contentScroll']} "
+        f"> clientWidth {metrics['contentClient']}"
+    )
+    panel = page.locator(selector)
+    panel_metrics = panel.evaluate(
+        "(el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth })"
+    )
+    assert panel_metrics["scrollWidth"] <= panel_metrics["clientWidth"] + 1, (
+        f"{label}: panel scrollWidth {panel_metrics['scrollWidth']} "
+        f"> clientWidth {panel_metrics['clientWidth']}"
+    )
+
+
+def test_lit_mobile_390_no_overflow_all_tabs_and_settings(e2e_page):
+    page, app = e2e_page.page, e2e_page.app
     (e2e_page.handoffs / "mobile.md").write_text("# Mobile check\n", encoding="utf-8")
+    work = e2e_page.tmp / "mobile-backup-work"
+    work.mkdir()
+    (work / "keep.txt").write_text("keep\n", encoding="utf-8")
+    backup.create_backup(
+        work,
+        e2e_page.config.BACKUPS_DIR,
+        label="run-000012-20261205-143000/01-survey",
+        run_id=12,
+    )
+    app.store.set_settings({"perf_enabled": "1", "perf_sample_seconds": "3600"})
+    app.deps.apply_performance_state()
     page.set_viewport_size({"width": 390, "height": 844})
     page.goto(e2e_page.base)
     page.wait_for_selector("queue-panel")
@@ -118,10 +160,13 @@ def test_lit_mobile_viewport_renders_and_collapses_sidebar(e2e_page):
     # The collapsed sidebar leaves the active panel visible and usable.
     page.click('app-shell button[title="Collapse sidebar"]')
     page.wait_for_selector("app-shell aside.sidebar.collapsed")
+
     for label, selector in [
+        ("Queue", "queue-panel"),
         ("Runner", "runner-panel"),
         ("History", "history-panel"),
         ("Models", "models-panel"),
+        ("Performance", "performance-panel"),
         ("Settings", "settings-panel"),
     ]:
         page.click(f'side-nav button[title="{label}"]')
@@ -129,9 +174,44 @@ def test_lit_mobile_viewport_renders_and_collapses_sidebar(e2e_page):
         assert page.locator(f'side-nav button[title="{label}"]').get_attribute(
             "aria-current"
         ) == "page"
-    # The settings panel itself fits within the narrow viewport content box.
-    width = page.locator("settings-panel").evaluate("(el) => el.getBoundingClientRect().width")
-    assert width <= 390
+        page.wait_for_timeout(200)
+        _assert_no_horizontal_overflow(page, f"{label} tab", selector)
+
+    sections = [
+        ("engine", "Engine"),
+        ("workspace", "Workspace"),
+        ("sandbox", "Sandbox & limits"),
+        ("data", "Data & backups"),
+        ("performance", "Performance"),
+        ("diagnostics", "Diagnostics"),
+        ("plugins", "Plugins"),
+        ("mcps", "MCPs"),
+        ("system", "System"),
+    ]
+    for section, label in sections:
+        page.click(
+            f'settings-panel .settings-nav button[data-settings-jump="settings-{section}"]'
+        )
+        page.wait_for_selector(f"settings-panel #settings-{section}")
+        page.wait_for_timeout(150)
+        _assert_no_horizontal_overflow(page, f"Settings {label}", "settings-panel")
+        if section == "data":
+            page.click("#backupsCollapseBtn")
+            page.wait_for_selector(".backup-run")
+            _assert_no_horizontal_overflow(page, "Settings backups open", "settings-panel")
+        if section == "plugins":
+            page.click('[data-plugin-expand="huggingface"]')
+            page.wait_for_selector('[data-plugin-config-panel="huggingface"]:not([hidden])')
+            _assert_no_horizontal_overflow(page, "Settings plugin config open", "settings-panel")
+
+    # The New-handoff dialog fits inside the narrow viewport.
+    page.click('side-nav button[title="Queue"]')
+    page.wait_for_selector("queue-panel")
+    page.click("queue-panel button:has-text('New handoff')")
+    page.wait_for_selector('queue-panel .modal[aria-label="New handoff"]')
+    modal_box = page.locator('queue-panel .modal[aria-label="New handoff"]').bounding_box()
+    assert modal_box is not None and modal_box["x"] >= 0
+    assert modal_box["x"] + modal_box["width"] <= 390
 
 
 def test_lit_theme_toggle_persists_across_reload(e2e_page):

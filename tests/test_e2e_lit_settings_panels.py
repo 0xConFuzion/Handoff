@@ -1,6 +1,7 @@
-"""Focused Lit Playwright coverage for Settings data/backups and plugin toggles."""
+"""Focused Lit Playwright coverage for Settings data, plugins, and profiles."""
 from __future__ import annotations
 
+import json
 import time
 
 import pytest
@@ -77,4 +78,115 @@ def test_lit_plugin_workflow_toggle_persists(e2e_page):
         lambda: (app.store.get_settings().get("plan_then_code") == "1")
         == (not before),
         message="plan_then_code setting persistence",
+    )
+
+
+def test_lit_model_source_token_config(e2e_page):
+    page, app = e2e_page.page, e2e_page.app
+    page.goto(e2e_page.base + "/#settings/plugins")
+    page.wait_for_selector("settings-panel")
+
+    row = page.locator('[data-plugin-row="huggingface"]')
+    row.wait_for(state="visible")
+    assert "Hugging Face" in row.inner_text()
+    page.click('[data-plugin-expand="huggingface"]')
+    panel = page.locator('[data-plugin-config-panel="huggingface"]')
+    panel.wait_for(state="visible")
+
+    panel.locator('[data-plugin-field="token"]').fill("hf_e2e_token")
+    panel.locator("[data-plugin-save]").click()
+    _wait_until(
+        page,
+        lambda: app.store.get_settings().get("plugin.huggingface.token")
+        == "hf_e2e_token",
+        message="plugin token persistence",
+    )
+
+
+def test_lit_model_profile_save_update_reload_delete(e2e_page):
+    page, app = e2e_page.page, e2e_page.app
+    app.store.set_settings({"engine": "local", "model_path": ""})
+
+    data_dir = e2e_page.config.DATA_DIR
+    data_dir.mkdir(parents=True, exist_ok=True)
+    profiles_path = data_dir / "model-profiles.json"
+    profiles_path.write_text(json.dumps({"profiles": {}}), encoding="utf-8")
+
+    def read_profiles() -> dict:
+        return json.loads(profiles_path.read_text(encoding="utf-8")).get("profiles", {})
+
+    page.goto(e2e_page.base + "/#settings/engine")
+    page.wait_for_selector("settings-panel #modelProfileSelect")
+    page.click("#modelProfileReload")
+
+    # Save the current settings as a new profile through the Lit modal.
+    page.click("#modelProfileSave")
+    modal = page.locator("settings-panel .modal")
+    modal.wait_for(state="visible")
+    modal.locator("[data-modal-input]").fill("profile-one")
+    modal.locator("button:has-text('Save profile')").click()
+    modal.wait_for(state="hidden")
+    _wait_until(
+        page,
+        lambda: "profile-one" in read_profiles(),
+        message="profile save",
+    )
+    _wait_until(
+        page,
+        lambda: page.locator(
+            "#modelProfileSelect option[value='profile-one']"
+        ).count()
+        == 1,
+        message="saved profile option",
+    )
+
+    # Update the stored profile from the form. ``llama_ctx`` lives under the
+    # collapsed "Server tuning" advanced block, so open it first.
+    page.select_option("#modelProfileSelect", "profile-one")
+    page.locator("settings-panel details.advanced", has_text="Server tuning").locator(
+        "summary"
+    ).click()
+    page.locator('settings-panel [name="llama_ctx"]').fill("8192")
+    page.click("#modelProfileUpdate")
+    _wait_until(
+        page,
+        lambda: str(
+            read_profiles().get("profile-one", {})
+            .get("settings", {})
+            .get("llama_ctx")
+        )
+        == "8192",
+        message="profile update",
+    )
+
+    # It survives a reload of the profile list.
+    page.click("#modelProfileReload")
+    _wait_until(
+        page,
+        lambda: page.locator(
+            "#modelProfileSelect option[value='profile-one']"
+        ).count()
+        == 1,
+        message="profile reload",
+    )
+
+    # Delete it through the Lit confirmation dialog.
+    page.click("#modelProfileDelete")
+    modal = page.locator("settings-panel .modal")
+    modal.wait_for(state="visible")
+    assert "Delete model profile?" in modal.inner_text()
+    modal.locator("button:has-text('Delete profile')").click()
+    modal.wait_for(state="hidden")
+    _wait_until(
+        page,
+        lambda: "profile-one" not in read_profiles(),
+        message="profile delete",
+    )
+    _wait_until(
+        page,
+        lambda: page.locator(
+            "#modelProfileSelect option[value='profile-one']"
+        ).count()
+        == 0,
+        message="deleted profile option",
     )
