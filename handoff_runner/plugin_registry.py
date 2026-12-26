@@ -13,6 +13,8 @@ from handoff_runner import config
 PLUGIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 API_VERSION = 1
 
+KINDS = ("provider", "workflow", "importer", "service", "model_source", "tool_source")
+
 
 def _truthy(value: Any) -> bool:
     return str(value).strip().lower() in {"1", "true", "on", "yes"}
@@ -26,8 +28,18 @@ def is_secret_field(field: dict[str, Any]) -> bool:
     return str(field.get("type") or "") in SECRET_FIELD_TYPES
 
 
+def _str_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value if isinstance(item, str) and str(item).strip()][:32]
+
+
 class PluginRegistry:
-    def __init__(self, plugins_dir: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        plugins_dir: str | Path | None = None,
+        settings: dict[str, Any] | None = None,
+    ) -> None:
         self.plugins_dir = Path(plugins_dir or (config.BASE_DIR / "plugins"))
         self.providers: dict[str, Any] = {}
         self.workflows: dict[str, Any] = {}
@@ -38,10 +50,13 @@ class PluginRegistry:
         self.descriptors: list[dict[str, Any]] = []
         self.errors: list[dict[str, str]] = []
         self._manifests: dict[str, dict[str, Any]] = {}
+        self._entries: dict[str, dict[str, Any]] = {}
+        self._loaded: set[str] = set()
+        self._failed: dict[str, str] = {}
         self.last_probes: dict[str, dict[str, Any]] = {}
-        self.reload()
+        self.reload(settings)
 
-    def reload(self) -> None:
+    def reload(self, settings: dict[str, Any] | None = None) -> None:
         self.providers = {}
         self.workflows = {}
         self.importers = {}
@@ -51,9 +66,25 @@ class PluginRegistry:
         self.descriptors = []
         self.errors = []
         self._manifests = {}
+        self._entries = {}
+        self._loaded = set()
+        self._failed = {}
         self.last_probes = {}
         self._load_builtin_providers()
         self._load_plugins()
+        # Only plugins enabled for the current settings are imported. Disabled
+        # plugins keep their manifest descriptor and are loaded on demand.
+        self.ensure_enabled_loaded(settings if settings is not None else {})
+
+    def _mapping(self, kind: str) -> dict[str, Any]:
+        return {
+            "provider": self.providers,
+            "workflow": self.workflows,
+            "importer": self.importers,
+            "service": self.services,
+            "model_source": self.model_sources,
+            "tool_source": self.tool_sources,
+        }[kind]
 
     # -- built-ins -------------------------------------------------------
     def _load_builtin_providers(self) -> None:
@@ -104,26 +135,12 @@ class PluginRegistry:
                 if plugin_id in seen:
                     raise ValueError("duplicate plugin id")
                 seen.add(plugin_id)
-                if (
-                    plugin_id in self.providers
-                    or plugin_id in self.workflows
-                    or plugin_id in self.importers
-                    or plugin_id in self.services
-                    or plugin_id in self.model_sources
-                    or plugin_id in self.tool_sources
-                ):
+                if any(plugin_id in self._mapping(kind) for kind in KINDS):
                     raise ValueError("plugin id collides with a built-in")
                 if int(manifest.get("api_version") or 0) != API_VERSION:
                     raise ValueError(f"unsupported plugin api_version (expected {API_VERSION})")
                 kind = str(manifest.get("kind") or "")
-                if kind not in {
-                    "provider",
-                    "workflow",
-                    "importer",
-                    "service",
-                    "model_source",
-                    "tool_source",
-                }:
+                if kind not in KINDS:
                     raise ValueError(
                         "kind must be provider, workflow, importer, service, "
                         "model_source, or tool_source"
@@ -136,58 +153,26 @@ class PluginRegistry:
                     raise ValueError("entry path escapes the plugin folder") from exc
                 if not entry.is_file():
                     raise ValueError("entry file not found")
-                module_name = "handoff_plugin_" + re.sub(r"[^a-z0-9_]", "_", plugin_id)
-                spec = importlib.util.spec_from_file_location(module_name, entry)
-                if spec is None or spec.loader is None:
-                    raise ValueError("could not create an import spec")
-                module = importlib.util.module_from_spec(spec)
-                # Register before exec: dataclasses (and pickling) look the
-                # owning module up in sys.modules while the class is created.
-                sys.modules[module_name] = module
-                try:
-                    spec.loader.exec_module(module)
-                except BaseException:
-                    sys.modules.pop(module_name, None)
-                    raise
-                if kind == "importer":
-                    instance = getattr(module, "IMPORTER", None)
-                    if instance is None:
-                        raise ValueError("plugin.py must export IMPORTER for an importer plugin")
-                elif kind == "service":
-                    instance = getattr(module, "SERVICE", None)
-                    if instance is None:
-                        raise ValueError("plugin.py must export SERVICE for a service plugin")
-                elif kind == "model_source":
-                    instance = getattr(module, "MODEL_SOURCE", None)
-                    if instance is None:
-                        raise ValueError("plugin.py must export MODEL_SOURCE for a model source plugin")
-                elif kind == "tool_source":
-                    instance = getattr(module, "TOOL_SOURCE", None)
-                    if instance is None:
-                        raise ValueError("plugin.py must export TOOL_SOURCE for a tool source plugin")
-                else:
-                    instance = getattr(module, "PROVIDER", None) or getattr(module, "WORKFLOW", None)
-                    if instance is None:
-                        raise ValueError("plugin.py must export PROVIDER or WORKFLOW")
-                object_id = str(getattr(instance, "id", ""))
-                if object_id != plugin_id:
-                    raise ValueError(f"plugin object id “{object_id}” does not match manifest id “{plugin_id}”")
-                config_schema = getattr(instance, "config_schema", []) or []
+                # Static metadata lets disabled plugins be described without
+                # importing (executing) their module. Plugins may omit these
+                # fields; the descriptor is refreshed when the module loads.
+                config_schema = manifest.get("config_schema") or []
                 if not isinstance(config_schema, list) or not all(
                     isinstance(field, dict) for field in config_schema
                 ):
                     raise ValueError("config_schema must be a list of objects")
-                def _str_list(value: object) -> list[str]:
-                    if not isinstance(value, list):
-                        return []
-                    return [str(item) for item in value if isinstance(item, str) and str(item).strip()][:32]
-
+                config_actions = manifest.get("config_actions") or []
+                if not isinstance(config_actions, list) or not all(
+                    isinstance(action, dict) for action in config_actions
+                ):
+                    raise ValueError("config_actions must be a list of objects")
+                hooks = _str_list(manifest.get("hooks"))
                 descriptor = {
                     "id": plugin_id,
-                    "name": str(manifest.get("name") or getattr(instance, "name", plugin_id)),
-                    "version": str(manifest.get("version") or getattr(instance, "version", "")),
+                    "name": str(manifest.get("name") or plugin_id),
+                    "version": str(manifest.get("version") or ""),
                     "kind": kind,
-                    "description": str(manifest.get("description") or getattr(instance, "description", "")),
+                    "description": str(manifest.get("description") or ""),
                     "builtin": False,
                     "bundled": plugin_id in {
                         "opencode",
@@ -205,8 +190,8 @@ class PluginRegistry:
                     "healthy": True,
                     "error": "",
                     "config_schema": config_schema,
-                    "config_actions": list(getattr(instance, "config_actions", []) or []),
-                    "hooks": list(getattr(instance, "hooks", []) or []),
+                    "config_actions": config_actions,
+                    "hooks": hooks,
                     # SEC-10: permission/capability declarations. Manifests
                     # may declare what a plugin can do (network, filesystem,
                     # subprocess, ...). Surfaced in the API so the operator can
@@ -216,19 +201,16 @@ class PluginRegistry:
                     "manifest": manifest,
                     "path": str(folder),
                 }
-                if kind == "provider":
-                    self.providers[plugin_id] = instance
-                elif kind == "workflow":
-                    self.workflows[plugin_id] = instance
-                elif kind == "service":
-                    self.services[plugin_id] = instance
-                elif kind == "model_source":
-                    self.model_sources[plugin_id] = instance
-                elif kind == "tool_source":
-                    self.tool_sources[plugin_id] = instance
-                else:
-                    self.importers[plugin_id] = instance
                 self._manifests[plugin_id] = manifest
+                self._entries[plugin_id] = {
+                    "plugin_id": plugin_id,
+                    "folder": folder,
+                    "manifest": manifest,
+                    "kind": kind,
+                    "entry": entry,
+                    "module_name": "handoff_plugin_" + re.sub(r"[^a-z0-9_]", "_", plugin_id),
+                    "descriptor": descriptor,
+                }
                 self.descriptors.append(descriptor)
             except Exception as exc:  # noqa: BLE001 - a bad plugin must not break the app
                 safe_manifest = manifest if isinstance(manifest, dict) else {}
@@ -251,28 +233,177 @@ class PluginRegistry:
                     }
                 )
 
+    # -- lazy loading ----------------------------------------------------
+    def _mark_failed(self, entry: dict[str, Any], exc: Exception) -> None:
+        plugin_id = entry["plugin_id"]
+        message = str(exc)
+        self._loaded.discard(plugin_id)
+        if plugin_id not in self._failed:
+            self._failed[plugin_id] = message
+            self.errors.append({"id": plugin_id, "error": message})
+        descriptor = entry["descriptor"]
+        descriptor.update(
+            {
+                "description": "",
+                "builtin": False,
+                "bundled": False,
+                "enabled": False,
+                "healthy": False,
+                "error": message,
+                "config_schema": [],
+                "config_actions": [],
+                "hooks": [],
+            }
+        )
+
+    def _ensure_loaded(self, plugin_id: str) -> bool:
+        """Import a plugin module on first use. Disabled plugins stay untouched."""
+        if plugin_id in self._loaded:
+            return True
+        if plugin_id in self._failed:
+            return False
+        entry = self._entries.get(plugin_id)
+        if entry is None:
+            return False
+        manifest = entry["manifest"]
+        kind = entry["kind"]
+        module_name = entry["module_name"]
+        try:
+            spec = importlib.util.spec_from_file_location(module_name, entry["entry"])
+            if spec is None or spec.loader is None:
+                raise ValueError("could not create an import spec")
+            module = importlib.util.module_from_spec(spec)
+            # Register before exec: dataclasses (and pickling) look the
+            # owning module up in sys.modules while the class is created.
+            sys.modules[module_name] = module
+            try:
+                spec.loader.exec_module(module)
+            except BaseException:
+                sys.modules.pop(module_name, None)
+                raise
+            if kind == "importer":
+                instance = getattr(module, "IMPORTER", None)
+                if instance is None:
+                    raise ValueError("plugin.py must export IMPORTER for an importer plugin")
+            elif kind == "service":
+                instance = getattr(module, "SERVICE", None)
+                if instance is None:
+                    raise ValueError("plugin.py must export SERVICE for a service plugin")
+            elif kind == "model_source":
+                instance = getattr(module, "MODEL_SOURCE", None)
+                if instance is None:
+                    raise ValueError("plugin.py must export MODEL_SOURCE for a model source plugin")
+            elif kind == "tool_source":
+                instance = getattr(module, "TOOL_SOURCE", None)
+                if instance is None:
+                    raise ValueError("plugin.py must export TOOL_SOURCE for a tool source plugin")
+            else:
+                instance = getattr(module, "PROVIDER", None) or getattr(module, "WORKFLOW", None)
+                if instance is None:
+                    raise ValueError("plugin.py must export PROVIDER or WORKFLOW")
+            object_id = str(getattr(instance, "id", ""))
+            if object_id != plugin_id:
+                raise ValueError(f"plugin object id “{object_id}” does not match manifest id “{plugin_id}”")
+            config_schema = getattr(instance, "config_schema", []) or []
+            if not isinstance(config_schema, list) or not all(
+                isinstance(field, dict) for field in config_schema
+            ):
+                raise ValueError("config_schema must be a list of objects")
+            config_actions = getattr(instance, "config_actions", []) or []
+            if not isinstance(config_actions, list) or not all(
+                isinstance(action, dict) for action in config_actions
+            ):
+                raise ValueError("config_actions must be a list of objects")
+            hooks = _str_list(getattr(instance, "hooks", []))
+        except Exception as exc:  # noqa: BLE001 - report, never crash the app
+            sys.modules.pop(module_name, None)
+            self._mark_failed(entry, exc)
+            return False
+
+        descriptor = entry["descriptor"]
+        # For loaded modules the instance is authoritative; the static manifest
+        # copy only carries hidden-plugin metadata before this point.
+        descriptor["config_schema"] = config_schema
+        descriptor["config_actions"] = config_actions
+        descriptor["hooks"] = hooks
+        if not manifest.get("name"):
+            descriptor["name"] = str(getattr(instance, "name", plugin_id))
+        if not manifest.get("version"):
+            descriptor["version"] = str(getattr(instance, "version", ""))
+        if not manifest.get("description"):
+            descriptor["description"] = str(getattr(instance, "description", ""))
+        self._mapping(kind)[plugin_id] = instance
+        self._loaded.add(plugin_id)
+        return True
+
+    def ensure_enabled_loaded(self, settings: dict[str, Any]) -> None:
+        """Load every enabled plugin once; disabled code is never imported."""
+        for plugin_id in list(self._entries):
+            if plugin_id in self._loaded or plugin_id in self._failed:
+                continue
+            if self.is_enabled(plugin_id, settings):
+                self._ensure_loaded(plugin_id)
+
     # -- lookup ----------------------------------------------------------
+    def _instance(self, kind: str, plugin_id: str) -> Any | None:
+        mapping = self._mapping(kind)
+        if plugin_id in mapping:
+            return mapping[plugin_id]
+        entry = self._entries.get(plugin_id)
+        if entry is None or entry["kind"] != kind:
+            return None
+        self._ensure_loaded(plugin_id)
+        return mapping.get(plugin_id)
+
     def provider(self, provider_id: str) -> Any | None:
-        return self.providers.get(provider_id)
+        return self._instance("provider", provider_id)
 
     def workflow(self, workflow_id: str) -> Any | None:
-        return self.workflows.get(workflow_id)
+        return self._instance("workflow", workflow_id)
 
     def importer(self, importer_id: str) -> Any | None:
-        return self.importers.get(importer_id)
+        return self._instance("importer", importer_id)
 
     def service(self, service_id: str) -> Any | None:
-        return self.services.get(service_id)
+        return self._instance("service", service_id)
 
     def model_source(self, source_id: str) -> Any | None:
-        return self.model_sources.get(source_id)
+        return self._instance("model_source", source_id)
 
     def tool_source(self, source_id: str) -> Any | None:
-        return self.tool_sources.get(source_id)
+        return self._instance("tool_source", source_id)
+
+    def has_plugin(self, plugin_id: str, kind: str | None = None) -> bool:
+        """Whether a plugin is known without importing its module."""
+        if plugin_id in self._failed:
+            return False
+        mapping = self._mapping(kind) if kind in KINDS else None
+        if mapping is not None and plugin_id in mapping:
+            return True
+        if plugin_id in self._loaded:
+            # Once loaded, the mapping is authoritative. Tests and callers
+            # remove entries from it to simulate an unavailable plugin.
+            if kind is None:
+                return any(plugin_id in self._mapping(name) for name in KINDS)
+            return False
+        entry = self._entries.get(plugin_id)
+        if entry is not None and (kind is None or entry["kind"] == kind):
+            return True
+        if kind is None:
+            return any(plugin_id in self._mapping(name) for name in KINDS)
+        return False
+
+    def provider_known(self, provider_id: str) -> bool:
+        return self.has_plugin(provider_id, "provider")
+
+    def importer_known(self, importer_id: str) -> bool:
+        return self.has_plugin(importer_id, "importer")
 
     def is_enabled(self, plugin_id: str, settings: dict[str, Any]) -> bool:
         if plugin_id in {"preview", "cli", "local", "api"}:
             return True
+        if plugin_id in self._failed:
+            return False
         # The runner derives this map from the saved settings, so it already
         # reflects every UI toggle (including the special plan_then_code key).
         states = settings.get("plugin_states")
@@ -289,21 +420,47 @@ class PluginRegistry:
     def provider_enabled(self, provider_id: str, settings: dict[str, Any]) -> bool:
         return self.is_enabled(provider_id, settings)
 
+    def enabled_provider(self, provider_id: str, settings: dict[str, Any]) -> Any | None:
+        """Return a provider only when enabled, loading it at most once."""
+        if not self.provider_enabled(provider_id, settings):
+            return None
+        return self.provider(provider_id)
+
+    def _enabled_instances(self, kind: str, settings: dict[str, Any]) -> list[Any]:
+        self.ensure_enabled_loaded(settings)
+        mapping = self._mapping(kind)
+        ids = [
+            plugin_id
+            for plugin_id, entry in self._entries.items()
+            if entry["kind"] == kind
+        ]
+        for plugin_id in mapping:
+            if plugin_id not in ids and plugin_id not in self._failed:
+                ids.append(plugin_id)
+        enabled: list[Any] = []
+        for plugin_id in ids:
+            if not self.is_enabled(plugin_id, settings):
+                continue
+            instance = mapping.get(plugin_id)
+            if instance is None and plugin_id in self._entries:
+                if self._ensure_loaded(plugin_id):
+                    instance = mapping.get(plugin_id)
+            if instance is not None:
+                enabled.append(instance)
+        return enabled
+
     def enabled_workflows(self, settings: dict[str, Any]) -> list[Any]:
-        workflows = []
-        for workflow_id, workflow in self.workflows.items():
-            if self.is_enabled(workflow_id, settings):
-                workflows.append(workflow)
+        workflows = self._enabled_instances("workflow", settings)
         workflows.sort(key=lambda item: int((self._manifests.get(item.id) or {}).get("order", 0)))
         return workflows
 
     def enabled_services(self, settings: dict[str, Any]) -> list[Any]:
-        services = []
-        for service_id, service in self.services.items():
-            if self.is_enabled(service_id, settings):
-                services.append(service)
+        services = self._enabled_instances("service", settings)
         services.sort(key=lambda item: int((self._manifests.get(item.id) or {}).get("order", 0)))
         return services
+
+    def enabled_model_sources(self, settings: dict[str, Any]) -> list[Any]:
+        return self._enabled_instances("model_source", settings)
 
     def enabled_tool_sources(
         self, settings: dict[str, Any]
@@ -316,9 +473,8 @@ class PluginRegistry:
         the options.
         """
         output: list[tuple[Any, dict[str, Any]]] = []
-        for source_id, source in self.tool_sources.items():
-            if self.is_enabled(source_id, settings):
-                output.append((source, self.config_for(source_id, settings)))
+        for source in self._enabled_instances("tool_source", settings):
+            output.append((source, self.config_for(source.id, settings)))
         return output
 
     def close_tool_sources(self) -> None:
@@ -342,6 +498,7 @@ class PluginRegistry:
         return self._namespace_key(plugin_id, key)
 
     def config_for(self, plugin_id: str, settings: dict[str, Any]) -> dict[str, Any]:
+        self.ensure_enabled_loaded(settings)
         descriptor = next((item for item in self.descriptors if item["id"] == plugin_id), None)
         if not descriptor:
             return {}
@@ -372,6 +529,7 @@ class PluginRegistry:
         return config
 
     def config_map(self, settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        self.ensure_enabled_loaded(settings)
         return {item["id"]: self.config_for(item["id"], settings) for item in self.descriptors}
 
     def config_keys(self) -> set[str]:
@@ -398,6 +556,7 @@ class PluginRegistry:
         return keys
 
     def descriptors_for(self, settings: dict[str, Any], kind: str | None = None) -> list[dict[str, Any]]:
+        self.ensure_enabled_loaded(settings)
         output = []
         for descriptor in self.descriptors:
             if kind and descriptor.get("kind") != kind:

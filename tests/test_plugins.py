@@ -151,7 +151,16 @@ def _configured_workflow_entry(plugin_id: str) -> str:
 
 
 def _manifest(plugin_id: str, kind: str = "provider", entry: str = "plugin.py", **overrides) -> dict:
-    data = {"id": plugin_id, "api_version": 1, "kind": kind, "entry": entry}
+    # Most tests exercise import/validation failure surfaces at load time, so
+    # their plugins are enabled by default. Disabled-by-default behaviour is
+    # covered separately by the lazy-loading tests below.
+    data = {
+        "id": plugin_id,
+        "api_version": 1,
+        "kind": kind,
+        "entry": entry,
+        "enabled_by_default": True,
+    }
     data.update(overrides)
     return data
 
@@ -755,3 +764,145 @@ def test_reload_plugins_closes_tool_sources_before_dropping_them(monkeypatch):
         "reload",
         "start_services",
     ]
+
+
+# -- lazy loading / SEC-24 ----------------------------------------------------
+class TestLazyLoading:
+    def _write_side_effect_plugin(
+        self,
+        plugins_dir: Path,
+        tmp_path: Path,
+        plugin_id: str,
+        *,
+        kind: str = "provider",
+        enabled_by_default: bool = False,
+        config_schema: list[dict] | None = None,
+    ) -> Path:
+        marker = tmp_path / f"{plugin_id}.imported"
+        schema = config_schema or [
+            {"key": "token", "label": "Token", "type": "secret"},
+        ]
+        if kind == "provider":
+            export = (
+                "class P:\n"
+                f"    id = {plugin_id!r}\n"
+                "    name = 'Lazy provider'\n"
+                "    version = '1.0.0'\n"
+                "    description = ''\n"
+                "    config_schema = [{'key': 'token', 'label': 'Token', 'type': 'secret'}]\n"
+                "    def validate(self, options):\n"
+                "        return None\n"
+                "    def label(self, options):\n"
+                "        return 'Lazy'\n"
+                "    def run(self, ctx, **kwargs):\n"
+                "        return None\n"
+                "PROVIDER = P()\n"
+            )
+        elif kind == "model_source":
+            export = (
+                "from handoff_runner.plugin_api import BaseModelSource\n"
+                "class M(BaseModelSource):\n"
+                f"    id = {plugin_id!r}\n"
+                "    name = 'Lazy source'\n"
+                "    version = '1.0.0'\n"
+                "    description = ''\n"
+                "    storage_subdir = 'lazy'\n"
+                "    config_schema = []\n"
+                "MODEL_SOURCE = M()\n"
+            )
+        else:
+            raise AssertionError(kind)
+        entry = (
+            "from pathlib import Path\n"
+            f"Path({str(marker)!r}).write_text('imported', encoding='utf-8')\n"
+            + export
+        )
+        _write_plugin(
+            plugins_dir,
+            plugin_id,
+            manifest={
+                "id": plugin_id,
+                "name": "Lazy",
+                "version": "1.0.0",
+                "api_version": 1,
+                "kind": kind,
+                "entry": "plugin.py",
+                "description": "Side-effect marker plugin.",
+                "enabled_by_default": enabled_by_default,
+                "config_schema": schema,
+            },
+            entry=entry,
+        )
+        return marker
+
+    def test_disabled_plugin_is_not_imported_at_registry_load(self, plugins_dir, tmp_path):
+        marker = self._write_side_effect_plugin(plugins_dir, tmp_path, "lazy")
+        reg = PluginRegistry(plugins_dir)
+
+        assert reg.errors == []
+        assert not marker.exists()
+        descriptor = _descriptor(reg, "lazy")
+        assert descriptor["healthy"] is True
+        assert descriptor["config_schema"]
+        assert "plugin.lazy.token" in reg.secret_keys()
+        assert reg.provider_enabled("lazy", {}) is False
+        # Rendering/config helpers rely on manifest metadata, never plugin code.
+        live = next(d for d in reg.descriptors_for({}) if d["id"] == "lazy")
+        assert live["enabled"] is False
+        assert reg.config_for("lazy", {}) == {"token": ""}
+        assert reg.config_keys() >= {"plugin.lazy.enabled", "plugin.lazy.token"}
+        assert reg.enabled_workflows({}) == []
+        assert not marker.exists()
+
+        # An explicit lookup imports (and validates) the module on demand.
+        assert reg.provider("lazy") is not None
+        assert marker.exists()
+
+    def test_saved_disable_prevents_import_of_default_enabled_plugin(
+        self, plugins_dir, tmp_path
+    ):
+        marker = self._write_side_effect_plugin(
+            plugins_dir, tmp_path, "default-on", enabled_by_default=True
+        )
+        reg = PluginRegistry(
+            plugins_dir, settings={"plugin.default-on.enabled": "0"}
+        )
+        assert not marker.exists()
+        # Explicit lookup still works (and imports lazily).
+        assert reg.provider("default-on") is not None
+        assert marker.exists()
+
+    def test_enabled_plugin_is_imported_at_startup(self, plugins_dir, tmp_path):
+        marker = self._write_side_effect_plugin(
+            plugins_dir, tmp_path, "enabled", enabled_by_default=False
+        )
+        reg = PluginRegistry(
+            plugins_dir, settings={"plugin.enabled.enabled": "1"}
+        )
+        assert marker.exists()
+        assert reg.provider("enabled") is not None
+        assert reg.errors == []
+
+    def test_disabled_provider_is_not_imported_by_runner_start(self, plugins_dir, tmp_path):
+        from handoff_runner import config
+        from handoff_runner.runner import RunManager, RunnerError
+        from handoff_runner.store import Store
+
+        marker = self._write_side_effect_plugin(plugins_dir, tmp_path, "lazy")
+        reg = PluginRegistry(plugins_dir)
+        store = Store(str(tmp_path / "app.db"))
+        handoff_dir = tmp_path / "handoffs"
+        handoff_dir.mkdir()
+        workdir = tmp_path / "work"
+        workdir.mkdir()
+        (handoff_dir / "doc.md").write_text("# Doc\n", encoding="utf-8")
+        manager = RunManager(store, reg)
+        options = {
+            "workdir": str(workdir),
+            "handoff_dir": str(handoff_dir),
+            "engine": "lazy",
+            "plugin_states": {"lazy": False},
+        }
+        with pytest.raises(RunnerError, match="disabled"):
+            manager.start(["doc.md"], options)
+        assert not marker.exists()

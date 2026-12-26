@@ -401,10 +401,26 @@ At startup and on **Reload plugins**, the registry:
 - scans `plugins/*/plugin.json`;
 - validates the ID, API version, kind, manifest, and entry;
 - ensures the entry stays inside the plugin folder;
-- imports the module and requires `PROVIDER`, `WORKFLOW`, `IMPORTER`, or
-  `SERVICE` according to the declared kind;
+- imports only plugins enabled for the saved settings, requiring
+  `PROVIDER`, `WORKFLOW`, `IMPORTER`, `SERVICE`, `MODEL_SOURCE`, or
+  `TOOL_SOURCE` according to the declared kind;
 - matches the object ID to the manifest ID;
 - reports broken plugins in the Plugins view without crashing the app.
+
+Disabled plugin modules are **not imported** at startup, when their descriptors
+are rendered, or when a route rejects a disabled dispatch (SEC-24). They are
+imported when the operator enables them or when a caller explicitly requests
+the plugin instance. To describe a disabled plugin without running its code,
+manifests may carry static UI metadata alongside the required fields:
+
+- `config_schema` — the same field list the module exposes (including secret
+  types, defaults, and labels);
+- `config_actions` — action buttons for the config modal;
+- `hooks` — declared workflow hooks.
+
+When the module is loaded, its instance values refresh the descriptor, so these
+manifest copies are a UI/discovery snapshot rather than a second source of
+truth.
 
 Plugin code is trusted local Python. Installing one is equivalent to running its
 code.

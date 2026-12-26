@@ -7,5 +7,8 @@
   "entry": "plugin.py",
   "description": "Run a read-only planning pass, save the generated handoff, then execute it.",
   "enabled_by_default": false,
-  "hooks": ["before_item"]
+  "hooks": [
+    "before_item"
+  ],
+  "config_schema": []
 }

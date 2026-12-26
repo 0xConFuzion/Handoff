@@ -300,8 +300,11 @@ def apply_active_profile(store: Any, registry: Any | None = None) -> str | None:
     if not profile:
         return None
     engine = str(profile.get("engine") or "")
-    if engine and registry is not None and registry.provider(engine) is None:
-        return None
+    if engine and registry is not None:
+        known = getattr(registry, "provider_known", None)
+        exists = known(engine) if callable(known) else registry.provider(engine) is not None
+        if not exists:
+            return None
     signature = applied_signature(data)
     if str(store.get_settings().get(APPLIED_MARKER) or "") == signature:
         return None

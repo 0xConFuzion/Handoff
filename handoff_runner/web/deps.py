@@ -8,6 +8,7 @@ instead of caching the values themselves.
 """
 from __future__ import annotations
 
+import inspect
 import threading
 import traceback
 from pathlib import Path
@@ -169,7 +170,19 @@ def reload_plugins() -> PluginRegistry:
     """Reload manifests without leaving old service threads behind."""
     stop_services()
     registry.close_tool_sources()
-    registry.reload()
+    store_obj = globals().get("store")
+    settings = store_obj.get_settings() if store_obj is not None else None
+    reload = registry.reload
+    accepts_settings = False
+    if settings is not None:
+        try:
+            accepts_settings = bool(inspect.signature(reload).parameters)
+        except (TypeError, ValueError):
+            accepts_settings = False
+    if accepts_settings:
+        reload(settings)
+    else:
+        reload()
     start_services()
     return registry
 
@@ -226,7 +239,7 @@ def initialize() -> None:
         repo_import.prune_temp_backups()
     except Exception:  # noqa: BLE001 - startup must survive a bad temp folder
         pass
-    registry = PluginRegistry()
+    registry = PluginRegistry(settings=store.get_settings())
     try:
         model_profiles.apply_active_profile(store, registry)
     except Exception:  # noqa: BLE001 - a bad profile file must not block startup

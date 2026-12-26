@@ -6,5 +6,147 @@
   "kind": "service",
   "entry": "plugin.py",
   "description": "Delivers run and watchdog alerts to Slack, Discord, Telegram, Pushover, Opsgenie, PagerDuty, Gotify, or a generic webhook.",
-  "enabled_by_default": false
+  "enabled_by_default": false,
+  "config_schema": [
+    {
+      "key": "notify_level",
+      "label": "Notification level",
+      "type": "select",
+      "default": "important",
+      "options": [
+        {
+          "value": "errors",
+          "label": "Errors only"
+        },
+        {
+          "value": "important",
+          "label": "Important (errors + warnings)"
+        },
+        {
+          "value": "everything",
+          "label": "Everything"
+        }
+      ]
+    },
+    {
+      "key": "slack_webhook_url",
+      "label": "Slack webhook URL",
+      "type": "secret",
+      "optional": true
+    },
+    {
+      "key": "discord_webhook_url",
+      "label": "Discord webhook URL",
+      "type": "secret",
+      "optional": true
+    },
+    {
+      "key": "telegram_bot_token",
+      "label": "Telegram bot token",
+      "type": "secret",
+      "optional": true
+    },
+    {
+      "key": "telegram_chat_id",
+      "label": "Telegram chat id",
+      "type": "text",
+      "optional": true
+    },
+    {
+      "key": "pushover_app_token",
+      "label": "Pushover app token",
+      "type": "secret",
+      "optional": true
+    },
+    {
+      "key": "pushover_user_key",
+      "label": "Pushover user key",
+      "type": "secret",
+      "optional": true
+    },
+    {
+      "key": "opsgenie_api_key",
+      "label": "Opsgenie API key",
+      "type": "secret",
+      "optional": true
+    },
+    {
+      "key": "pagerduty_routing_key",
+      "label": "PagerDuty routing key",
+      "type": "secret",
+      "optional": true
+    },
+    {
+      "key": "gotify_server_url",
+      "label": "Gotify server URL",
+      "type": "text",
+      "optional": true
+    },
+    {
+      "key": "gotify_app_token",
+      "label": "Gotify app token",
+      "type": "secret",
+      "optional": true
+    },
+    {
+      "key": "generic_webhook_url",
+      "label": "Generic webhook URL",
+      "type": "secret",
+      "optional": true
+    },
+    {
+      "key": "notify_run_started",
+      "label": "Notify when a run starts",
+      "type": "switch",
+      "default": "0"
+    },
+    {
+      "key": "notify_run_finished",
+      "label": "Notify when a run finishes",
+      "type": "switch",
+      "default": "1"
+    },
+    {
+      "key": "notify_item_success",
+      "label": "Notify for each successful item",
+      "type": "switch",
+      "default": "0"
+    },
+    {
+      "key": "notify_item_failed",
+      "label": "Notify when an item fails",
+      "type": "switch",
+      "default": "1"
+    },
+    {
+      "key": "include_log_tail",
+      "label": "Include recent log lines with errors",
+      "type": "switch",
+      "default": "1"
+    },
+    {
+      "key": "log_tail_lines",
+      "label": "Log lines to include",
+      "type": "number",
+      "default": "10"
+    },
+    {
+      "key": "timeout_seconds",
+      "label": "Webhook timeout (seconds)",
+      "type": "number",
+      "default": "10"
+    },
+    {
+      "key": "cooldown_seconds",
+      "label": "Repeat cooldown (seconds)",
+      "type": "number",
+      "default": "300"
+    }
+  ],
+  "config_actions": [
+    {
+      "id": "test",
+      "label": "Send test notification"
+    }
+  ]
 }

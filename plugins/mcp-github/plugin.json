@@ -6,5 +6,81 @@
   "kind": "tool_source",
   "entry": "plugin.py",
   "description": "GitHub repository, issue, and pull-request tools exposed to the local agent loop over MCP.",
-  "enabled_by_default": false
+  "enabled_by_default": false,
+  "config_schema": [
+    {
+      "key": "url",
+      "label": "MCP endpoint",
+      "type": "text",
+      "default": "https://api.githubcopilot.com/mcp/"
+    },
+    {
+      "key": "token",
+      "label": "Personal access token",
+      "type": "secret",
+      "optional": true
+    },
+    {
+      "key": "headers",
+      "label": "Extra HTTP headers (KEY=VALUE per line)",
+      "type": "secret_textarea",
+      "optional": true
+    },
+    {
+      "key": "toolsets",
+      "label": "Toolsets (comma separated)",
+      "type": "text",
+      "default": "repos,pull_requests"
+    },
+    {
+      "key": "exclude_tools",
+      "label": "Excluded tools (comma separated)",
+      "type": "text",
+      "optional": true
+    },
+    {
+      "key": "readonly",
+      "label": "Read-only (hide every write tool)",
+      "type": "switch",
+      "default": "0"
+    },
+    {
+      "key": "command",
+      "label": "Command (stdio fallback)",
+      "type": "text",
+      "optional": true
+    },
+    {
+      "key": "args",
+      "label": "Command arguments",
+      "type": "text",
+      "optional": true
+    },
+    {
+      "key": "env",
+      "label": "Environment (KEY=VALUE per line)",
+      "type": "secret_textarea",
+      "optional": true
+    },
+    {
+      "key": "timeout",
+      "label": "Timeout (seconds)",
+      "type": "number",
+      "default": "30"
+    },
+    {
+      "key": "trust_readonly_hints",
+      "label": "Trust read-only annotations (skip approval)",
+      "type": "switch",
+      "default": "0",
+      "description": "Tools the server marks read-only run without asking first."
+    },
+    {
+      "key": "trusted_readonly_tools",
+      "label": "Trusted read-only tools (raw or mcp__ names; * = all)",
+      "type": "text",
+      "optional": true,
+      "description": "Comma-separated tool names that skip approval; blank trusts none."
+    }
+  ]
 }

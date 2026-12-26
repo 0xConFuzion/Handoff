@@ -118,7 +118,7 @@ def _clean_settings_payload(
             return None, helpers.error(f"{key} is too long.")
         updated[key] = value.strip()
 
-    if "engine" in updated and not deps.registry.provider(updated["engine"]):
+    if "engine" in updated and not deps.registry.provider_known(updated["engine"]):
         return None, helpers.error("Unknown engine.")
 
     if "tool_approval_mode" in updated and updated["tool_approval_mode"] not in {

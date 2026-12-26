@@ -180,3 +180,93 @@ def test_file_steps_preview_stays_read_only_when_disabled(api_client):
     app_module.deps.store.set_settings({"plugin.markdown-tasks.enabled": "0"})
     resp = client.get("/api/files/doc.md/steps")
     assert resp.status_code == 200
+
+
+def test_disabled_plugin_code_is_not_imported_by_render_or_rejected_routes(
+    api_client, tmp_path
+):
+    import json
+
+    client, app_module, _tmp = api_client
+    plugins_dir = tmp_path / "plugins"
+    marker = tmp_path / "disabled.imported"
+    (plugins_dir / "lazy-provider").mkdir(parents=True)
+    (plugins_dir / "lazy-provider" / "plugin.json").write_text(
+        json.dumps(
+            {
+                "id": "lazy-provider",
+                "name": "Lazy provider",
+                "version": "1.0.0",
+                "api_version": 1,
+                "kind": "provider",
+                "entry": "plugin.py",
+                "description": "Never import while disabled.",
+                "enabled_by_default": False,
+                "config_schema": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (plugins_dir / "lazy-provider" / "plugin.py").write_text(
+        "from pathlib import Path\n"
+        f"Path({str(marker)!r}).write_text('imported', encoding='utf-8')\n"
+        "class P:\n"
+        "    id = 'lazy-provider'\n"
+        "    name = 'Lazy provider'\n"
+        "    version = '1.0.0'\n"
+        "    description = ''\n"
+        "    config_schema = []\n"
+        "    def validate(self, options):\n"
+        "        return None\n"
+        "    def label(self, options):\n"
+        "        return 'Lazy'\n"
+        "    def run(self, ctx, **kwargs):\n"
+        "        return None\n"
+        "PROVIDER = P()\n",
+        encoding="utf-8",
+    )
+    (plugins_dir / "lazy-source").mkdir(parents=True)
+    (plugins_dir / "lazy-source" / "plugin.json").write_text(
+        json.dumps(
+            {
+                "id": "lazy-source",
+                "name": "Lazy source",
+                "version": "1.0.0",
+                "api_version": 1,
+                "kind": "model_source",
+                "entry": "plugin.py",
+                "description": "Never import while disabled.",
+                "enabled_by_default": False,
+                "config_schema": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (plugins_dir / "lazy-source" / "plugin.py").write_text(
+        "from pathlib import Path\n"
+        f"Path({str(marker)!r}).write_text('imported', encoding='utf-8')\n"
+        "from handoff_runner.plugin_api import BaseModelSource\n"
+        "class M(BaseModelSource):\n"
+        "    id = 'lazy-source'\n"
+        "    name = 'Lazy source'\n"
+        "    version = '1.0.0'\n"
+        "    description = ''\n"
+        "    storage_subdir = 'lazy'\n"
+        "    config_schema = []\n"
+        "MODEL_SOURCE = M()\n",
+        encoding="utf-8",
+    )
+
+    original = app_module.registry.plugins_dir
+    app_module.registry.plugins_dir = plugins_dir
+    try:
+        app_module.deps.reload_plugins()
+        app_module.store.set_settings({"engine": "lazy-provider"})
+        assert client.get("/api/plugins").status_code == 200
+        assert client.get("/api/settings").status_code == 200
+        assert client.get("/api/model-sources").status_code == 200
+        assert client.get("/api/model-sources/lazy-source/search").status_code == 409
+        assert not marker.exists()
+    finally:
+        app_module.registry.plugins_dir = original
+        app_module.deps.reload_plugins()

@@ -6,5 +6,69 @@
   "kind": "tool_source",
   "entry": "plugin.py",
   "description": "Browser automation tools from the Playwright MCP server, with a headless toggle.",
-  "enabled_by_default": false
+  "enabled_by_default": false,
+  "config_schema": [
+    {
+      "key": "command",
+      "label": "Server command",
+      "type": "text",
+      "default": "playwright-mcp"
+    },
+    {
+      "key": "args",
+      "label": "Command arguments",
+      "type": "text",
+      "default": "",
+      "optional": true
+    },
+    {
+      "key": "headless",
+      "label": "Headless browser",
+      "type": "switch",
+      "default": "1"
+    },
+    {
+      "key": "browser",
+      "label": "Browser",
+      "type": "select",
+      "options": [
+        {
+          "value": "",
+          "label": "Server default"
+        },
+        {
+          "value": "chromium",
+          "label": "Chromium"
+        },
+        {
+          "value": "firefox",
+          "label": "Firefox"
+        },
+        {
+          "value": "webkit",
+          "label": "WebKit"
+        }
+      ]
+    },
+    {
+      "key": "timeout",
+      "label": "Timeout (seconds)",
+      "type": "number",
+      "default": "60"
+    },
+    {
+      "key": "trust_readonly_hints",
+      "label": "Trust read-only annotations (skip approval)",
+      "type": "switch",
+      "default": "0",
+      "description": "Tools the server marks read-only run without asking first."
+    },
+    {
+      "key": "trusted_readonly_tools",
+      "label": "Trusted read-only tools (raw or mcp__ names; * = all)",
+      "type": "text",
+      "optional": true,
+      "description": "Comma-separated tool names that skip approval; blank trusts none."
+    }
+  ]
 }

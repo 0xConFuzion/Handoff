@@ -6,5 +6,82 @@
   "kind": "service",
   "entry": "plugin.py",
   "description": "Reviews shell commands before approval: a deterministic judge first, then the local model. Can advise or auto-decide.",
-  "enabled_by_default": false
+  "enabled_by_default": false,
+  "config_schema": [
+    {
+      "key": "review_mode",
+      "label": "Review mode",
+      "type": "select",
+      "default": "advise",
+      "options": [
+        {
+          "value": "off",
+          "label": "Off"
+        },
+        {
+          "value": "advise",
+          "label": "Advise (show a recommendation)"
+        },
+        {
+          "value": "auto",
+          "label": "Auto (act on proven verdicts)"
+        }
+      ]
+    },
+    {
+      "key": "allow_workdir_writes",
+      "label": "Auto-allow writes inside the working directory",
+      "type": "switch",
+      "default": "0"
+    },
+    {
+      "key": "triage_failures",
+      "label": "Explain failed commands",
+      "type": "switch",
+      "default": "1"
+    },
+    {
+      "key": "timeout_seconds",
+      "label": "Model timeout (seconds)",
+      "type": "number",
+      "default": "5"
+    },
+    {
+      "key": "auto_max_per_run",
+      "label": "Maximum auto decisions per run",
+      "type": "number",
+      "default": "10"
+    },
+    {
+      "key": "auto_timeout_seconds",
+      "label": "Auto-approve after N seconds (auto mode, 0 disables)",
+      "type": "number",
+      "default": "30",
+      "description": "Undecided approvals in auto mode are allowed after this long (0 = never). Denials always carry their reason."
+    },
+    {
+      "key": "audit_verdicts",
+      "label": "Audit verdicts to data/command-review-audit.jsonl",
+      "type": "switch",
+      "default": "1"
+    },
+    {
+      "key": "log_auto_decisions",
+      "label": "Log auto-decisions to the run log",
+      "type": "switch",
+      "default": "1"
+    },
+    {
+      "key": "model_url",
+      "label": "Model base URL (optional)",
+      "type": "text",
+      "optional": true
+    },
+    {
+      "key": "model_name",
+      "label": "Model name (optional)",
+      "type": "text",
+      "optional": true
+    }
+  ]
 }

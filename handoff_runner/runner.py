@@ -656,10 +656,18 @@ class RunManager:
         engine = str(options.get("engine") or "cli")
         if self.registry is None:
             raise RunnerError("Provider registry is not available.")
+        known = getattr(self.registry, "provider_known", None)
+        enabled_check = getattr(self.registry, "provider_enabled", None)
+        if callable(known) and not known(engine):
+            raise RunnerError(f"Unknown provider: {engine}")
+        # SEC-24: check the toggle before lookup so a disabled provider's
+        # module is never imported merely to reject a start request.
+        if callable(enabled_check) and not enabled_check(engine, options):
+            raise RunnerError(f"The “{engine}” provider is disabled. Enable it in Plugins.")
         provider = self.registry.provider(engine)
         if provider is None:
             raise RunnerError(f"Unknown provider: {engine}")
-        if not self.registry.provider_enabled(engine, options):
+        if callable(enabled_check) and not enabled_check(engine, options):
             raise RunnerError(f"The “{engine}” provider is disabled. Enable it in Plugins.")
         try:
             provider.validate(options)
@@ -691,17 +699,26 @@ class RunManager:
             if str(entry.get("mode") or "single") != "steps":
                 continue
             importer_id = str(entry.get("steps_importer") or "markdown-tasks")
-            importer = self.registry.importer(importer_id) if self.registry else None
+            importer = None
+            if self.registry is not None:
+                known = getattr(self.registry, "importer_known", None)
+                if callable(known) and not known(importer_id):
+                    expansion_errors[filename] = (
+                        f"Step importer “{importer_id}” is not available."
+                    )
+                    continue
+                # SEC-24: never dispatch a disabled importer's code, even when
+                # a queue row still names it. Gate before lookup/import.
+                enabled_check = getattr(self.registry, "is_enabled", None)
+                if callable(enabled_check) and not enabled_check(importer_id, options):
+                    expansion_errors[filename] = (
+                        f"Step importer “{importer_id}” is disabled. Enable it in Plugins."
+                    )
+                    continue
+                importer = self.registry.importer(importer_id)
             if importer is None:
                 expansion_errors[filename] = (
                     f"Step importer “{importer_id}” is not available."
-                )
-                continue
-            # SEC-24: never dispatch a disabled importer's code, even when a
-            # queue row still names it.
-            if self.registry is not None and not self.registry.is_enabled(importer_id, options):
-                expansion_errors[filename] = (
-                    f"Step importer “{importer_id}” is disabled. Enable it in Plugins."
                 )
                 continue
             path = handoff_dir / filename
@@ -1543,14 +1560,17 @@ class RunManager:
                 return
             if self.registry is None:
                 raise RunnerError("Provider registry is not available.")
-            provider = self.registry.provider(engine)
-            if provider is None:
+            known = getattr(self.registry, "provider_known", None)
+            if callable(known) and not known(engine):
                 raise RunnerError(f"Unknown provider “{engine}” in change agent action.")
             enabled_check = getattr(self.registry, "provider_enabled", None)
             if callable(enabled_check) and not enabled_check(engine, options):
                 raise RunnerError(
                     f"Provider “{engine}” is disabled; enable it in Plugins or choose another engine."
                 )
+            provider = self.registry.provider(engine)
+            if provider is None:
+                raise RunnerError(f"Unknown provider “{engine}” in change agent action.")
             try:
                 provider.validate(options)
             except ValueError as exc:
@@ -1724,7 +1744,11 @@ class RunManager:
             except RunnerError as exc:
                 status, note = "failed", str(exc)
             else:
-                provider = self.registry.provider(target_engine) if self.registry else None
+                provider = None
+                if self.registry is not None:
+                    enabled_check = getattr(self.registry, "provider_enabled", None)
+                    if not callable(enabled_check) or enabled_check(target_engine, options):
+                        provider = self.registry.provider(target_engine)
                 agent_label = str(
                     getattr(provider, "name", "") or target_engine
                 )
@@ -1769,9 +1793,11 @@ class RunManager:
                 runtime_engine = str(
                     runtime.get("engine") or options.get("engine") or "cli"
                 )
-                provider = (
-                    self.registry.provider(runtime_engine) if self.registry else None
-                )
+                provider = None
+                if self.registry is not None:
+                    enabled_check = getattr(self.registry, "provider_enabled", None)
+                    if not callable(enabled_check) or enabled_check(runtime_engine, options):
+                        provider = self.registry.provider(runtime_engine)
                 if provider is not None:
                     effective = self._resolve_runtime_model(
                         item["filename"],
@@ -1899,11 +1925,19 @@ class RunManager:
 
         runtime = runtime or {}
         engine = str(runtime.get("engine") or options.get("engine") or "cli")
-        provider = self.registry.provider(engine) if self.registry else None
         provider_enabled = getattr(self.registry, "provider_enabled", None)
-        if provider is None or (
-            callable(provider_enabled) and not provider_enabled(engine, options)
-        ):
+        enabled_ok = (
+            bool(provider_enabled(engine, options))
+            if callable(provider_enabled)
+            else True
+        )
+        # SEC-24: never import a disabled provider just to execute a leaf.
+        provider = (
+            self.registry.provider(engine)
+            if self.registry is not None and enabled_ok
+            else None
+        )
+        if provider is None or not enabled_ok:
             note = f"Provider “{engine}” is not available."
             self._log(item["id"], note, "error")
             with self._lock:
@@ -2062,7 +2096,11 @@ class RunManager:
         options: dict[str, Any],
     ) -> None:
         engine = str(options.get("engine") or "cli")
-        provider = self.registry.provider(engine) if self.registry else None
+        provider = None
+        if self.registry is not None:
+            enabled_check = getattr(self.registry, "provider_enabled", None)
+            if not callable(enabled_check) or enabled_check(engine, options):
+                provider = self.registry.provider(engine)
         timeout = int(options.get("per_file_timeout", 1800) or 0)
         stop_on_failure = bool(options.get("stop_on_failure", True))
         backup_stamp = timestamp_slug()

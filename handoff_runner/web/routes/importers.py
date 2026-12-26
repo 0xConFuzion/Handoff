@@ -24,11 +24,13 @@ def _enabled_importer(plugin_id: str):
     )
     if descriptor is None or not descriptor.get("healthy"):
         return None, helpers.error("Importer plugin not found.", 404)
+    # SEC-24: gate before lookup so a disabled importer module is never
+    # imported or executed by a rejected request.
+    if not deps.registry.is_enabled(plugin_id, helpers.raw_settings()):
+        return None, helpers.error("Importer plugin is disabled.", 403)
     importer = deps.registry.importer(plugin_id)
     if importer is None:
         return None, helpers.error("Importer plugin not found.", 404)
-    if not deps.registry.is_enabled(plugin_id, helpers.raw_settings()):
-        return None, helpers.error("Importer plugin is disabled.", 403)
     return importer, None
 
 

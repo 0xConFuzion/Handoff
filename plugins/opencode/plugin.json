@@ -6,5 +6,53 @@
   "kind": "provider",
   "entry": "plugin.py",
   "description": "OpenCode CLI with opencode-go subscription models.",
-  "enabled_by_default": true
+  "enabled_by_default": true,
+  "config_schema": [
+    {
+      "key": "opencode_binary",
+      "label": "opencode binary",
+      "type": "text",
+      "placeholder": "opencode"
+    },
+    {
+      "key": "opencode_model",
+      "label": "Go model",
+      "type": "text",
+      "options_source": "opencode_models"
+    },
+    {
+      "key": "opencode_plan_model",
+      "label": "Plan model",
+      "type": "text",
+      "optional": true,
+      "options_source": "opencode_models"
+    },
+    {
+      "key": "opencode_agent",
+      "label": "Agent",
+      "type": "text",
+      "optional": true
+    },
+    {
+      "key": "opencode_plan_agent",
+      "label": "Plan agent",
+      "type": "text",
+      "optional": true
+    },
+    {
+      "key": "opencode_auto",
+      "label": "Auto-approve tool actions",
+      "type": "switch"
+    },
+    {
+      "key": "opencode_attach_file",
+      "label": "Attach file instead of inlining",
+      "type": "switch"
+    },
+    {
+      "key": "opencode_thinking",
+      "label": "Show thinking blocks",
+      "type": "switch"
+    }
+  ]
 }

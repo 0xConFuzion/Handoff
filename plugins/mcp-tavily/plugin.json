@@ -6,5 +6,57 @@
   "kind": "tool_source",
   "entry": "plugin.py",
   "description": "Web search and extraction from Tavily, exposed to the local agent loop as MCP tools.",
-  "enabled_by_default": false
+  "enabled_by_default": false,
+  "config_schema": [
+    {
+      "key": "url",
+      "label": "MCP endpoint",
+      "type": "text",
+      "default": "https://mcp.tavily.com/mcp/"
+    },
+    {
+      "key": "api_key",
+      "label": "API key",
+      "type": "secret",
+      "optional": true
+    },
+    {
+      "key": "headers",
+      "label": "Extra HTTP headers (KEY=VALUE per line)",
+      "type": "secret_textarea",
+      "optional": true
+    },
+    {
+      "key": "command",
+      "label": "Command (stdio fallback)",
+      "type": "text",
+      "optional": true
+    },
+    {
+      "key": "args",
+      "label": "Command arguments",
+      "type": "text",
+      "optional": true
+    },
+    {
+      "key": "timeout",
+      "label": "Timeout (seconds)",
+      "type": "number",
+      "default": "30"
+    },
+    {
+      "key": "trust_readonly_hints",
+      "label": "Trust read-only annotations (skip approval)",
+      "type": "switch",
+      "default": "0",
+      "description": "Tools the server marks read-only run without asking first."
+    },
+    {
+      "key": "trusted_readonly_tools",
+      "label": "Trusted read-only tools (raw or mcp__ names; * = all)",
+      "type": "text",
+      "optional": true,
+      "description": "Comma-separated tool names that skip approval; blank trusts none."
+    }
+  ]
 }

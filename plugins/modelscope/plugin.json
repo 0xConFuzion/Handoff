@@ -6,5 +6,14 @@
   "kind": "model_source",
   "entry": "plugin.py",
   "description": "Search GGUF repositories on ModelScope and download models.",
-  "enabled_by_default": false
+  "enabled_by_default": false,
+  "config_schema": [
+    {
+      "key": "token",
+      "label": "Access token",
+      "type": "secret",
+      "optional": true,
+      "placeholder": "ModelScope API token"
+    }
+  ]
 }

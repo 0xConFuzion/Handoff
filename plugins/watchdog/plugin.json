@@ -6,5 +6,79 @@
   "kind": "service",
   "entry": "plugin.py",
   "description": "Detects stuck runs, waiting approvals, and app problems, and can stop or retry runs. Alerts go to the notifications service.",
-  "enabled_by_default": false
+  "enabled_by_default": false,
+  "config_schema": [
+    {
+      "key": "notify_run_stuck",
+      "label": "Detect stuck runs",
+      "type": "switch",
+      "default": "1"
+    },
+    {
+      "key": "notify_task_stuck",
+      "label": "Detect idle background tasks",
+      "type": "switch",
+      "default": "1"
+    },
+    {
+      "key": "notify_approval_waiting",
+      "label": "Detect waiting approvals",
+      "type": "switch",
+      "default": "1"
+    },
+    {
+      "key": "notify_app_error",
+      "label": "Detect app/database errors",
+      "type": "switch",
+      "default": "1"
+    },
+    {
+      "key": "notify_disk_low",
+      "label": "Detect low disk space",
+      "type": "switch",
+      "default": "1"
+    },
+    {
+      "key": "approval_wait_minutes",
+      "label": "Approval waiting threshold (minutes)",
+      "type": "number",
+      "default": "2"
+    },
+    {
+      "key": "stuck_after_minutes",
+      "label": "Stuck after (minutes without output)",
+      "type": "number",
+      "default": "10"
+    },
+    {
+      "key": "disk_low_gb",
+      "label": "Low disk threshold (GB)",
+      "type": "number",
+      "default": "1"
+    },
+    {
+      "key": "cooldown_seconds",
+      "label": "Repeat cooldown (seconds)",
+      "type": "number",
+      "default": "300"
+    },
+    {
+      "key": "auto_stop_stuck",
+      "label": "Stop a stuck run automatically",
+      "type": "switch",
+      "default": "0"
+    },
+    {
+      "key": "auto_retry_failed",
+      "label": "Retry a failed run automatically",
+      "type": "switch",
+      "default": "0"
+    },
+    {
+      "key": "max_auto_retries",
+      "label": "Maximum automatic retries per run",
+      "type": "number",
+      "default": "1"
+    }
+  ]
 }

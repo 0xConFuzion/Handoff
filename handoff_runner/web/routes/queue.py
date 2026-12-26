@@ -81,7 +81,7 @@ def _model_engine(data: dict[str, object]) -> tuple[str, str | None]:
     engine = value.strip()
     if not engine:
         return "", None
-    if len(engine) > 64 or deps.registry.provider(engine) is None:
+    if len(engine) > 64 or not deps.registry.provider_known(engine):
         return "", "Unknown engine."
     return engine, None
 
@@ -100,7 +100,7 @@ def _parse_mode_fields(data: dict[str, object]):
     importer: str | None = None
     if data.get("importer") is not None:
         value = data.get("importer")
-        if not isinstance(value, str) or deps.registry.importer(value) is None:
+        if not isinstance(value, str) or not deps.registry.importer_known(value):
             return None, None, None, helpers.error("Unknown importer.")
         importer = value
     steps_mode: str | None = None
@@ -140,7 +140,7 @@ def _merge_step_models(existing: object, updates: object):
         if not isinstance(engine, str):
             return None, helpers.error("Step engine must be text.")
         engine = engine.strip()
-        if engine and (len(engine) > 64 or deps.registry.provider(engine) is None):
+        if engine and (len(engine) > 64 or not deps.registry.provider_known(engine)):
             return None, helpers.error("Unknown step engine.")
         if model:
             merged[validated_step_key] = {"model": model, "engine": engine}

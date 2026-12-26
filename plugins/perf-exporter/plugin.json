@@ -6,5 +6,79 @@
   "kind": "service",
   "entry": "plugin.py",
   "description": "Snapshots opt-in performance history to JSON, optionally POSTs it to a webhook, and raises alerts for hot CPUs/GPUs, high app memory, a stalled sampler, or repeated export failures.",
-  "enabled_by_default": false
+  "enabled_by_default": false,
+  "config_schema": [
+    {
+      "key": "export_enabled",
+      "label": "Write JSON snapshots",
+      "type": "switch",
+      "default": "1"
+    },
+    {
+      "key": "export_interval_seconds",
+      "label": "Export every (seconds)",
+      "type": "number",
+      "default": "60"
+    },
+    {
+      "key": "export_runs",
+      "label": "Runs per snapshot",
+      "type": "number",
+      "default": "20"
+    },
+    {
+      "key": "export_url",
+      "label": "POST snapshot URL",
+      "type": "secret",
+      "optional": true
+    },
+    {
+      "key": "export_timeout_seconds",
+      "label": "Webhook timeout (seconds)",
+      "type": "number",
+      "default": "10"
+    },
+    {
+      "key": "alerts_enabled",
+      "label": "Raise performance alerts",
+      "type": "switch",
+      "default": "1"
+    },
+    {
+      "key": "cpu_temp_c",
+      "label": "CPU temperature threshold (°C, 0 = off)",
+      "type": "number",
+      "default": "85"
+    },
+    {
+      "key": "gpu_temp_c",
+      "label": "GPU temperature threshold (°C, 0 = off)",
+      "type": "number",
+      "default": "85"
+    },
+    {
+      "key": "app_memory_mb",
+      "label": "App memory threshold (MB, 0 = off)",
+      "type": "number",
+      "default": "4096"
+    },
+    {
+      "key": "stalled_after_seconds",
+      "label": "Sampler stalled after (seconds, 0 = off)",
+      "type": "number",
+      "default": "300"
+    },
+    {
+      "key": "cooldown_seconds",
+      "label": "Repeat alert cooldown (seconds)",
+      "type": "number",
+      "default": "600"
+    }
+  ],
+  "config_actions": [
+    {
+      "id": "export_now",
+      "label": "Export now"
+    }
+  ]
 }

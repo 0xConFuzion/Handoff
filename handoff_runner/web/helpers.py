@@ -84,7 +84,14 @@ def public_settings(runner_id: str | None = None) -> dict[str, Any]:
             result[key] = int(value) if value.is_integer() else value
         except (TypeError, ValueError):
             result[key] = low
-    provider = deps.registry.provider(str(raw.get("engine") or ""))
+    engine = str(raw.get("engine") or "")
+    # SEC-24: do not import/execute a disabled provider just to render the
+    # settings page.
+    provider = (
+        deps.registry.provider(engine)
+        if deps.registry.provider_enabled(engine, raw)
+        else None
+    )
     result["model_supported"] = bool(getattr(provider, "model_key", "") or "")
     return result
 

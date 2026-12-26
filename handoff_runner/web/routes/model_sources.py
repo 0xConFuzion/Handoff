@@ -71,11 +71,24 @@ def _descriptor(source_id: str) -> dict | None:
 
 def _resolve(source_id: str, *, require_enabled: bool = True):
     """Return ``(source, None)`` or ``(None, error_response)``."""
-    source = deps.registry.model_source(source_id)
-    if source is None:
+    source = deps.registry.model_sources.get(source_id)
+    descriptor = _descriptor(source_id)
+    known = source is not None or (
+        descriptor is not None and descriptor.get("kind") == "model_source"
+    )
+    if not known:
         return None, helpers.error("Model source not found.", 404)
     if require_enabled and not deps.registry.is_enabled(source_id, helpers.raw_settings()):
+        # SEC-24: refuse before lookup so disabled model-source code is never
+        # imported just to reject a request.
         return None, helpers.error("This model source is disabled.", 409)
+    if not require_enabled:
+        # Status/cancel stay reachable for a disabled source; never import it.
+        return source, None
+    if source is None:
+        source = deps.registry.model_source(source_id)
+    if source is None:
+        return None, helpers.error("Model source not found.", 404)
     return source, None
 
 
@@ -87,9 +100,8 @@ def _source_config(source_id: str) -> dict:
 def api_model_sources():
     settings = helpers.raw_settings()
     sources = []
-    for source_id, source in deps.registry.model_sources.items():
-        if not deps.registry.is_enabled(source_id, settings):
-            continue
+    for source in deps.registry.enabled_model_sources(settings):
+        source_id = str(getattr(source, "id", ""))
         descriptor = _descriptor(source_id) or {}
         sources.append(
             {
